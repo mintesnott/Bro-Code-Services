@@ -1,0 +1,138 @@
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from app.models import (
+    BankTransactionStatus,
+    PaymentMethod,
+    PaymentStatus,
+    VerificationMethod,
+)
+from app.schemas.order import CustomerOut, OrderOut, ReceivingAccountPublic
+
+
+# ----- receiving accounts -----
+class ReceivingAccountCreate(BaseModel):
+    method: PaymentMethod
+    label: str = Field(min_length=1, max_length=100)
+    account_name: str = Field(min_length=1, max_length=150)
+    account_number: str = Field(min_length=1, max_length=50)
+    instructions: str | None = None
+    is_active: bool = True
+
+
+class ReceivingAccountUpdate(BaseModel):
+    label: str | None = Field(default=None, max_length=100)
+    account_name: str | None = Field(default=None, max_length=150)
+    account_number: str | None = Field(default=None, max_length=50)
+    instructions: str | None = None
+    is_active: bool | None = None
+
+
+class ReceivingAccountOut(ReceivingAccountPublic):
+    is_active: bool
+
+
+# ----- devices -----
+class DeviceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    receiving_account_id: uuid.UUID | None = None
+
+
+class DeviceUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    receiving_account_id: uuid.UUID | None = None
+    is_active: bool | None = None
+
+
+class DeviceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    receiving_account_id: uuid.UUID | None
+    is_active: bool
+    last_seen_at: datetime | None
+
+
+class DeviceCreated(DeviceOut):
+    api_key: str  # shown exactly once
+
+
+# ----- bank transactions -----
+class BankTransactionIn(BaseModel):
+    method: PaymentMethod
+    reference: str = Field(min_length=4, max_length=100)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    currency: str = Field(default="ETB", min_length=3, max_length=3)
+    sender_name: str | None = Field(default=None, max_length=150)
+    sender_phone: str | None = Field(default=None, max_length=20)
+    received_at: AwareDatetime  # must include a timezone, e.g. 2026-11-05T14:30:00+03:00
+    raw_message: str = Field(min_length=1, max_length=2000)
+
+
+class IngestResult(BaseModel):
+    transaction_id: uuid.UUID
+    status: BankTransactionStatus
+    duplicate: bool
+
+
+class BankTransactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    device_id: uuid.UUID
+    receiving_account_id: uuid.UUID | None
+    method: PaymentMethod
+    reference: str
+    amount: Decimal
+    currency: str
+    sender_name: str | None
+    sender_phone: str | None
+    received_at: datetime
+    raw_message: str
+    status: BankTransactionStatus
+    payment_id: uuid.UUID | None
+    matched_at: datetime | None
+    admin_note: str | None
+    created_at: datetime
+
+
+# ----- payments (admin view) -----
+class PaymentAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    order_id: uuid.UUID
+    method: PaymentMethod
+    status: PaymentStatus
+    amount: Decimal
+    currency: str
+    receiving_account_id: uuid.UUID | None
+    claimed_reference: str
+    payer_name: str | None
+    payer_phone: str | None
+    proof_url: str | None
+    verification_method: VerificationMethod | None
+    review_reason: str | None
+    admin_note: str | None
+    reviewed_by: uuid.UUID | None
+    reviewed_at: datetime | None
+    verified_at: datetime | None
+    created_at: datetime
+
+
+class ApproveIn(BaseModel):
+    bank_transaction_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class OrderAdminDetail(OrderOut):
+    customer: CustomerOut
+    payments: list[PaymentAdminOut]

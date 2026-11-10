@@ -1,0 +1,122 @@
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import update
+
+from app.models import Order
+from tests.helpers import API, claim, get_order, ingest, place_order, register_customer, pending_review
+
+
+async def _expire(db, order_number: str):
+    await db.execute(update(Order).where(Order.order_number == order_number)
+                     .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
+    await db.commit()
+
+
+async def test_order_snapshots_price_and_total(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id, quantity=3)
+    assert order["status"] == "pending_payment"
+    assert float(order["total_amount"]) == 15.0
+    assert order["items"][0]["product_name"] == "5 Birr Daily"
+    assert order["order_number"].startswith("BC-")
+
+
+async def test_required_input_and_inactive_products_are_rejected(client, bot_h, super_h, catalog):
+    await register_customer(client, bot_h)
+    r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+        "telegram_id": 1001, "items": [{"product_id": str(catalog.p5.id)}]})
+    assert r.status_code == 422  # phone_number is required
+
+    await client.patch(f"{API}/admin/products/{catalog.p5.id}", json={"is_active": False}, headers=super_h)
+    r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+        "telegram_id": 1001, "items": [{"product_id": str(catalog.p5.id), "customer_input": {"phone_number": "0911"}}]})
+    assert r.status_code == 422
+
+
+async def test_quantity_and_unknown_customer_validation(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+    for qty in (0, 21):
+        r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+            "telegram_id": 1001, "items": [{"product_id": str(catalog.p5.id), "quantity": qty}]})
+        assert r.status_code == 422
+    r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+        "telegram_id": 999, "items": [{"product_id": str(catalog.p5.id), "customer_input": {"phone_number": "0911"}}]})
+    assert r.status_code == 404  # customer not registered
+
+
+async def test_customers_cannot_see_each_others_orders(client, bot_h, catalog):
+    await register_customer(client, bot_h, 1001)
+    await register_customer(client, bot_h, 2002)
+    order = await place_order(client, bot_h, catalog.p5.id, telegram_id=1001)
+    r = await client.get(f"{API}/bot/orders/{order['order_number']}", params={"telegram_id": 2002}, headers=bot_h)
+    assert r.status_code == 404
+    r = await claim(client, bot_h, order["order_number"], "STOLEN001", telegram_id=2002)
+    assert r.status_code == 404
+
+
+async def test_bot_endpoints_require_the_bot_key(client, catalog):
+    assert (await client.put(f"{API}/bot/customers", json={"telegram_id": 1, "full_name": "x"})).status_code == 401
+    r = await client.put(f"{API}/bot/customers", json={"telegram_id": 1, "full_name": "x"}, headers={"X-Bot-Key": "wrong"})
+    assert r.status_code == 401
+
+
+async def test_customer_can_cancel_pending_order_once(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    url = f"{API}/bot/orders/{order['order_number']}/cancel"
+    r = await client.post(url, params={"telegram_id": 1001}, headers=bot_h)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert (await client.post(url, params={"telegram_id": 1001}, headers=bot_h)).status_code == 409
+    assert (await claim(client, bot_h, order["order_number"], "AFTERCANCEL")).status_code == 409
+
+
+async def test_paid_order_cannot_be_cancelled_by_customer(client, bot_h, device_h, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order["order_number"], "PAIDORDER1")
+    await ingest(client, device_h, "PAIDORDER1", "5.00")
+    r = await client.post(f"{API}/bot/orders/{order['order_number']}/cancel", params={"telegram_id": 1001}, headers=bot_h)
+    assert r.status_code == 409
+
+
+async def test_pending_order_expires_when_read(client, bot_h, db, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await _expire(db, order["order_number"])
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "expired"
+
+
+async def test_admin_list_expires_stale_orders(client, bot_h, db, super_h, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await _expire(db, order["order_number"])
+    r = await client.get(f"{API}/admin/orders", params={"status": "expired"}, headers=super_h)
+    assert [o["order_number"] for o in r.json()] == [order["order_number"]]
+
+
+async def test_payment_after_expiry_goes_to_review_not_auto_verify(client, bot_h, device_h, db, super_h, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await _expire(db, order["order_number"])
+    r = await claim(client, bot_h, order["order_number"], "LATEPAY001")
+    assert r.status_code == 201
+    await ingest(client, device_h, "LATEPAY001", "5.00")
+    review = await pending_review(client, super_h)
+    assert len(review) == 1 and "expired" in review[0]["review_reason"]
+
+
+async def test_inactive_receiving_account_is_not_offered_to_customers(client, bot_h, super_h, catalog):
+    await register_customer(client, bot_h)
+    ids = []
+    for label in ("Active", "Retired"):
+        r = await client.post(f"{API}/admin/receiving-accounts", headers=super_h, json={
+            "method": "telebirr", "label": label, "account_name": "Test", "account_number": "0900000000"})
+        ids.append(r.json()["id"])
+    await client.patch(f"{API}/admin/receiving-accounts/{ids[1]}", json={"is_active": False}, headers=super_h)
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    offered = [a["id"] for a in order["payment_accounts"]]
+    assert ids[0] in offered and ids[1] not in offered
+    # historical records stay readable for admins
+    all_accounts = (await client.get(f"{API}/admin/receiving-accounts", headers=super_h)).json()
+    assert ids[1] in [a["id"] for a in all_accounts]

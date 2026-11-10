@@ -1,0 +1,61 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+
+
+class Settings(BaseSettings):
+    APP_NAME: str = "Bro Code 5G API"
+    APP_VERSION: str = "0.1.0"
+    DEBUG: bool = True
+
+    POSTGRES_DB: str
+    POSTGRES_USER: str
+    POSTGRES_PASSWORD: str
+
+    REDIS_PASSWORD: str
+
+    JWT_SECRET: str
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    DB_ECHO: bool = False
+
+    BOT_API_KEY: str
+    ORDER_EXPIRY_MINUTES: int = 30
+    RECEIVED_AT_TOLERANCE_MINUTES: int = 10
+
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    @property
+    def DATABASE_URL(self) -> str:
+        from sqlalchemy.engine import URL
+
+        return URL.create(
+            drivername="postgresql+asyncpg",
+            username=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host="localhost",
+            port=5432,
+            database=self.POSTGRES_DB,
+        )
+
+    @property
+    def REDIS_URL(self) -> str:
+        from urllib.parse import quote
+
+        password = quote(self.REDIS_PASSWORD, safe="")
+        return f"redis://:{password}@localhost:6379/0"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()

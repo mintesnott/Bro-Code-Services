@@ -1,0 +1,67 @@
+import enum
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.models.mixins import TimestampMixin, UUIDPKMixin
+
+
+class OrderStatus(str, enum.Enum):
+
+    PENDING_PAYMENT = "pending_payment"
+    PAYMENT_SUBMITTED = "payment_submitted"
+    PAID = "paid"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    REFUNDED = "refunded"
+
+
+class Order(UUIDPKMixin, TimestampMixin, Base):
+    __tablename__ = "orders"
+
+    order_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("customers.id", ondelete="RESTRICT"), index=True
+    )
+    status: Mapped[OrderStatus] = mapped_column(
+        Enum(OrderStatus, native_enum=False, length=20),
+        default=OrderStatus.PENDING_PAYMENT,
+        index=True,
+    )
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    currency: Mapped[str] = mapped_column(String(3), default="ETB")
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    customer = relationship("Customer", back_populates="orders")
+    items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+    payments = relationship("Payment", back_populates="order")
+
+     
+
+
+class OrderItem(UUIDPKMixin, Base):
+    __tablename__ = "order_items"
+
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("orders.id", ondelete="CASCADE"), index=True
+    )
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("products.id", ondelete="SET NULL")
+    )
+    # Snapshots: keep the order correct even if the admin later edits or deletes the product
+    product_name: Mapped[str] = mapped_column(String(150))
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    customer_input: Mapped[dict | None] = mapped_column(JSONB)  # {"phone_number": "0911..."}
+
+    order = relationship("Order", back_populates="items")

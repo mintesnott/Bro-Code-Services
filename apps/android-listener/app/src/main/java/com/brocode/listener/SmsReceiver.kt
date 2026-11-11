@@ -8,40 +8,43 @@ import android.util.Log
 
 class SmsReceiver : BroadcastReceiver() {
 
-    companion object {
-        private const val TAG = "BroCodeSms"
-
-        // Keep in sync with SMS_ALLOWED_SENDERS in the backend .env
-        private fun normalize(address: String): String =
-            address.replace(" ", "").replace("-", "").lowercase()
-
-        private val allowedSenders: Set<String> =
-            listOf("CBE", "CBEBirr", "127", "+251948113237",
-            "+251704586260").map { normalize(it) }.toSet()
-    }
-
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
 
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        if (parts.isNullOrEmpty()) {
+            Log.w(Config.TAG, "SMS received, but no messages were extracted.")
             return
         }
 
-        val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+        val sender = parts.first().originatingAddress ?: return
 
-        if (messages.isEmpty()) {
-            Log.w(TAG, "SMS received, but no messages were extracted.")
+        if (!Config.isAllowedSender(sender)) {
+            Log.i(Config.TAG, "TEST RESULT: SMS received from an unapproved sender. Ignored.")
             return
         }
 
-        val sender = messages.firstOrNull()?.originatingAddress
-            ?: return
+        // A long SMS arrives in several parts: join them all, in order. (The text is never logged.)
+        val body = parts.joinToString(separator = "") { it.messageBody ?: "" }
+        val receivedAtMs = parts.first().timestampMillis
 
-        val isAllowed = normalize(sender) in allowedSenders
-
-        if (isAllowed) {
-            Log.i(TAG, "TEST RESULT: SMS received from an allowed sender.")
-        } else {
-            Log.i(TAG, "TEST RESULT: SMS received from an unapproved sender. Ignored.")
-        }
+        // Do the database work off the main thread, but keep the broadcast alive until it is done.
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                val queued = SmsQueue.get(appContext).insert(sender, body, receivedAtMs)
+                if (queued) {
+                    Log.i(Config.TAG, "TEST RESULT: SMS received from an allowed sender. Queued for sync.")
+                    SyncScheduler.syncSoon(appContext)
+                } else {
+                    Log.i(Config.TAG, "Duplicate SMS broadcast ignored.")
+                }
+            } catch (e: Exception) {
+                Log.e(Config.TAG, "Could not queue SMS: ${e.javaClass.simpleName}")
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }

@@ -2,6 +2,7 @@ import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -134,3 +135,9 @@ async def catalog(db):
     db.add_all([root, child, p5, p10])
     await db.commit()
     return SimpleNamespace(root=root, child=child, p5=p5, p10=p10)
+
+@pytest.fixture(autouse=True)
+def _test_defaults(monkeypatch):
+    """Tests must not depend on the real .env values for these two settings."""
+    monkeypatch.setattr(settings, "SMS_ALLOWED_SENDERS", "")
+    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("1000"))

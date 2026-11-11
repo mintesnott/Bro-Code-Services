@@ -1,9 +1,8 @@
-import re
 import uuid
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,15 +14,12 @@ from app.models import (
 from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
 from app.services.orders import expire_if_due, lock_row, now_utc
+from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
 CLAIMABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.EXPIRED)
 AUTO_VERIFIABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED)
 ADMIN_APPROVABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.EXPIRED)
-
-
-def normalize_reference(reference: str) -> str:
-    return re.sub(r"\s+", "", reference).upper()
 
 
 # ------------------------------------------------------------------ customer claim
@@ -40,6 +36,10 @@ async def submit_claim(db: AsyncSession, order: Order, payload: PaymentClaimIn) 
     if already:
         raise HTTPException(409, "A payment for this order is already being processed")
 
+    reference = normalize_reference(payload.reference) if payload.reference else None
+    if reference is not None and len(reference) > 100:
+        raise HTTPException(422, "That transaction reference is too long")
+
     # If the customer names the account they paid, it must be an active account for that method.
     if payload.receiving_account_id is not None:
         account = await db.get(ReceivingAccount, payload.receiving_account_id)
@@ -52,9 +52,10 @@ async def submit_claim(db: AsyncSession, order: Order, payload: PaymentClaimIn) 
         amount=order.total_amount,      # expected amount comes from the server, never the customer
         currency=order.currency,
         receiving_account_id=payload.receiving_account_id,
-        claimed_reference=normalize_reference(payload.reference),
+        claimed_reference=reference,
         payer_name=payload.payer_name,
         payer_phone=payload.payer_phone,
+        payer_account=payload.payer_account,
         proof_url=payload.proof_url,
     )
     db.add(payment)
@@ -70,6 +71,7 @@ async def submit_claim(db: AsyncSession, order: Order, payload: PaymentClaimIn) 
 
 # ------------------------------------------------------------------ matching
 def _problems(payment: Payment, tx: BankTransaction, order: Order) -> list[str]:
+    """Reasons a candidate pair must NOT be auto-verified. Empty list = safe to verify."""
     problems: list[str] = []
     if tx.status == BankTransactionStatus.IGNORED:
         problems.append("The matching bank transaction was dismissed by an admin")
@@ -91,30 +93,25 @@ def _problems(payment: Payment, tx: BankTransaction, order: Order) -> list[str]:
         and payment.receiving_account_id != tx.receiving_account_id
     ):
         problems.append("The payment arrived on a different receiving account than the customer claimed")
+    # An SMS is not cryptographic proof, so large amounts always get a human look.
+    if payment.amount > settings.AUTO_VERIFY_MAX_AMOUNT:
+        problems.append(
+            f"Amount exceeds the automatic verification limit of {settings.AUTO_VERIFY_MAX_AMOUNT} {payment.currency}"
+        )
     return problems
 
 
-async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
-    """Compare one customer claim with independently received evidence. Caller commits."""
-    payment = await lock_row(db, Payment, payment_id)
-    if payment is None or payment.status != PaymentStatus.PENDING:
-        return
-
-    tx = await db.scalar(
-        select(BankTransaction)
-        .where(
-            BankTransaction.method == payment.method,
-            BankTransaction.reference == payment.claimed_reference,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
+def _identity_matches(payment: Payment, tx: BankTransaction) -> bool:
+    """Bank transfers without a reference: same last-4 of the sender account AND a shared name word."""
+    claimed_tail = account_tail(payment.payer_account)
+    return (
+        claimed_tail is not None
+        and claimed_tail == account_tail(tx.sender_account_hint)
+        and names_overlap(payment.payer_name, tx.sender_name)
     )
-    if tx is None:
-        return  # no evidence yet; stays PENDING until the device reports it
 
-    order = await lock_row(db, Order, payment.order_id)
-    problems = _problems(payment, tx, order)
 
+def _apply(payment: Payment, tx: BankTransaction, order: Order, problems: list[str]) -> None:
     if problems:
         payment.status = PaymentStatus.NEEDS_REVIEW
         payment.review_reason = "; ".join(problems)
@@ -133,6 +130,65 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
     order.status = OrderStatus.PAID
 
 
+async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
+    """Compare one customer claim with independently received evidence. Caller commits.
+
+    Lock order everywhere: payment -> bank transaction(s) -> order.
+    """
+    payment = await lock_row(db, Payment, payment_id)
+    if payment is None or payment.status != PaymentStatus.PENDING:
+        return
+
+    # ---- reference mode (telebirr, CBE Birr, or a bank transfer where the customer gave an id)
+    if payment.claimed_reference:
+        tx = await db.scalar(
+            select(BankTransaction)
+            .where(
+                BankTransaction.method == payment.method,
+                BankTransaction.reference == payment.claimed_reference,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if tx is None:
+            return  # no evidence yet; stays PENDING until the device reports it
+        order = await lock_row(db, Order, payment.order_id)
+        _apply(payment, tx, order, _problems(payment, tx, order))
+        return
+
+    # ---- identity mode (CBE bank SMS has no id): amount + sender account tail + sender name
+    preview = await db.get(Order, payment.order_id)  # created_at never changes, so no lock needed yet
+    window_start = preview.created_at - timedelta(minutes=settings.RECEIVED_AT_TOLERANCE_MINUTES)
+    candidates = (await db.scalars(
+        select(BankTransaction)
+        .where(
+            BankTransaction.method == payment.method,
+            BankTransaction.status == BankTransactionStatus.UNMATCHED,
+            BankTransaction.payment_id.is_(None),
+            BankTransaction.amount == payment.amount,
+            BankTransaction.currency == payment.currency,
+            BankTransaction.received_at >= window_start,
+        )
+        .order_by(BankTransaction.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )).all()
+
+    strong = [t for t in candidates if _identity_matches(payment, t)]
+    if not strong:
+        return  # nothing convincing yet; stays PENDING for the admin or a later notification
+
+    order = await lock_row(db, Order, payment.order_id)
+    if len(strong) > 1:
+        payment.status = PaymentStatus.NEEDS_REVIEW
+        payment.review_reason = (
+            f"{len(strong)} bank transactions match this claim (same amount, account and name); "
+            "an admin must choose the right one"
+        )
+        return
+    _apply(payment, strong[0], order, _problems(payment, strong[0], order))
+
+
 # ------------------------------------------------------------------ device ingestion
 async def ingest_transaction(
     db: AsyncSession, device: Device, payload: BankTransactionIn
@@ -147,7 +203,9 @@ async def ingest_transaction(
         currency=payload.currency.upper(),
         sender_name=payload.sender_name,
         sender_phone=payload.sender_phone,
+        sender_account_hint=payload.sender_account_hint,
         received_at=payload.received_at,
+        occurred_at=payload.occurred_at,
         raw_message=payload.raw_message,
     )
     db.add(tx)
@@ -166,12 +224,21 @@ async def ingest_transaction(
             raise HTTPException(409, "A transaction with this reference exists with a different amount or currency")
         return existing, True  # device retry / duplicate SMS: idempotent
 
+    # Claims that could be waiting for this evidence: same reference, or (bank transfers
+    # without a reference) same amount and currency.
     waiting = (await db.scalars(
         select(Payment.id)
         .where(
             Payment.method == tx.method,
-            Payment.claimed_reference == reference,
             Payment.status == PaymentStatus.PENDING,
+            or_(
+                Payment.claimed_reference == reference,
+                and_(
+                    Payment.claimed_reference.is_(None),
+                    Payment.amount == tx.amount,
+                    Payment.currency == tx.currency,
+                ),
+            ),
         )
         .order_by(Payment.created_at)
     )).all()

@@ -3,17 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    Enum,
-    ForeignKey,
-    Numeric,
-    String,
-    Text,
-    UniqueConstraint,
-    Uuid,
-)
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -70,7 +60,9 @@ class BankTransaction(UUIDPKMixin, TimestampMixin, Base):
     currency: Mapped[str] = mapped_column(String(3), default="ETB")
     sender_name: Mapped[str | None] = mapped_column(String(150))
     sender_phone: Mapped[str | None] = mapped_column(String(20))
-    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sender_account_hint: Mapped[str | None] = mapped_column(String(50))  # masked, e.g. "1**7537"
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # when the phone got the SMS
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # time printed in the SMS
     raw_message: Mapped[str] = mapped_column(Text)
 
     status: Mapped[BankTransactionStatus] = mapped_column(

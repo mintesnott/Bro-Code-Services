@@ -1,3 +1,12 @@
 "api_key": "bc5g_lfhiX6gPf7dGjJBrdjRCQZDOUSjljwbZhwT0CNef0A0"
 
  "api_key": "bc5g_-XgmaUd3WpZKdefCH0rnm-nqXB37L3fYm3J9lhyMHoc"
+ 
+ 
+ sudo -u postgres psql <<'SQL'
+CREATE ROLE harot_app WITH LOGIN PASSWORD '12345678' CREATEDB;
+CREATE DATABASE harot_dev OWNER harot_app;
+SQL
+
+
+psql "postgresql://harot_app:12345678@localhost:5432/harot_dev" -c "select current_database(), current_user;"

@@ -5,10 +5,7 @@ from decimal import Decimal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.models import (
-    BankTransactionStatus,
-    PaymentMethod,
-    PaymentStatus,
-    VerificationMethod,
+    BankTransactionStatus, MessageStatus, PaymentMethod, PaymentStatus, VerificationMethod,
 )
 from app.schemas.order import CustomerOut, OrderOut, ReceivingAccountPublic
 
@@ -69,7 +66,9 @@ class BankTransactionIn(BaseModel):
     currency: str = Field(default="ETB", min_length=3, max_length=3)
     sender_name: str | None = Field(default=None, max_length=150)
     sender_phone: str | None = Field(default=None, max_length=20)
+    sender_account_hint: str | None = Field(default=None, max_length=50)
     received_at: AwareDatetime  # must include a timezone, e.g. 2026-11-05T14:30:00+03:00
+    occurred_at: AwareDatetime | None = None
     raw_message: str = Field(min_length=1, max_length=2000)
 
 
@@ -91,12 +90,44 @@ class BankTransactionOut(BaseModel):
     currency: str
     sender_name: str | None
     sender_phone: str | None
+    sender_account_hint: str | None
     received_at: datetime
+    occurred_at: datetime | None
     raw_message: str
     status: BankTransactionStatus
     payment_id: uuid.UUID | None
     matched_at: datetime | None
     admin_note: str | None
+    created_at: datetime
+
+
+# ----- raw SMS from the Android app -----
+class SmsIn(BaseModel):
+    sender: str | None = Field(default=None, max_length=50)
+    body: str = Field(min_length=1, max_length=2000)
+    received_at: AwareDatetime  # when the phone received the SMS, with timezone
+
+
+class SmsResult(BaseModel):
+    message_id: uuid.UUID
+    status: MessageStatus
+    duplicate: bool
+    transaction_id: uuid.UUID | None = None
+    transaction_status: BankTransactionStatus | None = None
+
+
+class DeviceMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    device_id: uuid.UUID
+    sender: str | None
+    body: str | None
+    received_at: datetime
+    status: MessageStatus
+    provider: str | None
+    detail: str | None
+    bank_transaction_id: uuid.UUID | None
     created_at: datetime
 
 
@@ -111,9 +142,10 @@ class PaymentAdminOut(BaseModel):
     amount: Decimal
     currency: str
     receiving_account_id: uuid.UUID | None
-    claimed_reference: str
+    claimed_reference: str | None
     payer_name: str | None
     payer_phone: str | None
+    payer_account: str | None
     proof_url: str | None
     verification_method: VerificationMethod | None
     review_reason: str | None

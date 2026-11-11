@@ -5,8 +5,12 @@ from sqlalchemy import select
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission, has_permission
-from app.models import BankTransaction, BankTransactionStatus, Payment, PaymentStatus
-from app.schemas.payment import ApproveIn, BankTransactionOut, PaymentAdminOut, ReasonIn
+from app.models import (
+    BankTransaction, BankTransactionStatus, DeviceMessage, MessageStatus, Payment, PaymentStatus,
+)
+from app.schemas.payment import (
+    ApproveIn, BankTransactionOut, DeviceMessageOut, PaymentAdminOut, ReasonIn,
+)
 from app.services.orders import lock_row
 from app.services.payments import approve_payment, reject_payment
 
@@ -32,6 +36,17 @@ async def list_bank_transactions(
     stmt = select(BankTransaction).order_by(BankTransaction.received_at.desc())
     if status:
         stmt = stmt.where(BankTransaction.status == status)
+    return (await db.scalars(stmt.limit(min(limit, 200)).offset(offset))).all()
+
+
+@router.get("/device-messages", response_model=list[DeviceMessageOut])
+async def list_device_messages(
+    db: DbSession, status: MessageStatus | None = None, limit: int = 50, offset: int = 0
+):
+    """Everything the phone forwarded. Use status=failed / unrecognized to spot new SMS formats."""
+    stmt = select(DeviceMessage).order_by(DeviceMessage.received_at.desc())
+    if status:
+        stmt = stmt.where(DeviceMessage.status == status)
     return (await db.scalars(stmt.limit(min(limit, 200)).offset(offset))).all()
 
 

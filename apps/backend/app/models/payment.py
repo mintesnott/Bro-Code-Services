@@ -13,7 +13,7 @@ from app.models.mixins import TimestampMixin, UUIDPKMixin
 class PaymentMethod(str, enum.Enum):
     TELEBIRR = "telebirr"
     CBE_BIRR = "cbe_birr"
-    BANK_TRANSFER = "bank_transfer"
+    BANK_TRANSFER = "bank_transfer"  # CBE bank transfers; add a value here when another bank is supported
 
 
 class PaymentStatus(str, enum.Enum):
@@ -45,13 +45,17 @@ class Payment(UUIDPKMixin, TimestampMixin, Base):
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))  # EXPECTED amount, set by the server
     currency: Mapped[str] = mapped_column(String(3), default="ETB")
-
-    receiving_account_id: Mapped[uuid.UUID | None] = mapped_column( Uuid, ForeignKey("receiving_accounts.id", ondelete="SET NULL")
+    receiving_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("receiving_accounts.id", ondelete="SET NULL")
     )
 
-    claimed_reference: Mapped[str] = mapped_column(String(100))  # normalized: no spaces, uppercase
+    # Reference mode: the customer supplies a transaction id or receipt link (normalized here).
+    # Identity mode (bank transfers whose SMS has no id): reference is empty and the customer
+    # supplies the sender's account number and name instead.
+    claimed_reference: Mapped[str | None] = mapped_column(String(100))
     payer_name: Mapped[str | None] = mapped_column(String(150))
     payer_phone: Mapped[str | None] = mapped_column(String(20))
+    payer_account: Mapped[str | None] = mapped_column(String(50))
     proof_url: Mapped[str | None] = mapped_column(String(500))
 
     verification_method: Mapped[VerificationMethod | None] = mapped_column(

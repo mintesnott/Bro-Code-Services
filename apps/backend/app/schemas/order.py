@@ -1,8 +1,9 @@
+import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models import OrderStatus, PaymentMethod, PaymentStatus
 
@@ -81,12 +82,24 @@ class OrderCreated(OrderOut):
 class PaymentClaimIn(BaseModel):
     telegram_id: int
     method: PaymentMethod
-    reference: str = Field(min_length=4, max_length=100)
+    # A transaction id or a pasted receipt link. Optional ONLY for bank transfers, whose SMS
+    # carries no id: then the sender's account number and name identify the payment instead.
+    reference: str | None = Field(default=None, min_length=4, max_length=500)
     receiving_account_id: uuid.UUID | None = None
     payer_name: str | None = Field(default=None, max_length=150)
     payer_phone: str | None = Field(default=None, max_length=20)
+    payer_account: str | None = Field(default=None, max_length=50)
     proof_url: str | None = Field(default=None, max_length=500)
-    receiving_account_id: uuid.UUID | None = None  # the account from the payment instructions the customer paid
+
+    @model_validator(mode="after")
+    def _needs_identification(self):
+        if self.reference is None:
+            if self.method != PaymentMethod.BANK_TRANSFER:
+                raise ValueError("A transaction reference is required for this payment method")
+            digits = re.sub(r"\D", "", self.payer_account or "")
+            if len(digits) < 4 or not (self.payer_name or "").strip():
+                raise ValueError("Provide a transaction reference, or the sender's account number and name")
+        return self
 
 
 class PaymentPublic(BaseModel):
@@ -98,7 +111,7 @@ class PaymentPublic(BaseModel):
     status: PaymentStatus
     amount: Decimal
     currency: str
-    claimed_reference: str
+    claimed_reference: str | None
     created_at: datetime
 
 

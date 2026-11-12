@@ -1,5 +1,6 @@
 """Every user-facing text, in English and Amharic. No Telegram imports, so it is easy to test.
 
+Edit the wording here: one file controls how the whole bot reads and looks.
 Amharic wording should be read once by a native speaker before launch.
 """
 from __future__ import annotations
@@ -7,14 +8,14 @@ from __future__ import annotations
 import html
 from decimal import Decimal, InvalidOperation
 
-SEP = "➿" * 13
+HEADER = "━━━━━━━━━━━━━━"
 LANGS = ("en", "am")
 
 TEXTS: dict[str, dict[str, str]] = {
     "en": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
-        "welcome": "👋 Welcome to <b>Bro Code 5G</b>!\nBuy Telegram Premium, subscriptions and data packages — fast and automatic.",
-        "menu_title": "What would you like to do?",
+        "welcome": "✨ <b>Bro Code 5G</b>\n<i>Premium subscriptions & data bundles — delivered fast.</i>\n\n⚡ Fast verification\n🔒 Safe local payments\n🕒 Always open\n\nTap a button below to begin 👇",
+        "menu_title": "👇 What would you like to do?",
         "btn_shop": "🛍 Shop",
         "btn_orders": "📦 My orders",
         "btn_language": "🌐 Language",
@@ -27,37 +28,37 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_cancel_order": "❌ Cancel order",
         "btn_pay": "💳 Pay now",
         "btn_change_method": "🔄 Change payment method",
-        "shop_title": "🛍 <b>Shop</b>\nChoose a category:",
+        "shop_title": "🛍 <b>Shop</b>\n━━━━━━━━━━━━━━\nPick a category 👇",
         "shop_empty": "The shop is empty right now. Please check back soon.",
-        "category_title": "📁 <b>{name}</b>\n{description}",
+        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}",
         "category_empty": "Nothing here yet.",
-        "product_card": "📦 <b>{name}</b>\n{description}\n💵 Price: <b>{price} ETB</b>",
+        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}\n\n💰 <b>{price} ETB</b>",
         "ask_field": "✍️ Please send: <b>{label}</b>",
         "ask_field_optional": "✍️ Please send: <b>{label}</b>\n(optional — send - to skip)",
         "field_invalid": "That doesn't look right. Please try again.",
-        "confirm_order": "🧾 <b>Please confirm your order</b>\n📦 {name}\n💵 {price} ETB{details}",
-        "order_created": "✅ Order <b>{order}</b> created.\nNow choose how you want to pay:",
+        "confirm_order": "🧾 <b>Order summary</b>\n━━━━━━━━━━━━━━\n{icon} {name}\n💰 <b>{price} ETB</b>{details}\n\nEverything correct?",
+        "order_created": "✅ <b>Order {order} created</b>\n\n💳 How would you like to pay?",
         "no_methods": "😕 Payment is temporarily unavailable. Please try again later.",
-        "choose_method": "💳 Choose your payment method for order <b>{order}</b>:",
+        "choose_method": "💳 Choose a payment method for order <b>{order}</b>:",
         "send_text": "📝 Please send the SMS text (or the transaction number) as a message, not a picture.",
         "session_expired": "That session has expired. Please start again from the menu.",
-        "pay_title": "💵  Payment — {method} 🏦",
-        "pay_order": "😀 Order: {order}",
-        "pay_item": "📦 Item: {item}",
-        "pay_amount": "💵 Amount: {amount} ETB",
-        "pay_send": "📤 Send exactly {amount} ETB to:",
-        "pay_name": "👤 Account name: {name}",
-        "pay_steps": "😀 Steps:",
-        "pay_step_open": "🌌 Open {app} 🏦",
-        "pay_step_send": "🌌 Send {amount} ETB to the {target} above. 📤",
-        "pay_step_paste": "🌌 After you pay, paste the SMS you get from the bank ({providers}). 📝",
-        "pay_important": "⚠️ Important:",
-        "pay_rule_exact": "➖ Send the exact amount — a different amount needs manual review.",
-        "pay_rule_once": "➖ Each transaction number can be used once.",
-        "pay_rule_auto": "➖ Verification is automatic and usually instant.",
-        "pay_rule_manual": "➖ Payments above {cap} ETB are verified by our team, which can take a little longer.",
-        "pay_rule_hold": "➖ This order is held for {minutes} minutes.",
-        "pay_tip": "📰 Tip: right after paying, paste the whole SMS (or just the transaction number) for the fastest verification. ⚡️",
+        "pay_title": "💳 <b>Pay with {method}</b>",
+        "pay_order": "🧾 Order:  <code>{order}</code>",
+        "pay_item": "📦 Item:  {item}",
+        "pay_amount": "💰 Amount:  <b>{amount} ETB</b>",
+        "pay_send": "📤 <b>Send exactly {amount} ETB to:</b>",
+        "pay_name": "👤 {name}",
+        "pay_steps": "📋 <b>How to pay</b>",
+        "pay_step_open": "1️⃣ Open {app}",
+        "pay_step_send": "2️⃣ Send {amount} ETB to the {target} above",
+        "pay_step_paste": "3️⃣ Paste the SMS you get from the bank ({providers}) here",
+        "pay_important": "⚠️ <b>Good to know</b>",
+        "pay_rule_exact": "• Send the exact amount — a different amount needs manual review.",
+        "pay_rule_once": "• Each transaction number can be used once.",
+        "pay_rule_auto": "• Verification is automatic and usually instant.",
+        "pay_rule_manual": "• Payments above {cap} ETB are verified by our team, which can take a little longer.",
+        "pay_rule_hold": "• This order is held for {minutes} minutes.",
+        "pay_tip": "⚡ <i>Tip: paste the whole SMS (or just the transaction number) right after paying for the fastest verification.</i>",
         "proof_verified": "✅ <b>Payment verified!</b>\nOrder <b>{order}</b> is paid. We're preparing your item.",
         "proof_pending": "📨 Got it! We're waiting for the bank's confirmation SMS — this usually takes a few seconds. I'll message you here as soon as it's verified.",
         "proof_review": "⏳ Thanks! Your payment details are being checked by our team. This can take a little longer. I'll message you here with the result.",
@@ -67,14 +68,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "bank_bad_account": "Please send at least 4 digits.",
         "claim_conflict": "⚠️ {detail}",
         "order_not_payable": "This order can no longer accept a payment ({status}).",
-        "orders_title": "📦 <b>My orders</b>",
+        "orders_title": "📦 <b>My orders</b>\n━━━━━━━━━━━━━━\nTap an order to see its details 👇",
         "orders_empty": "You have no orders yet.",
-        "order_detail": "🧾 <b>Order {order}</b>\n📦 {items}\n💵 {total} ETB\n📌 Status: <b>{status}</b>",
+        "order_detail": "🧾 <b>Order {order}</b>\n━━━━━━━━━━━━━━\n📦 {items}\n💰 <b>{total} ETB</b>\n\n{progress}\n📌 {status}",
         "order_cancelled": "❌ Order {order} was cancelled.",
         "error_generic": "😕 Something went wrong. Please try again in a moment.",
         "error_unreachable": "🔌 I can't reach the shop system right now. Please try again shortly.",
         "flow_cancelled": "Cancelled.",
-        "help": "❓ <b>Help</b>\n1️⃣ Tap Shop and pick a product.\n2️⃣ Confirm your order.\n3️⃣ Pay using the instructions.\n4️⃣ Paste the bank SMS here — we verify it automatically.\n\n{support}",
+        "help": "💬 <b>Help</b>\n━━━━━━━━━━━━━━\n1️⃣ Tap <b>Shop</b> and pick a product\n2️⃣ Confirm your order\n3️⃣ Pay using the instructions\n4️⃣ Paste the bank SMS here — we verify it automatically\n\n{support}",
         "support_line": "Need a person? Contact {contact}.",
         "support_none": "Need a person? Please contact support.",
         "n_paid": "✅ <b>Payment verified!</b> Order <b>{order}</b> is paid. We're preparing your item.",
@@ -93,11 +94,16 @@ TEXTS: dict[str, dict[str, str]] = {
         "status_cancelled": "Cancelled",
         "status_expired": "Expired",
         "status_refunded": "Refunded",
+        "lang_set": "✅ Language set to English",
+        "pick_option": "Pick an option 👇",
+        "prog_payment": "Payment",
+        "prog_processing": "Processing",
+        "prog_done": "Delivered",
     },
     "am": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
-        "welcome": "👋 እንኳን ወደ <b>Bro Code 5G</b> በደህና መጡ!\nቴሌግራም ፕሪሚየም፣ የተለያዩ ደንበኝነቶችና የዳታ ፓኬጆችን በፍጥነት እና በራስ-ሰር ይግዙ።",
-        "menu_title": "ምን ማድረግ ይፈልጋሉ?",
+        "welcome": "✨ <b>Bro Code 5G</b>\n<i>ፕሪሚየም ደንበኝነቶችና የዳታ ፓኬጆች — በፍጥነት።</i>\n\n⚡ ፈጣን ማረጋገጫ\n🔒 ደህንነቱ የተጠበቀ የሀገር ውስጥ ክፍያ\n🕒 ሁልጊዜ ክፍት\n\nለመጀመር ከታች ያለውን ቁልፍ ይጫኑ 👇",
+        "menu_title": "👇 ምን ማድረግ ይፈልጋሉ?",
         "btn_shop": "🛍 ሱቅ",
         "btn_orders": "📦 ትዕዛዞቼ",
         "btn_language": "🌐 ቋንቋ",
@@ -110,37 +116,37 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_cancel_order": "❌ ትዕዛዙን ሰርዝ",
         "btn_pay": "💳 አሁን ክፈል",
         "btn_change_method": "🔄 የክፍያ መንገድ ቀይር",
-        "shop_title": "🛍 <b>ሱቅ</b>\nምድብ ይምረጡ:",
+        "shop_title": "🛍 <b>ሱቅ</b>\n━━━━━━━━━━━━━━\nምድብ ይምረጡ 👇",
         "shop_empty": "ሱቁ አሁን ባዶ ነው። እባክዎ ቆይተው ይመለሱ።",
-        "category_title": "📁 <b>{name}</b>\n{description}",
+        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}",
         "category_empty": "እዚህ ገና ምንም የለም።",
-        "product_card": "📦 <b>{name}</b>\n{description}\n💵 ዋጋ: <b>{price} ብር</b>",
+        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}\n\n💰 <b>{price} ብር</b>",
         "ask_field": "✍️ እባክዎ ይላኩ: <b>{label}</b>",
         "ask_field_optional": "✍️ እባክዎ ይላኩ: <b>{label}</b>\n(አማራጭ — ለመዝለል - ይላኩ)",
         "field_invalid": "ይህ ትክክል አይመስልም። እባክዎ እንደገና ይሞክሩ።",
-        "confirm_order": "🧾 <b>እባክዎ ትዕዛዝዎን ያረጋግጡ</b>\n📦 {name}\n💵 {price} ብር{details}",
-        "order_created": "✅ ትዕዛዝ <b>{order}</b> ተፈጥሯል።\nአሁን የሚከፍሉበትን መንገድ ይምረጡ:",
+        "confirm_order": "🧾 <b>የትዕዛዝ ማጠቃለያ</b>\n━━━━━━━━━━━━━━\n{icon} {name}\n💰 <b>{price} ብር</b>{details}\n\nሁሉም ትክክል ነው?",
+        "order_created": "✅ <b>ትዕዛዝ {order} ተፈጥሯል</b>\n\n💳 እንዴት መክፈል ይፈልጋሉ?",
         "no_methods": "😕 ክፍያ ለጊዜው አይገኝም። እባክዎ ቆይተው ይሞክሩ።",
         "choose_method": "💳 ለትዕዛዝ <b>{order}</b> የክፍያ መንገድ ይምረጡ:",
         "send_text": "📝 እባክዎ የSMS ጽሑፉን (ወይም የግብይት ቁጥሩን) በመልእክት ይላኩ፣ በምስል አይደለም።",
         "session_expired": "ይህ ክፍለ ጊዜ አልፏል። እባክዎ ከዋናው ዝርዝር እንደገና ይጀምሩ።",
-        "pay_title": "💵  ክፍያ — {method} 🏦",
-        "pay_order": "😀 ትዕዛዝ: {order}",
-        "pay_item": "📦 እቃ: {item}",
-        "pay_amount": "💵 መጠን: {amount} ብር",
-        "pay_send": "📤 በትክክል {amount} ብር ወደዚህ ይላኩ:",
-        "pay_name": "👤 የመለያ ስም: {name}",
-        "pay_steps": "😀 ደረጃዎች:",
-        "pay_step_open": "🌌 {app} ይክፈቱ 🏦",
-        "pay_step_send": "🌌 {amount} ብር ከላይ ወዳለው {target} ይላኩ። 📤",
-        "pay_step_paste": "🌌 ከከፈሉ በኋላ ከባንኩ ({providers}) የደረሰዎትን SMS እዚህ ይለጥፉ። 📝",
-        "pay_important": "⚠️ አስፈላጊ:",
-        "pay_rule_exact": "➖ ትክክለኛውን መጠን ይላኩ — የተለየ መጠን በሰው ማረጋገጫ ይታያል።",
-        "pay_rule_once": "➖ እያንዳንዱ የግብይት ቁጥር አንድ ጊዜ ብቻ መጠቀም ይቻላል።",
-        "pay_rule_auto": "➖ ማረጋገጫው በራስ-ሰር ሲሆን ብዙውን ጊዜ ወዲያውኑ ነው።",
-        "pay_rule_manual": "➖ ከ{cap} ብር በላይ ክፍያዎች በቡድናችን ይረጋገጣሉ፤ ትንሽ ሊዘገይ ይችላል።",
-        "pay_rule_hold": "➖ ይህ ትዕዛዝ ለ{minutes} ደቂቃ ይቆያል።",
-        "pay_tip": "📰 ጠቃሚ ምክር: ከከፈሉ በኋላ ወዲያውኑ ሙሉውን SMS (ወይም የግብይት ቁጥሩን ብቻ) ይለጥፉ — ፈጣን ማረጋገጫ ያገኛሉ። ⚡️",
+        "pay_title": "💳 <b>በ{method} ይክፈሉ</b>",
+        "pay_order": "🧾 ትዕዛዝ:  <code>{order}</code>",
+        "pay_item": "📦 እቃ:  {item}",
+        "pay_amount": "💰 መጠን:  <b>{amount} ብር</b>",
+        "pay_send": "📤 <b>በትክክል {amount} ብር ወደዚህ ይላኩ:</b>",
+        "pay_name": "👤 {name}",
+        "pay_steps": "📋 <b>እንዴት እንደሚከፍሉ</b>",
+        "pay_step_open": "1️⃣ {app} ይክፈቱ",
+        "pay_step_send": "2️⃣ {amount} ብር ከላይ ወዳለው {target} ይላኩ",
+        "pay_step_paste": "3️⃣ ከባንኩ ({providers}) የደረሰዎትን SMS እዚህ ይለጥፉ",
+        "pay_important": "⚠️ <b>ማወቅ ያለብዎት</b>",
+        "pay_rule_exact": "• ትክክለኛውን መጠን ይላኩ — የተለየ መጠን በሰው ማረጋገጫ ይታያል።",
+        "pay_rule_once": "• እያንዳንዱ የግብይት ቁጥር አንድ ጊዜ ብቻ መጠቀም ይቻላል።",
+        "pay_rule_auto": "• ማረጋገጫው በራስ-ሰር ሲሆን ብዙውን ጊዜ ወዲያውኑ ነው።",
+        "pay_rule_manual": "• ከ{cap} ብር በላይ ክፍያዎች በቡድናችን ይረጋገጣሉ፤ ትንሽ ሊዘገይ ይችላል።",
+        "pay_rule_hold": "• ይህ ትዕዛዝ ለ{minutes} ደቂቃ ይቆያል።",
+        "pay_tip": "⚡ <i>ጠቃሚ ምክር: ከከፈሉ በኋላ ወዲያውኑ ሙሉውን SMS (ወይም የግብይት ቁጥሩን ብቻ) ይለጥፉ — ፈጣን ማረጋገጫ ያገኛሉ።</i>",
         "proof_verified": "✅ <b>ክፍያዎ ተረጋግጧል!</b>\nትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
         "proof_pending": "📨 ተቀብያለሁ! የባንኩን የማረጋገጫ SMS እየጠበቅን ነው — ብዙውን ጊዜ ጥቂት ሰከንዶች ይወስዳል። ሲረጋገጥ እዚሁ እነግርዎታለሁ።",
         "proof_review": "⏳ አመሰግናለሁ! የክፍያ መረጃዎ በቡድናችን እየታየ ነው። ትንሽ ሊዘገይ ይችላል። ውጤቱን እዚሁ እነግርዎታለሁ።",
@@ -150,14 +156,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "bank_bad_account": "እባክዎ ቢያንስ 4 አሃዞች ይላኩ።",
         "claim_conflict": "⚠️ {detail}",
         "order_not_payable": "ይህ ትዕዛዝ ክፍያ መቀበል አይችልም ({status})።",
-        "orders_title": "📦 <b>ትዕዛዞቼ</b>",
+        "orders_title": "📦 <b>ትዕዛዞቼ</b>\n━━━━━━━━━━━━━━\nዝርዝሩን ለማየት ትዕዛዝ ይጫኑ 👇",
         "orders_empty": "እስካሁን ምንም ትዕዛዝ የለዎትም።",
-        "order_detail": "🧾 <b>ትዕዛዝ {order}</b>\n📦 {items}\n💵 {total} ብር\n📌 ሁኔታ: <b>{status}</b>",
+        "order_detail": "🧾 <b>ትዕዛዝ {order}</b>\n━━━━━━━━━━━━━━\n📦 {items}\n💰 <b>{total} ብር</b>\n\n{progress}\n📌 {status}",
         "order_cancelled": "❌ ትዕዛዝ {order} ተሰርዟል።",
         "error_generic": "😕 የሆነ ችግር ተፈጥሯል። እባክዎ ከጥቂት ጊዜ በኋላ ይሞክሩ።",
         "error_unreachable": "🔌 አሁን ከሱቅ ስርዓቱ ጋር መገናኘት አልቻልኩም። እባክዎ ትንሽ ቆይተው ይሞክሩ።",
         "flow_cancelled": "ተሰርዟል።",
-        "help": "❓ <b>እገዛ</b>\n1️⃣ «ሱቅ» ን ተጭነው ምርት ይምረጡ።\n2️⃣ ትዕዛዝዎን ያረጋግጡ።\n3️⃣ በተሰጠው መመሪያ መሰረት ይክፈሉ።\n4️⃣ የባንኩን SMS እዚህ ይለጥፉ — በራስ-ሰር እናረጋግጣለን።\n\n{support}",
+        "help": "💬 <b>እገዛ</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>ሱቅ</b> ን ተጭነው ምርት ይምረጡ\n2️⃣ ትዕዛዝዎን ያረጋግጡ\n3️⃣ በተሰጠው መመሪያ መሰረት ይክፈሉ\n4️⃣ የባንኩን SMS እዚህ ይለጥፉ — በራስ-ሰር እናረጋግጣለን\n\n{support}",
         "support_line": "ሰው ያስፈልግዎታል? {contact} ን ያግኙ።",
         "support_none": "ሰው ያስፈልግዎታል? እባክዎ ድጋፍ ሰጪውን ያግኙ።",
         "n_paid": "✅ <b>ክፍያዎ ተረጋግጧል!</b> ትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
@@ -176,6 +182,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "status_cancelled": "ተሰርዟል",
         "status_expired": "ጊዜው አልፏል",
         "status_refunded": "ተመላሽ ተደርጓል",
+        "lang_set": "✅ ቋንቋ ወደ አማርኛ ተቀይሯል",
+        "pick_option": "አንድ ይምረጡ 👇",
+        "prog_payment": "ክፍያ",
+        "prog_processing": "ሂደት",
+        "prog_done": "ተጠናቋል",
     },
 }
 
@@ -194,6 +205,31 @@ METHODS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
+# ---------------------------------------------------------------- menu labels (persistent bottom bar)
+MENU_LABELS: dict[str, set[str]] = {
+    action: {TEXTS[lang][f"btn_{action}"] for lang in LANGS}
+    for action in ("shop", "orders", "language", "help")
+}
+
+# ---------------------------------------------------------------- icons picked from a name
+_ICON_RULES = [
+    (("premium",), "⭐"), (("stars",), "🌟"), (("telegram",), "✈️"), (("spotify",), "🎧"),
+    (("snap",), "👻"), (("gemini",), "✨"), (("chatgpt", "openai", "gpt"), "🤖"), (("tiktok", "tik tok"), "🎵"),
+    (("netflix",), "🎬"), (("youtube",), "▶️"), (("safaricom",), "🟢"), (("ethio", "telecom"), "📶"),
+    (("mega", "data", "gb", "mb"), "📶"), (("unlimited",), "♾️"), (("airtime", "recharge"), "📞"),
+    (("daily",), "📅"), (("weekly",), "🗓️"), (("monthly", "month"), "📆"),
+]
+
+
+def category_icon(name: str | None, default: str = "📦") -> str:
+    lowered = (name or "").lower()
+    for keywords, icon in _ICON_RULES:
+        if any(word in lowered for word in keywords):
+            return icon
+    return default
+
+
+# ---------------------------------------------------------------- helpers
 def esc(value) -> str:
     """HTML-escape anything that came from a user or from the admin's catalog."""
     return html.escape("" if value is None else str(value))
@@ -226,6 +262,24 @@ def status_label(lang: str, status: str) -> str:
     return table.get(f"status_{status}", status)
 
 
+def progress_line(lang: str, status: str) -> str:
+    """A small three-step tracker: Payment, Processing, Delivered."""
+    marks = {
+        "pending_payment": ("⏳", "▫️", "▫️"),
+        "payment_submitted": ("⏳", "▫️", "▫️"),
+        "paid": ("✅", "⏳", "▫️"),
+        "processing": ("✅", "⏳", "▫️"),
+        "completed": ("✅", "✅", "✅"),
+    }.get(status)
+    if marks is None:
+        return ""
+    return "\n".join([
+        f"{marks[0]} {t(lang, 'prog_payment')}",
+        f"{marks[1]} {t(lang, 'prog_processing')}",
+        f"{marks[2]} {t(lang, 'prog_done')}",
+    ])
+
+
 def order_items_text(order: dict) -> str:
     parts = []
     for item in order.get("items", []):
@@ -245,30 +299,38 @@ def instruction_text(
     cap,
     hold_minutes: int,
 ) -> str:
-    """The payment screen, following the shop owner's layout."""
+    """The payment screen: a card with the account in a highlighted box and numbered steps."""
     names = _method(lang, method)
     amount_text = money(amount)
-    lines = [
+
+    blocks = []
+    for account in accounts:
+        lines = [
+            f"🏦 {names['number']}",
+            f"<code>{esc(account['account_number'])}</code>",
+            t(lang, "pay_name", name=esc(account["account_name"])),
+        ]
+        if account.get("instructions"):
+            lines.append(f"ℹ️ {esc(account['instructions'])}")
+        blocks.append("\n".join(lines))
+    account_box = "<blockquote>" + "\n\n".join(blocks) + "</blockquote>"
+
+    if Decimal(str(amount)) > Decimal(str(cap)):
+        verification_rule = t(lang, "pay_rule_manual", cap=money(cap))
+    else:
+        verification_rule = t(lang, "pay_rule_auto")
+
+    return "\n".join([
         t(lang, "pay_title", method=names["name"]),
+        HEADER,
         t(lang, "pay_order", order=esc(order_number)),
         t(lang, "pay_item", item=esc(item)),
         t(lang, "pay_amount", amount=amount_text),
         "",
-        SEP,
         t(lang, "pay_send", amount=amount_text),
-    ]
-    for index, account in enumerate(accounts):
-        if index:
-            lines.append("")
-        lines.append(f"🏦 {names['number']}: <code>{esc(account['account_number'])}</code>")
-        lines.append(t(lang, "pay_name", name=esc(account["account_name"])))
-        if account.get("instructions"):
-            lines.append(esc(account["instructions"]))
-    lines += [
-        SEP,
+        account_box,
         "",
         t(lang, "pay_steps"),
-        "",
         t(lang, "pay_step_open", app=names["app"]),
         t(lang, "pay_step_send", amount=amount_text, target=names["target"]),
         t(lang, "pay_step_paste", providers=names["providers"]),
@@ -276,10 +338,8 @@ def instruction_text(
         t(lang, "pay_important"),
         t(lang, "pay_rule_exact"),
         t(lang, "pay_rule_once"),
-    ]
-    if Decimal(str(amount)) > Decimal(str(cap)):
-        lines.append(t(lang, "pay_rule_manual", cap=money(cap)))
-    else:
-        lines.append(t(lang, "pay_rule_auto"))
-    lines += [t(lang, "pay_rule_hold", minutes=hold_minutes), "", t(lang, "pay_tip")]
-    return "\n".join(lines)
+        verification_rule,
+        t(lang, "pay_rule_hold", minutes=hold_minutes),
+        "",
+        t(lang, "pay_tip"),
+    ])

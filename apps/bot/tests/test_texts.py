@@ -1,6 +1,9 @@
 import string
 
-from bot.texts import LANGS, METHODS, TEXTS, instruction_text, money, order_items_text, status_label, t
+from bot.texts import (
+    LANGS, MENU_LABELS, METHODS, TEXTS, category_icon, instruction_text, money, order_items_text,
+    progress_line, status_label, t,
+)
 
 
 def _placeholders(template: str) -> set[str]:
@@ -46,7 +49,7 @@ def test_payment_instruction_contains_the_essentials_in_both_languages():
             assert "BC-ABCDEFGH" in text and "2600.00" in text
             assert "<code>0911000000</code>" in text          # tap-to-copy account number
             assert "Test &lt;Name&gt;" in text                  # admin/user text is escaped
-            assert "➿" * 13 in text and "30" in text
+            assert "<blockquote>" in text and "30" in text
 
 
 def test_large_payments_are_honest_about_manual_checking():
@@ -67,3 +70,33 @@ def test_multiple_accounts_are_all_listed():
 def test_order_items_text_and_unknown_language_falls_back_to_english():
     assert order_items_text({"items": [{"product_name": "A", "quantity": 1}, {"product_name": "B", "quantity": 2}]}) == "A, B × 2"
     assert t("xx", "btn_shop") == TEXTS["en"]["btn_shop"]
+
+
+def test_telegram_html_stays_balanced_in_every_text():
+    for lang in LANGS:
+        for key, text in TEXTS[lang].items():
+            for tag in ("b", "i", "code", "blockquote"):
+                assert text.count(f"<{tag}>") == text.count(f"</{tag}>"), (lang, key, tag)
+
+
+def test_progress_tracker_follows_the_order_status():
+    assert progress_line("en", "pending_payment").splitlines()[0].startswith("⏳")
+    assert progress_line("en", "paid").splitlines()[:2] == ["✅ Payment", "⏳ Processing"]
+    assert progress_line("en", "completed").count("✅") == 3
+    assert progress_line("en", "cancelled") == "" and progress_line("am", "expired") == ""
+    assert progress_line("am", "paid").startswith("✅")
+
+
+def test_icons_are_picked_from_the_name_with_a_fallback():
+    assert category_icon("Telegram Premium") == "⭐"          # most specific word wins
+    assert category_icon("Spotify 1 Month") == "🎧"
+    assert category_icon("ChatGPT Plus") == "🤖"
+    assert category_icon("Mega Data 5GB") == "📶"
+    assert category_icon("Something unknown", "📦") == "📦" and category_icon(None, "📁") == "📁"
+
+
+def test_menu_labels_cover_both_languages_and_never_clash():
+    for action, labels in MENU_LABELS.items():
+        assert len(labels) == 2, action                      # one label per language
+    everything = [label for labels in MENU_LABELS.values() for label in labels]
+    assert len(everything) == len(set(everything))

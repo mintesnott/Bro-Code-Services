@@ -4,20 +4,23 @@ import logging
 import math
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message, User
+from aiogram.types import CallbackQuery, FSInputFile, Message, User
 
 from bot import keyboards as kb
 from bot.api import Backend, BackendError
 from bot.config import Settings
 from bot.events import state_key
 from bot.store import Store
-from bot.texts import esc, instruction_text, money, order_items_text, status_label, t
+from bot.texts import (
+    MENU_LABELS, category_icon, esc, instruction_text, money, order_items_text, progress_line, status_label, t,
+)
 
 log = logging.getLogger("bot")
 router = Router()
@@ -83,6 +86,25 @@ async def _home(target: Message | CallbackQuery, lang: str) -> None:
     await _send(target, t(lang, "menu_title"), kb.menu_kb(lang))
 
 
+def _tidy(text: str) -> str:
+    """Collapse the blank lines left behind by empty fields."""
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+BANNER = Path(__file__).resolve().parent.parent / "assets" / "banner.jpg"
+
+
+async def _welcome(message: Message, lang: str) -> None:
+    """Welcome card (with the banner image if you added one) + the permanent button bar + the menu."""
+    caption = t(lang, "welcome")
+    keyboard = kb.main_reply_kb(lang)
+    if BANNER.exists():
+        await message.answer_photo(FSInputFile(BANNER), caption=caption, reply_markup=keyboard)
+    else:
+        await message.answer(caption, reply_markup=keyboard)
+    await message.answer(t(lang, "menu_title"), reply_markup=kb.menu_kb(lang))
+
+
 # ------------------------------------------------------------------ start, language, menu
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext, store: Store) -> None:
@@ -91,7 +113,7 @@ async def cmd_start(message: Message, state: FSMContext, store: Store) -> None:
     if lang is None:
         await message.answer(t("en", "choose_language"), reply_markup=kb.language_kb())
         return
-    await message.answer(f"{t(lang, 'welcome')}\n\n{t(lang, 'menu_title')}", reply_markup=kb.menu_kb(lang))
+    await _welcome(message, lang)
 
 
 @router.callback_query(F.data.startswith("lang:"))
@@ -106,7 +128,9 @@ async def choose_language(call: CallbackQuery, store: Store, backend: Backend) -
     except BackendError as exc:
         await _error(call, lang, exc)
         return
-    await _send(call, f"{t(lang, 'welcome')}\n\n{t(lang, 'menu_title')}", kb.menu_kb(lang))
+    await _send(call, t(lang, "lang_set"))
+    if isinstance(call.message, Message):
+        await _welcome(call.message, lang)
 
 
 @router.message(Command("menu"))
@@ -141,6 +165,30 @@ async def cmd_orders(message: Message, state: FSMContext, store: Store, backend:
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, store: Store, settings: Settings) -> None:
+    await show_help(message, await _lang(store, message.from_user.id), settings)
+
+
+@router.message(F.text.in_(MENU_LABELS["shop"]))
+async def btn_shop(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_shop(message, await _lang(store, message.from_user.id), backend)
+
+
+@router.message(F.text.in_(MENU_LABELS["orders"]))
+async def btn_orders(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_orders(message, await _lang(store, message.from_user.id), backend, message.from_user.id)
+
+
+@router.message(F.text.in_(MENU_LABELS["language"]))
+async def btn_language(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(t("en", "choose_language"), reply_markup=kb.language_kb())
+
+
+@router.message(F.text.in_(MENU_LABELS["help"]))
+async def btn_help(message: Message, state: FSMContext, store: Store, settings: Settings) -> None:
+    await state.clear()
     await show_help(message, await _lang(store, message.from_user.id), settings)
 
 
@@ -197,8 +245,13 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
     except BackendError as exc:
         await _error(call, lang, exc)
         return
-    text = t(lang, "category_title", name=esc(detail["name"]), description=esc(detail.get("description"))).strip()
-    if not detail["children"] and not detail["products"]:
+    text = _tidy(t(
+        lang, "category_title",
+        icon=category_icon(detail["name"], "📁"), name=esc(detail["name"]), description=esc(detail.get("description")),
+    ))
+    if detail["children"] or detail["products"]:
+        text += "\n\n" + t(lang, "pick_option")
+    else:
         text += "\n\n" + t(lang, "category_empty")
     await _send(call, text, kb.category_kb(lang, detail))
 
@@ -211,10 +264,11 @@ async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> N
     except BackendError as exc:
         await _error(call, lang, exc)
         return
-    text = t(
+    text = _tidy(t(
         lang, "product_card",
-        name=esc(product["name"]), description=esc(product.get("description")), price=money(product["price"]),
-    )
+        icon=category_icon(product["name"], "📦"), name=esc(product["name"]),
+        description=esc(product.get("description")), price=money(product["price"]),
+    ))
     await _send(call, text, kb.product_kb(lang, product))
 
 
@@ -231,7 +285,11 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
         for f in data["fields"]
         if f["key"] in data["answers"]
     )
-    text = t(lang, "confirm_order", name=esc(data["product_name"]), price=money(data["price"]), details=details)
+    text = t(
+        lang, "confirm_order",
+        icon=category_icon(data["product_name"], "📦"), name=esc(data["product_name"]),
+        price=money(data["price"]), details=details,
+    )
     await _send(target, text, kb.confirm_kb(lang))
 
 
@@ -459,11 +517,12 @@ async def open_order(call: CallbackQuery, store: Store, backend: Backend) -> Non
     except BackendError as exc:
         await _error(call, lang, exc)
         return
-    text = t(
+    text = _tidy(t(
         lang, "order_detail",
         order=esc(order["order_number"]), items=esc(order_items_text(order)),
         total=money(order["total_amount"]), status=status_label(lang, order["status"]),
-    )
+        progress=progress_line(lang, order["status"]),
+    ))
     await _send(call, text, kb.order_actions_kb(lang, order))
 
 

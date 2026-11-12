@@ -151,7 +151,29 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
             .execution_options(populate_existing=True)
         )
         if tx is None:
-            return  # no evidence yet; stays PENDING until the device reports it
+            # The customer may have chosen the wrong payment method. Transaction ids are practically
+            # unique across providers, so a transaction with the same id on ANOTHER method is shown
+            # to an admin (never auto-verified) instead of leaving the claim silently pending.
+            other = await db.scalar(
+                select(BankTransaction)
+                .where(
+                    BankTransaction.reference == payment.claimed_reference,
+                    BankTransaction.method != payment.method,
+                )
+                .order_by(BankTransaction.id)
+                .limit(1)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if other is None:
+                return  # no evidence yet; stays PENDING until the device reports it
+            order = await lock_row(db, Order, payment.order_id)
+            problems = [
+                f"Payment method mismatch: the customer chose {payment.method.value} "
+                f"but the transaction arrived as {other.method.value}"
+            ] + _problems(payment, other, order)
+            _apply(payment, other, order, problems)
+            return
         order = await lock_row(db, Order, payment.order_id)
         _apply(payment, tx, order, _problems(payment, tx, order))
         return
@@ -224,16 +246,17 @@ async def ingest_transaction(
             raise HTTPException(409, "A transaction with this reference exists with a different amount or currency")
         return existing, True  # device retry / duplicate SMS: idempotent
 
-    # Claims that could be waiting for this evidence: same reference, or (bank transfers
-    # without a reference) same amount and currency.
+    # Claims that could be waiting for this evidence.
     waiting = (await db.scalars(
         select(Payment.id)
         .where(
-            Payment.method == tx.method,
             Payment.status == PaymentStatus.PENDING,
             or_(
+                # same id on ANY method (a customer may have picked the wrong one)
                 Payment.claimed_reference == reference,
+                # bank transfers without an id: same method, amount and currency
                 and_(
+                    Payment.method == tx.method,
                     Payment.claimed_reference.is_(None),
                     Payment.amount == tx.amount,
                     Payment.currency == tx.currency,

@@ -12,7 +12,7 @@ from app.schemas.payment import (
     ApproveIn, BankTransactionOut, DeviceMessageOut, PaymentAdminOut, ReasonIn,
 )
 from app.services.orders import lock_row
-from app.services.payments import approve_payment, reject_payment
+from app.services.payments import approve_payment, match_payment, reject_payment
 
 router = APIRouter(
     prefix="/admin",
@@ -48,6 +48,18 @@ async def list_device_messages(
     if status:
         stmt = stmt.where(DeviceMessage.status == status)
     return (await db.scalars(stmt.limit(min(limit, 200)).offset(offset))).all()
+
+
+@router.post("/payments/{payment_id}/rematch", response_model=PaymentAdminOut)
+async def rematch(payment_id: uuid.UUID, db: DbSession):
+    """Re-run matching for a payment that is still pending (e.g. after a rule change or a fix)."""
+    if await db.get(Payment, payment_id) is None:
+        raise HTTPException(404, "Payment not found")
+    await match_payment(db, payment_id)
+    await db.commit()
+    payment = await db.get(Payment, payment_id)
+    await db.refresh(payment)
+    return payment
 
 
 @router.post("/payments/{payment_id}/approve", response_model=PaymentAdminOut)

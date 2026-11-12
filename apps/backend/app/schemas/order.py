@@ -90,10 +90,13 @@ class PaymentClaimIn(BaseModel):
     payer_phone: str | None = Field(default=None, max_length=20)
     payer_account: str | None = Field(default=None, max_length=50)
     proof_url: str | None = Field(default=None, max_length=500)
+    # Text the customer pasted (their bank SMS, a receipt link, or just the id). The server
+    # extracts the reference from it; it is not stored.
+    pasted_text: str | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def _needs_identification(self):
-        if self.reference is None:
+        if self.reference is None and not (self.pasted_text or "").strip():
             if self.method != PaymentMethod.BANK_TRANSFER:
                 raise ValueError("A transaction reference is required for this payment method")
             digits = re.sub(r"\D", "", self.payer_account or "")
@@ -118,3 +121,16 @@ class PaymentPublic(BaseModel):
 class PaymentClaimResult(BaseModel):
     payment: PaymentPublic
     order_status: OrderStatus
+
+
+class ActiveOrderOut(BaseModel):
+    """Compact status line per order, polled by the Telegram bot to notify customers of changes."""
+    order_number: str
+    telegram_id: int
+    status: OrderStatus
+    payment_status: PaymentStatus | None
+
+
+class BotInfo(BaseModel):
+    auto_verify_max_amount: Decimal
+    order_expiry_minutes: int

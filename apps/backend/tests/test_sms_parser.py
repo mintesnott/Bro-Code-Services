@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from app.services.sms_parser import (
     EAT, KIND_FAILED, KIND_NOT_PAYMENT, KIND_PAYMENT, KIND_UNRECOGNIZED,
-    account_tail, names_overlap, normalize_reference, parse_sms,
+    account_tail, extract_reference, names_overlap, normalize_reference, parse_sms,
 )
 from tests import sms_samples as S
 
@@ -106,3 +106,26 @@ def test_names_overlap_needs_a_shared_meaningful_word():
     assert names_overlap("Abebe Tesfaye", "Abebe W/hawariat Kebede Tesfaye")
     assert not names_overlap("Abebe Tesfaye", "Yonas Yirga")
     assert not names_overlap(None, "Abebe") and not names_overlap("", "")
+
+
+# ---------------------------------------------------------------- reading customer-pasted text
+def test_extract_reference_from_pasted_sms_text():
+    assert extract_reference("Your transaction number is DK91WTNL4H. Your current balance is ETB 104.66.") == "DK91WTNL4H"
+    assert extract_reference(S.telebirr_received(txn="DKX12ABC3D")) == "DKX12ABC3D"
+    assert extract_reference("Ref No: FT26123ABCDE sent to Abebe") == "FT26123ABCDE"
+    assert extract_reference("you paid. Txn ID: DJK12AB345C ok") == "DJK12AB345C"
+
+
+def test_extract_reference_prefers_a_receipt_link_and_accepts_a_bare_id():
+    assert extract_reference(S.cbe_birr(txn="DJK12AB345C")) == "DJK12AB345C"
+    assert extract_reference("https://transactioninfo.ethiotelecom.et/receipt/DK91WTNL4H") == "DK91WTNL4H"
+    assert extract_reference("  dk91wtnl4h ") == "DK91WTNL4H"
+    assert extract_reference("DJO-491-ZPLI") == "DJO-491-ZPLI"
+
+
+def test_extract_reference_does_not_invent_one():
+    assert extract_reference("hello there, I paid") is None
+    assert extract_reference("Refunded ETB 5.00 to you") is None   # 'Ref' inside another word
+    assert extract_reference("12345") is None                      # too short to be an id
+    assert extract_reference("5.00") is None
+    assert extract_reference("") is None and extract_reference(None) is None

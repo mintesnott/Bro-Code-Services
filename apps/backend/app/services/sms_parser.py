@@ -259,3 +259,41 @@ def parse_sms(sender: str | None, body: str) -> ParseResult:
     if re.search(r"telebirr|ethio\s*telecom|transaction\s+number\s+is", text, re.IGNORECASE):
         return _parse_telebirr(text)
     return ParseResult(KIND_UNRECOGNIZED, detail="Sender or format not recognised")
+
+
+# ---------------------------------------------------------------- reading what a CUSTOMER pastes
+# A customer pastes the SMS from THEIR bank/wallet (a different text from the one the business
+# phone receives), a receipt link, or just the transaction number. We only need the reference.
+_RECEIPT_URL = re.compile(r"https?://[^\s]*(?:cbe\.com\.et|ethiotelecom\.et)[^\s]*", re.IGNORECASE)
+_REFERENCE_PATTERNS = [
+    re.compile(r"transaction\s+(?:number|id|no\.?)(?:\s+is\s+|\s*[:#]\s*|\s+)(?P<ref>[A-Za-z0-9]{6,})", re.IGNORECASE),
+    re.compile(r"\bTxn\s*ID(?:\s+is\s+|\s*[:#]\s*|\s+)(?P<ref>[A-Za-z0-9]{6,})", re.IGNORECASE),
+    re.compile(
+        r"\bRef(?:erence)?\.?(?:\s*(?:No\.?|Number|ID))?(?:\s+is\s+|\s*[:#]\s*)(?P<ref>[A-Za-z0-9]{6,})",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?P<ref>FT[0-9A-Z]{8,})\b"),  # CBE core-banking style references
+]
+
+
+def extract_reference(text: str | None) -> str | None:
+    """Best-effort transaction reference from customer-pasted text, or None if there isn't one."""
+    value = (text or "").strip()
+    if not value:
+        return None
+
+    link = _RECEIPT_URL.search(value)
+    if link:
+        reference = normalize_reference(link.group(0).rstrip(".,);"))
+        if reference:
+            return reference
+
+    for pattern in _REFERENCE_PATTERNS:
+        match = pattern.search(value)
+        if match:
+            return normalize_reference(match["ref"])
+
+    # Just the id on its own, e.g. "DK91WTNL4H"
+    if re.fullmatch(r"[A-Za-z0-9-]{6,40}", value):
+        return normalize_reference(value)
+    return None

@@ -1,0 +1,99 @@
+"""Thin client for the backend. The bot never touches the database: it only calls this API."""
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+
+class BackendError(Exception):
+    """status 0 means the backend could not be reached at all."""
+
+    def __init__(self, status: int, code: str | None, message: str):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+def _parse_error(response: httpx.Response) -> tuple[str | None, str]:
+    try:
+        body = response.json()
+    except ValueError:
+        return None, response.text[:200]
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        return detail.get("code"), str(detail.get("message") or detail)
+    if isinstance(detail, str):
+        return None, detail
+    if isinstance(detail, list):
+        return None, "; ".join(str(d.get("msg", d)) for d in detail if isinstance(d, dict))
+    return None, response.text[:200]
+
+
+class Backend:
+    def __init__(self, base_url: str, bot_key: str):
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"), headers={"X-Bot-Key": bot_key}, timeout=15.0
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            response = await self._client.request(method, f"/api/v1{path}", **kwargs)
+        except httpx.HTTPError as exc:
+            raise BackendError(0, "unreachable", f"{type(exc).__name__}") from exc
+        if response.status_code >= 400:
+            code, message = _parse_error(response)
+            raise BackendError(response.status_code, code, message)
+        return response.json() if response.content else None
+
+    # ---- catalog (public)
+    async def categories(self) -> list[dict]:
+        return await self._request("GET", "/catalog/categories")
+
+    async def category(self, category_id: str) -> dict:
+        return await self._request("GET", f"/catalog/category-by-id/{category_id}")
+
+    async def product(self, product_id: str) -> dict:
+        return await self._request("GET", f"/catalog/products/{product_id}")
+
+    # ---- shop information
+    async def info(self) -> dict:
+        return await self._request("GET", "/bot/info")
+
+    async def receiving_accounts(self) -> list[dict]:
+        return await self._request("GET", "/bot/receiving-accounts")
+
+    # ---- customers and orders
+    async def upsert_customer(self, telegram_id: int, full_name: str, username: str | None) -> dict:
+        return await self._request(
+            "PUT", "/bot/customers",
+            json={"telegram_id": telegram_id, "full_name": full_name[:150], "telegram_username": username},
+        )
+
+    async def create_order(self, telegram_id: int, product_id: str, answers: dict[str, str]) -> dict:
+        return await self._request(
+            "POST", "/bot/orders",
+            json={"telegram_id": telegram_id,
+                  "items": [{"product_id": product_id, "quantity": 1, "customer_input": answers}]},
+        )
+
+    async def order(self, order_number: str, telegram_id: int) -> dict:
+        return await self._request("GET", f"/bot/orders/{order_number}", params={"telegram_id": telegram_id})
+
+    async def my_orders(self, telegram_id: int) -> list[dict]:
+        return await self._request("GET", "/bot/orders", params={"telegram_id": telegram_id})
+
+    async def cancel_order(self, order_number: str, telegram_id: int) -> dict:
+        return await self._request(
+            "POST", f"/bot/orders/{order_number}/cancel", params={"telegram_id": telegram_id}
+        )
+
+    async def submit_claim(self, order_number: str, body: dict) -> dict:
+        return await self._request("POST", f"/bot/orders/{order_number}/payment", json=body)
+
+    async def active_orders(self) -> list[dict]:
+        return await self._request("GET", "/bot/active-orders")

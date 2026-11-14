@@ -186,8 +186,16 @@ class LatestPaymentOut(BaseModel):
 
 
 class OrderAdminListOut(OrderOut):
+    customer: CustomerOut
     latest_payment: LatestPaymentOut | None = None
     assigned_admin: AdminIdentityOut | None = None
+
+
+class OrderAdminPageOut(BaseModel):
+    items: list[OrderAdminListOut]
+    total: int
+    limit: int
+    offset: int
 
 
 class OrderAdminDetail(OrderOut):

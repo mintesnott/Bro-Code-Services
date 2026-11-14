@@ -7,6 +7,7 @@ import LoginPage from './pages/LoginPage'
 import ModulePlaceholder from './pages/ModulePlaceholder'
 import ReportsPage from './pages/ReportsPage'
 import OrdersPage from './pages/OrdersPage'
+import PaymentsPage from './pages/PaymentsPage'
 
 function App() {
   return (
@@ -20,7 +21,7 @@ function App() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/orders" element={<OrdersPage />} />
-              <Route path="/payments" element={<ModulePlaceholder />} />
+              <Route path="/payments" element={<PaymentsPage />} />
               <Route path="/catalog" element={<ModulePlaceholder />} />
               <Route path="/admins" element={<ModulePlaceholder />} />
               <Route path="/settings" element={<ModulePlaceholder />} />

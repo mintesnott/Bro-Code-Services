@@ -156,6 +156,11 @@ class PaymentAdminOut(BaseModel):
     created_at: datetime
 
 
+class PaymentAdminListOut(PaymentAdminOut):
+    order_number: str
+    customer: CustomerOut
+
+
 class ApproveIn(BaseModel):
     bank_transaction_id: uuid.UUID | None = None
     note: str | None = Field(default=None, max_length=500)

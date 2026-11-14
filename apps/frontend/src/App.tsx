@@ -5,6 +5,7 @@ import DashboardLayout from './layouts/DashboardLayout'
 import DashboardPage from './pages/DashboardPage'
 import LoginPage from './pages/LoginPage'
 import ModulePlaceholder from './pages/ModulePlaceholder'
+import ReportsPage from './pages/ReportsPage'
 
 function App() {
   return (
@@ -16,6 +17,7 @@ function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<DashboardLayout />}>
               <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
               <Route path="/orders" element={<ModulePlaceholder />} />
               <Route path="/payments" element={<ModulePlaceholder />} />
               <Route path="/catalog" element={<ModulePlaceholder />} />

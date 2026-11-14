@@ -12,6 +12,7 @@ const allRoles: AdminRole[] = ['super_admin', 'admin', 'support']
 
 const navigation: NavigationItem[] = [
   { label: 'Overview', path: '/dashboard', roles: allRoles },
+  { label: 'Reports', path: '/reports', roles: allRoles },
   { label: 'Orders', path: '/orders', roles: allRoles },
   { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'] },
   { label: 'Catalog', path: '/catalog', roles: ['super_admin', 'admin'] },
@@ -38,7 +39,7 @@ export default function DashboardLayout() {
 
   return (
     <div className="min-h-screen bg-surface md:flex">
-      <aside className="flex min-h-auto w-full flex-col bg-brand-dark p-4 text-white md:min-h-screen md:w-64 md:p-5">
+      <aside className="flex min-h-0 w-full flex-col bg-brand-dark p-4 text-white md:min-h-screen md:w-64 md:p-5">
         <div className="flex items-center gap-3 border-b border-white/10 px-2 pb-5">
           <div className="grid size-10 place-items-center rounded-xl border border-white/15 bg-blue-900 text-sm font-extrabold">
             BC

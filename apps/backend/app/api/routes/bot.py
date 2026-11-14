@@ -1,4 +1,5 @@
-from datetime import timedelta
+import hashlib
+from datetime import UTC, datetime, timedelta
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +11,8 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import AdminNotificationOutbox, Customer, Order, OrderAssignment, OrderStatus, Payment, PaymentMethod, PaymentStatus, ReceivingAccount
+from app.models.admin_user import AdminUser
+from app.models.telegram_link_token import TelegramLinkToken
 from app.schemas.order import (
     ActiveOrderOut, BotInfo, BotProfile, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
     PaymentClaimIn, PaymentClaimResult, PaymentPublic, ReceivingAccountPublic,
@@ -216,6 +219,78 @@ async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     order.status = OrderStatus.CANCELLED
     await db.commit()
     return await load_order(db, order.id)
+
+
+# ------------------------------------------------------------------ dashboard account linking
+class AdminLinkIn(BaseModel):
+    code: str
+    telegram_id: int
+
+
+@router.post("/admin/link")
+async def link_dashboard_admin(payload: AdminLinkIn, db: DbSession):
+    # The shared bot key authenticates the bot service; this check validates
+    # the Telegram identity against the configured administrator allowlist.
+    if payload.telegram_id not in configured_admin_ids():
+        raise HTTPException(403, "Account linking failed")
+
+    code = payload.code.strip().upper()
+    if len(code) != 16 or any(char not in "0123456789ABCDEF" for char in code):
+        raise HTTPException(400, "Invalid or expired linking code")
+
+    token_hash = hashlib.sha256(code.encode()).hexdigest()
+
+    # Read the token first to identify its dashboard account.
+    token = await db.scalar(
+        select(TelegramLinkToken).where(
+            TelegramLinkToken.token_hash == token_hash
+        )
+    )
+    now = datetime.now(UTC)
+    if token is None or token.used_at is not None or token.expires_at <= now:
+        raise HTTPException(400, "Invalid or expired linking code")
+
+    # Lock order is always admin first, then token, avoiding lock-order deadlocks
+    # with simultaneous dashboard code-generation requests.
+    admin = await db.scalar(
+        select(AdminUser)
+        .where(AdminUser.id == token.admin_id)
+        .with_for_update()
+    )
+    if admin is None or not admin.is_active:
+        raise HTTPException(400, "Account linking failed")
+
+    token = await db.scalar(
+        select(TelegramLinkToken)
+        .where(TelegramLinkToken.token_hash == token_hash)
+        .with_for_update()
+    )
+    now = datetime.now(UTC)
+    if token is None or token.admin_id != admin.id or token.used_at is not None or token.expires_at <= now:
+        raise HTTPException(400, "Invalid or expired linking code")
+
+    if admin.telegram_id is not None and admin.telegram_id != payload.telegram_id:
+        raise HTTPException(409, "Dashboard account is already linked")
+
+    # A Telegram identity cannot be attached to a different dashboard account.
+    existing = await db.scalar(
+        select(AdminUser.id).where(
+            AdminUser.telegram_id == payload.telegram_id,
+            AdminUser.id != admin.id,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(409, "Telegram account is already linked")
+
+    token.used_at = now
+    admin.telegram_id = payload.telegram_id
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "Account linking failed")
+
+    return {"linked": True}
 
 
 # ------------------------------------------------------------------ admin actions from Telegram

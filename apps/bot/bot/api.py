@@ -102,6 +102,13 @@ class Backend:
     async def profile(self, telegram_id: int) -> dict:
         return await self._request("GET", "/bot/profile", params={"telegram_id": telegram_id})
 
+    async def admin_link(self, code: str, telegram_id: int) -> dict:
+        return await self._request(
+            "POST",
+            "/bot/admin/link",
+            json={"code": code, "telegram_id": telegram_id},
+        )
+
     async def admin_todo(self, admin_telegram_id: int) -> list[dict]:
         return await self._request(
             "GET",

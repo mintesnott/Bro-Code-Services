@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 
 from bot import keyboards as kb
@@ -16,6 +16,34 @@ _ACTIONS = {"proc": "processing", "done": "completed"}
 
 def _is_admin(settings: Settings, user_id: int) -> bool:
     return user_id in parse_ids(settings.ADMIN_IDS)
+
+
+@router.message(Command("link"))
+async def cmd_link(
+    message: Message,
+    command: CommandObject,
+    backend: Backend,
+    settings: Settings,
+) -> None:
+    if message.chat.type != "private":
+        await message.answer("Please use this command in a private chat with the bot.")
+        return
+
+    if message.from_user is None or not _is_admin(settings, message.from_user.id):
+        return
+
+    code = (command.args or "").strip()
+    if len(code) != 16 or any(char.upper() not in "0123456789ABCDEF" for char in code):
+        await message.answer("Usage: /link YOUR_16_CHARACTER_CODE")
+        return
+
+    try:
+        await backend.admin_link(code, message.from_user.id)
+    except BackendError:
+        await message.answer("Account linking failed. Generate a new code from the dashboard and try again.")
+        return
+
+    await message.answer("✅ Your Telegram account is now linked to your dashboard account.")
 
 
 @router.message(Command("todo"))

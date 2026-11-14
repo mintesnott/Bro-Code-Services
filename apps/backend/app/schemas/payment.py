@@ -165,6 +165,33 @@ class ReasonIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+
+class AdminIdentityOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    full_name: str
+    email: str
+    role: str
+
+
+class LatestPaymentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    method: PaymentMethod
+    status: PaymentStatus
+    amount: Decimal
+    currency: str
+    created_at: datetime
+
+
+class OrderAdminListOut(OrderOut):
+    latest_payment: LatestPaymentOut | None = None
+    assigned_admin: AdminIdentityOut | None = None
+
+
 class OrderAdminDetail(OrderOut):
     customer: CustomerOut
     payments: list[PaymentAdminOut]
+    latest_payment: LatestPaymentOut | None = None
+    assigned_admin: AdminIdentityOut | None = None

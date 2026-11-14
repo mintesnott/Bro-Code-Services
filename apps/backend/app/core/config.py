@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     DB_ECHO: bool = False
 
     BOT_API_KEY: str
+    FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     ADMIN_IDS: str = ""  # shared Telegram admin IDs, comma-separated
     ORDER_EXPIRY_MINUTES: int = 30
     RECEIVED_AT_TOLERANCE_MINUTES: int = 10

@@ -75,7 +75,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "error_generic": "😕 Something went wrong. Please try again in a moment.",
         "error_unreachable": "🔌 I can't reach the shop system right now. Please try again shortly.",
         "flow_cancelled": "Cancelled.",
-        "help": "💬 <b>Help</b>\n━━━━━━━━━━━━━━\n1️⃣ Tap <b>Shop</b> and pick a product\n2️⃣ Confirm your order\n3️⃣ Pay using the instructions\n4️⃣ Paste the bank SMS here — we verify it automatically\n\n{support}",
+        "help": "📘 <b>Bot Guide</b>\n━━━━━━━━━━━━━━\n🛍 <b>Shop</b> — Browse products and pay with Telebirr, CBE Birr or CBE\n💳 <b>Payments</b> — Paste your bank SMS or transaction number to verify\n📦 <b>My orders</b> — Track pending, paid and delivered orders\n⏳ <b>Pending payments</b> — Finish payment for open orders\n👤 <b>Profile</b> — Your account details\n💬 <b>Support</b> — Help and answers\n📜 <b>Policies</b> — Refunds and warranty\n⌨️ Commands: /start /shop /orders /pending /profile /support /policies /help\n🔒 <b>Security</b> — Delivery happens only after your payment is verified.\n\n{support}",
         "support_line": "Need a person? Contact {contact}.",
         "support_none": "Need a person? Please contact support.",
         "n_paid": "✅ <b>Payment verified!</b> Order <b>{order}</b> is paid. We're preparing your item.",
@@ -99,6 +99,21 @@ TEXTS: dict[str, dict[str, str]] = {
         "prog_payment": "Payment",
         "prog_processing": "Processing",
         "prog_done": "Delivered",
+        "btn_pending": "⏳ Pending payments",
+        "btn_profile": "👤 My profile",
+        "btn_support": "💬 Support",
+        "btn_policies": "📜 Policies",
+        "btn_channel": "📣 Channel",
+        "btn_reviews": "⭐ Reviews",
+        "btn_logs": "🧾 Bot logs",
+        "btn_change_language": "🌐 Change language",
+        "language_name": "English",
+        "profile_none": "not set",
+        "pending_title": "⏳ <b>Pending payments</b>\n━━━━━━━━━━━━━━\nThese orders are waiting for payment 👇",
+        "pending_empty": "🎉 You have no pending payments.",
+        "profile": "👤 <b>Your profile</b>\n━━━━━━━━━━━━━━\n🪪 Name: {name}\n🔗 Username: {username}\n🆔 ID: <code>{tid}</code>\n📅 Member since: {since}\n✅ Delivered orders: {delivered}\n📦 Total orders: {total}\n🌐 Language: {language}",
+        "support": "💬 <b>Support</b>\n━━━━━━━━━━━━━━\nNeed help with an order or a payment? Send us your <b>order number</b> and a short description.\n\n{contact}\n\n<b>Quick answers</b>\n• <b>Paid but not delivered?</b> Verification is usually instant. Payments above {cap} ETB are checked by our team.\n• <b>Sent a different amount?</b> Contact support with your order number.\n• <b>Paid with a different method?</b> Send the transaction number anyway — we will check it.",
+        "policies": "📜 <b>Our policies</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>Payments</b>\nWe deliver only after your payment is verified against the bank's own confirmation SMS. Send the exact amount; a different amount is checked manually.\n\n2️⃣ <b>Refunds</b>\nIf your payment is verified but we cannot deliver your order, you are refunded in full. Payments sent by mistake (wrong amount or a duplicate) are reviewed case by case — contact support with your order number.\n\n3️⃣ <b>Warranty</b>\nProducts that state a warranty are covered for that period. If there is a problem we replace the service or refund you.\n\n4️⃣ <b>Our promise</b>\nWe are honest about what we sell, we verify every payment, and we answer every support request.",
     },
     "am": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
@@ -163,7 +178,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "error_generic": "😕 የሆነ ችግር ተፈጥሯል። እባክዎ ከጥቂት ጊዜ በኋላ ይሞክሩ።",
         "error_unreachable": "🔌 አሁን ከሱቅ ስርዓቱ ጋር መገናኘት አልቻልኩም። እባክዎ ትንሽ ቆይተው ይሞክሩ።",
         "flow_cancelled": "ተሰርዟል።",
-        "help": "💬 <b>እገዛ</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>ሱቅ</b> ን ተጭነው ምርት ይምረጡ\n2️⃣ ትዕዛዝዎን ያረጋግጡ\n3️⃣ በተሰጠው መመሪያ መሰረት ይክፈሉ\n4️⃣ የባንኩን SMS እዚህ ይለጥፉ — በራስ-ሰር እናረጋግጣለን\n\n{support}",
+        "help": "📘 <b>የቦት መመሪያ</b>\n━━━━━━━━━━━━━━\n🛍 <b>ሱቅ</b> — ምርቶችን ይመልከቱ፤ በቴሌብር፣ በCBE ብር ወይም በCBE ይክፈሉ\n💳 <b>ክፍያ</b> — ለማረጋገጥ የባንክ SMS ወይም የግብይት ቁጥር ይለጥፉ\n📦 <b>ትዕዛዞቼ</b> — በመጠበቅ ላይ፣ የተከፈሉና የደረሱ ትዕዛዞችን ይከታተሉ\n⏳ <b>ያልተጠናቀቁ ክፍያዎች</b> — ክፍያቸውን ያልጨረሱ ትዕዛዞችን ይጨርሱ\n👤 <b>መገለጫ</b> — የመለያዎ መረጃ\n💬 <b>ድጋፍ</b> — እገዛና መልሶች\n📜 <b>ፖሊሲዎች</b> — ገንዘብ ተመላሽና ዋስትና\n⌨️ ትዕዛዞች: /start /shop /orders /pending /profile /support /policies /help\n🔒 <b>ደህንነት</b> — እቃ የሚደርሰው ክፍያዎ ከተረጋገጠ በኋላ ብቻ ነው።\n\n{support}",
         "support_line": "ሰው ያስፈልግዎታል? {contact} ን ያግኙ።",
         "support_none": "ሰው ያስፈልግዎታል? እባክዎ ድጋፍ ሰጪውን ያግኙ።",
         "n_paid": "✅ <b>ክፍያዎ ተረጋግጧል!</b> ትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
@@ -187,6 +202,21 @@ TEXTS: dict[str, dict[str, str]] = {
         "prog_payment": "ክፍያ",
         "prog_processing": "ሂደት",
         "prog_done": "ተጠናቋል",
+        "btn_pending": "⏳ ያልተጠናቀቁ ክፍያዎች",
+        "btn_profile": "👤 መገለጫዬ",
+        "btn_support": "💬 ድጋፍ",
+        "btn_policies": "📜 ፖሊሲዎች",
+        "btn_channel": "📣 ቻናል",
+        "btn_reviews": "⭐ አስተያየቶች",
+        "btn_logs": "🧾 የቦት መዝገብ",
+        "btn_change_language": "🌐 ቋንቋ ቀይር",
+        "language_name": "አማርኛ",
+        "profile_none": "አልተዘጋጀም",
+        "pending_title": "⏳ <b>ያልተጠናቀቁ ክፍያዎች</b>\n━━━━━━━━━━━━━━\nክፍያ የሚጠብቁ ትዕዛዞች 👇",
+        "pending_empty": "🎉 ምንም ያልተጠናቀቀ ክፍያ የለዎትም።",
+        "profile": "👤 <b>መገለጫዎ</b>\n━━━━━━━━━━━━━━\n🪪 ስም: {name}\n🔗 የተጠቃሚ ስም: {username}\n🆔 መለያ: <code>{tid}</code>\n📅 አባል ከ: {since}\n✅ የደረሱ ትዕዛዞች: {delivered}\n📦 ጠቅላላ ትዕዛዞች: {total}\n🌐 ቋንቋ: {language}",
+        "support": "💬 <b>ድጋፍ</b>\n━━━━━━━━━━━━━━\nስለ ትዕዛዝ ወይም ክፍያ እገዛ ይፈልጋሉ? <b>የትዕዛዝ ቁጥርዎን</b> እና አጭር መግለጫ ይላኩልን።\n\n{contact}\n\n<b>ፈጣን መልሶች</b>\n• <b>ከፍያለሁ ግን አልደረሰኝም?</b> ማረጋገጫው ብዙውን ጊዜ ወዲያውኑ ነው። ከ{cap} ብር በላይ የሆኑ በቡድናችን ይታያሉ።\n• <b>የተለየ መጠን ልኬያለሁ?</b> የትዕዛዝ ቁጥርዎን ይዘው ድጋፍ ሰጪውን ያግኙ።\n• <b>በሌላ መንገድ ከፍያለሁ?</b> የግብይት ቁጥሩን ይላኩ — እኛ እናጣራለን።",
+        "policies": "📜 <b>ፖሊሲዎቻችን</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>ክፍያዎች</b>\nእቃ የምናደርሰው ክፍያዎ ከባንኩ የማረጋገጫ SMS ጋር ከተረጋገጠ በኋላ ብቻ ነው። ትክክለኛውን መጠን ይላኩ፤ የተለየ መጠን በሰው ይታያል።\n\n2️⃣ <b>ገንዘብ ተመላሽ</b>\nክፍያዎ ተረጋግጦ ትዕዛዝዎን ማድረስ ካልቻልን ሙሉ ገንዘብዎ ይመለሳል። በስህተት የተላኩ ክፍያዎች (የተሳሳተ መጠን ወይም ድግግሞሽ) እያንዳንዳቸው ይታያሉ — የትዕዛዝ ቁጥርዎን ይዘው ድጋፍ ሰጪውን ያግኙ።\n\n3️⃣ <b>ዋስትና</b>\nዋስትና የተጠቀሰባቸው ምርቶች በዚያ ጊዜ ውስጥ ይሸፈናሉ። ችግር ካለ አገልግሎቱን እንተካለን ወይም ገንዘብ እንመልሳለን።\n\n4️⃣ <b>ቃላችን</b>\nስለምንሸጠው ነገር ሐቀኞች ነን፤ እያንዳንዱን ክፍያ እናረጋግጣለን፤ ለእያንዳንዱ የድጋፍ ጥያቄ ምላሽ እንሰጣለን።",
     },
 }
 
@@ -208,7 +238,7 @@ METHODS: dict[str, dict[str, dict[str, str]]] = {
 # ---------------------------------------------------------------- menu labels (persistent bottom bar)
 MENU_LABELS: dict[str, set[str]] = {
     action: {TEXTS[lang][f"btn_{action}"] for lang in LANGS}
-    for action in ("shop", "orders", "language", "help")
+    for action in ("shop", "orders", "pending", "profile", "support", "language", "help", "policies")
 }
 
 # ---------------------------------------------------------------- icons picked from a name

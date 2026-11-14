@@ -1,0 +1,227 @@
+import pytest_asyncio
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.models import Order, OrderAssignment
+from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _customer(client, bot_h):
+    await register_customer(client, bot_h)
+
+
+async def _paid_order(client, bot_h, device_h, catalog, reference):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order["order_number"], reference)
+    await ingest(client, device_h, reference, "5.00")
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+    return order["order_number"]
+
+
+def _admin_params(admin_id=9001):
+    return {"admin_telegram_id": admin_id}
+
+
+async def test_admin_detail_carries_what_is_needed_to_deliver(
+    client, bot_h, device_h, catalog
+):
+    number = await _paid_order(client, bot_h, device_h, catalog, "ADMIN00001")
+    r = await client.get(
+        f"{API}/bot/admin/orders/{number}",
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert r.status_code == 200
+    detail = r.json()
+    assert detail["status"] == "paid"
+    assert detail["items"][0]["customer_input"] == {"phone_number": "0911000000"}
+    assert detail["customer"]["telegram_id"] == 1001
+    [payment] = detail["payments"]
+    assert payment["status"] == "verified"
+    assert payment["verification_method"] == "auto"
+
+
+async def test_todo_lists_only_assigned_paid_and_processing_orders(
+    client, bot_h, device_h, catalog
+):
+    paid = await _paid_order(client, bot_h, device_h, catalog, "ADMIN00002")
+    await place_order(client, bot_h, catalog.p5.id)
+
+    r = await client.get(
+        f"{API}/bot/admin/todo",
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert r.status_code == 200
+    assert [o["order_number"] for o in r.json()] == [paid]
+
+
+async def test_admin_can_move_assigned_order_to_processing_then_completed(
+    client, bot_h, device_h, catalog, db
+):
+    number = await _paid_order(client, bot_h, device_h, catalog, "ADMIN00003")
+    url = f"{API}/bot/admin/orders/{number}/status"
+
+    r = await client.post(
+        url,
+        json={"status": "processing"},
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert r.status_code == 200 and r.json()["status"] == "processing"
+
+    r = await client.post(
+        url,
+        json={"status": "completed"},
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert r.status_code == 200 and r.json()["status"] == "completed"
+    assert (await get_order(client, bot_h, number))["status"] == "completed"
+
+    order = await db.scalar(select(Order).where(Order.order_number == number))
+    assignment = await db.scalar(
+        select(OrderAssignment).where(OrderAssignment.order_id == order.id)
+    )
+    assert assignment.assigned_admin_telegram_id == 9001
+    assert assignment.fulfilled_by_telegram_id == 9001
+    assert assignment.fulfilled_at is not None
+
+    todo = await client.get(
+        f"{API}/bot/admin/todo",
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert todo.status_code == 200
+    assert todo.json() == []
+
+
+async def test_admin_cannot_access_another_admins_order(
+    client, bot_h, device_h, catalog
+):
+    first = await _paid_order(client, bot_h, device_h, catalog, "OWNER000001")
+    second = await _paid_order(client, bot_h, device_h, catalog, "OWNER000002")
+
+    # The first and second paid orders are assigned to 9001 and 9002.
+    first_detail = await client.get(
+        f"{API}/bot/admin/orders/{first}",
+        headers=bot_h,
+        params=_admin_params(9001),
+    )
+    second_detail = await client.get(
+        f"{API}/bot/admin/orders/{second}",
+        headers=bot_h,
+        params=_admin_params(9001),
+    )
+    assert first_detail.status_code == 200
+    assert second_detail.status_code == 404
+
+    # Admin 9002 can access the second order, but not the first.
+    second_detail = await client.get(
+        f"{API}/bot/admin/orders/{second}",
+        headers=bot_h,
+        params=_admin_params(9002),
+    )
+    first_detail = await client.get(
+        f"{API}/bot/admin/orders/{first}",
+        headers=bot_h,
+        params=_admin_params(9002),
+    )
+    assert second_detail.status_code == 200
+    assert first_detail.status_code == 404
+
+
+async def test_admin_cannot_update_another_admins_order(
+    client, bot_h, device_h, catalog
+):
+    number = await _paid_order(client, bot_h, device_h, catalog, "OWNER000003")
+
+    # This order belongs to 9001. Admin 9002 must not change it.
+    r = await client.post(
+        f"{API}/bot/admin/orders/{number}/status",
+        json={"status": "processing"},
+        headers=bot_h,
+        params=_admin_params(9002),
+    )
+    assert r.status_code == 404
+    assert (await get_order(client, bot_h, number))["status"] == "paid"
+
+
+async def test_unconfigured_telegram_id_is_forbidden(client, bot_h):
+    r = await client.get(
+        f"{API}/bot/admin/todo",
+        headers=bot_h,
+        params=_admin_params(777777),
+    )
+    assert r.status_code == 403
+
+
+async def test_admin_identity_is_required(client, bot_h):
+    assert (await client.get(
+        f"{API}/bot/admin/todo", headers=bot_h
+    )).status_code == 422
+
+    assert (await client.get(
+        f"{API}/bot/admin/orders/BC-X", headers=bot_h
+    )).status_code == 422
+
+    assert (await client.post(
+        f"{API}/bot/admin/orders/BC-X/status",
+        json={"status": "processing"},
+        headers=bot_h,
+    )).status_code == 422
+
+
+async def test_invalid_admin_moves_are_refused(
+    client, bot_h, catalog, device_h
+):
+    unpaid = await place_order(client, bot_h, catalog.p5.id)
+    url = f"{API}/bot/admin/orders/{unpaid['order_number']}/status"
+
+    r = await client.post(
+        url,
+        json={"status": "processing"},
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    # Unpaid orders have no assignment, so they are hidden from admin endpoints.
+    assert r.status_code == 404
+
+    paid = await _paid_order(client, bot_h, device_h, catalog, "ADMIN00004")
+    url = f"{API}/bot/admin/orders/{paid}/status"
+
+    for status in ("refunded", "paid"):
+        r = await client.post(
+            url,
+            json={"status": status},
+            headers=bot_h,
+            params=_admin_params(),
+        )
+        assert r.status_code == 422
+
+    r = await client.post(
+        f"{API}/bot/admin/orders/BC-NOPE0000/status",
+        json={"status": "processing"},
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert r.status_code == 404
+
+
+async def test_admin_endpoints_still_require_the_bot_key(client):
+    assert (await client.get(
+        f"{API}/bot/admin/todo",
+        params=_admin_params(),
+    )).status_code == 401
+
+    assert (await client.get(
+        f"{API}/bot/admin/orders/BC-X",
+        params=_admin_params(),
+    )).status_code == 401
+
+    assert (await client.post(
+        f"{API}/bot/admin/orders/BC-X/status",
+        json={"status": "processing"},
+        params=_admin_params(),
+    )).status_code == 401

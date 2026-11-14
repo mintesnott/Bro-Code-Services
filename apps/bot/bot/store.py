@@ -20,6 +20,7 @@ class Store:
         self._exec(
             "CREATE TABLE IF NOT EXISTS users (chat_id INTEGER PRIMARY KEY, lang TEXT NOT NULL)"
         )
+        self._exec("CREATE TABLE IF NOT EXISTS seen_keys (key TEXT PRIMARY KEY)")
         self._exec(
             "CREATE TABLE IF NOT EXISTS watched ("
             "order_number TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, last_state TEXT NOT NULL)"
@@ -61,3 +62,9 @@ class Store:
     async def watched(self) -> dict[str, Watched]:
         rows = await self._run("SELECT order_number, chat_id, last_state FROM watched")
         return {r[0]: Watched(r[0], r[1], r[2]) for r in rows}
+
+    async def seen(self, key: str) -> bool:
+        return bool(await self._run("SELECT 1 FROM seen_keys WHERE key = ?", (key,)))
+
+    async def mark(self, key: str) -> None:
+        await self._run("INSERT OR IGNORE INTO seen_keys (key) VALUES (?)", (key,))

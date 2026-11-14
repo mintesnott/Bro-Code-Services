@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     BOT_API_KEY: str
     BACKEND_URL: str = "http://127.0.0.1:8000"
     SUPPORT_CONTACT: str = ""          # e.g. "@your_support_username"
+    ADMIN_IDS: str = ""                # Telegram user ids of admins, comma separated, e.g. "123456789,987654321"
+    CHANNEL_URL: str = ""              # e.g. "https://t.me/your_channel"  (button on the guide)
+    REVIEWS_URL: str = ""              # e.g. "https://t.me/your_reviews_channel"
+    LOGS_URL: str = ""                 # public link to the activity channel
+    LOG_CHANNEL_ID: str = ""           # "@channelname" or "-100..."; the bot must be an admin there
     BOT_STATE_DB: str = "bot_state.db"  # small local file: language per user + orders being watched
     POLL_INTERVAL_SECONDS: int = 10
 

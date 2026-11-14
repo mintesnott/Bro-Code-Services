@@ -96,6 +96,7 @@ def test_icons_are_picked_from_the_name_with_a_fallback():
 
 
 def test_menu_labels_cover_both_languages_and_never_clash():
+    assert set(MENU_LABELS) >= {"shop", "orders", "pending", "profile", "support", "help"}
     for action, labels in MENU_LABELS.items():
         assert len(labels) == 2, action                      # one label per language
     everything = [label for labels in MENU_LABELS.values() for label in labels]

@@ -97,3 +97,64 @@ class Backend:
 
     async def active_orders(self) -> list[dict]:
         return await self._request("GET", "/bot/active-orders")
+
+    # ---- profile and admin actions
+    async def profile(self, telegram_id: int) -> dict:
+        return await self._request("GET", "/bot/profile", params={"telegram_id": telegram_id})
+
+    async def admin_todo(self, admin_telegram_id: int) -> list[dict]:
+        return await self._request(
+            "GET",
+            "/bot/admin/todo",
+            params={"admin_telegram_id": admin_telegram_id},
+        )
+
+    async def admin_order(self, order_number: str, admin_telegram_id: int) -> dict:
+        return await self._request(
+            "GET",
+            f"/bot/admin/orders/{order_number}",
+            params={"admin_telegram_id": admin_telegram_id},
+        )
+
+    async def admin_set_status(
+        self, order_number: str, status: str, admin_telegram_id: int
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/admin/orders/{order_number}/status",
+            params={"admin_telegram_id": admin_telegram_id},
+            json={"status": status},
+        )
+
+    # ---- durable admin notification outbox
+    async def claim_admin_outbox(self, limit: int = 20) -> list[dict]:
+        return await self._request(
+            "POST", "/bot/admin/outbox/claim", params={"limit": limit}
+        )
+
+    async def acknowledge_admin_outbox_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/admin/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_admin_outbox(
+        self, outbox_id: str, lease_token: str, error: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/admin/outbox/{outbox_id}/failed",
+            json={"lease_token": lease_token, "error": error[:1000]},
+        )
+
+    async def admin_review_order(
+        self, order_number: str, admin_telegram_id: int
+    ) -> dict:
+        return await self._request(
+            "GET",
+            f"/bot/admin/review-orders/{order_number}",
+            params={"admin_telegram_id": admin_telegram_id},
+        )

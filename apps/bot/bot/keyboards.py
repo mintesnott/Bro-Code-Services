@@ -21,10 +21,15 @@ def _markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 def main_reply_kb(lang: str) -> ReplyKeyboardMarkup:
     """The permanent button bar at the bottom of the chat."""
+    def row(a: str, b: str) -> list[KeyboardButton]:
+        return [KeyboardButton(text=t(lang, a)), KeyboardButton(text=t(lang, b))]
+
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text=t(lang, "btn_shop")), KeyboardButton(text=t(lang, "btn_orders"))],
-            [KeyboardButton(text=t(lang, "btn_language")), KeyboardButton(text=t(lang, "btn_help"))],
+            row("btn_shop", "btn_orders"),
+            row("btn_pending", "btn_profile"),
+            row("btn_support", "btn_help"),
+            row("btn_language", "btn_policies"),
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -38,7 +43,8 @@ def language_kb() -> InlineKeyboardMarkup:
 def menu_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
         [_btn(t(lang, "btn_shop"), "menu:shop"), _btn(t(lang, "btn_orders"), "menu:orders")],
-        [_btn(t(lang, "btn_language"), "menu:language"), _btn(t(lang, "btn_help"), "menu:help")],
+        [_btn(t(lang, "btn_pending"), "menu:pending"), _btn(t(lang, "btn_profile"), "menu:profile")],
+        [_btn(t(lang, "btn_support"), "menu:support"), _btn(t(lang, "btn_help"), "menu:help")],
     ])
 
 
@@ -105,3 +111,43 @@ def order_actions_kb(lang: str, order: dict) -> InlineKeyboardMarkup:
         rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order['order_number']}")])
     rows.append([_btn(t(lang, "btn_back"), "menu:orders")])
     return _markup(rows)
+
+
+def _contact_url(contact: str) -> str | None:
+    contact = (contact or "").strip()
+    if contact.startswith("@") and len(contact) > 1:
+        return f"https://t.me/{contact[1:]}"
+    return contact if contact.startswith("http") else None
+
+
+def help_kb(lang: str, links: dict[str, str]) -> InlineKeyboardMarkup | None:
+    # Help only contains external information links, not another main menu.
+    link_buttons = [
+        InlineKeyboardButton(text=t(lang, key), url=links[name])
+        for name, key in (("channel", "btn_channel"), ("reviews", "btn_reviews"), ("logs", "btn_logs"))
+        if links.get(name)
+    ]
+    return _markup(_grid(link_buttons, 2)) if link_buttons else None
+
+
+def profile_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([[_btn(t(lang, "btn_change_language"), "menu:language")], [_btn(t(lang, "btn_menu"), "menu:home")]])
+
+
+def support_kb(lang: str, contact: str) -> InlineKeyboardMarkup | None:
+    # Support has only its direct contact link. Other destinations use Telegram's Menu.
+    url = _contact_url(contact)
+    if not url:
+        return None
+    return _markup([[InlineKeyboardButton(text=t(lang, "btn_support"), url=url)]])
+
+
+def admin_kb(order_number: str, status: str, customer_id: int | None = None) -> InlineKeyboardMarkup | None:
+    rows = []
+    if status == "paid":
+        rows.append([_btn("🛠 Start processing", f"adm:proc:{order_number}"), _btn("✅ Delivered", f"adm:done:{order_number}")])
+    elif status == "processing":
+        rows.append([_btn("✅ Delivered", f"adm:done:{order_number}")])
+    if customer_id:
+        rows.append([InlineKeyboardButton(text="💬 Message customer", url=f"tg://user?id={customer_id}")])
+    return _markup(rows) if rows else None

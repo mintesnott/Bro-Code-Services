@@ -110,3 +110,15 @@ async def test_category_by_id_for_the_bot(client, catalog):
     assert r.status_code == 200
     assert len(r.json()["products"]) == 2 and r.json()["parent_id"] == str(catalog.root.id)
     assert (await client.get(f"{API}/catalog/category-by-id/{uuid4()}")).status_code == 404
+
+
+async def test_profile_counts_orders_and_requires_registration(client, bot_h, catalog):
+    await place_order(client, bot_h, catalog.p5.id)
+    cancelled = await place_order(client, bot_h, catalog.p5.id)
+    await _cancel(client, bot_h, cancelled["order_number"])
+    r = await client.get(f"{API}/bot/profile", params={"telegram_id": 1001}, headers=bot_h)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["telegram_id"] == 1001 and body["orders_total"] == 2 and body["orders_completed"] == 0
+    assert body["full_name"] and body["member_since"]
+    assert (await client.get(f"{API}/bot/profile", params={"telegram_id": 999}, headers=bot_h)).status_code == 404

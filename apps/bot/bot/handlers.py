@@ -6,14 +6,14 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, FSInputFile, Message, User
+from aiogram.types import CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove, User
 
-from bot import keyboards as kb
+from bot import admin_notify, keyboards as kb, logs
 from bot.api import Backend, BackendError
 from bot.config import Settings
 from bot.events import state_key
@@ -58,7 +58,7 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
     if not unreachable:
         status = getattr(exc, "status", "?")
         log.warning("Backend call failed (status %s)", status)
-    await _send(target, t(lang, "error_unreachable" if unreachable else "error_generic"), kb.menu_kb(lang))
+    await _send(target, t(lang, "error_unreachable" if unreachable else "error_generic"))
 
 
 async def _ensure_customer(backend: Backend, user: User) -> None:
@@ -83,7 +83,8 @@ def _minutes_left(expires_at: str | None, fallback: int) -> int:
 
 
 async def _home(target: Message | CallbackQuery, lang: str) -> None:
-    await _send(target, t(lang, "menu_title"), kb.menu_kb(lang))
+    # The main navigation is provided by Telegram's native Menu button.
+    await _send(target, t(lang, "menu_title"))
 
 
 def _tidy(text: str) -> str:
@@ -95,14 +96,18 @@ BANNER = Path(__file__).resolve().parent.parent / "assets" / "banner.jpg"
 
 
 async def _welcome(message: Message, lang: str) -> None:
-    """Welcome card (with the banner image if you added one) + the permanent button bar + the menu."""
+    """Welcome card with the persistent button bar."""
     caption = t(lang, "welcome")
     keyboard = kb.main_reply_kb(lang)
+
     if BANNER.exists():
-        await message.answer_photo(FSInputFile(BANNER), caption=caption, reply_markup=keyboard)
+        await message.answer_photo(
+            FSInputFile(BANNER),
+            caption=caption,
+            reply_markup=keyboard,
+        )
     else:
         await message.answer(caption, reply_markup=keyboard)
-    await message.answer(t(lang, "menu_title"), reply_markup=kb.menu_kb(lang))
 
 
 # ------------------------------------------------------------------ start, language, menu
@@ -143,7 +148,7 @@ async def cmd_menu(message: Message, state: FSMContext, store: Store) -> None:
 async def cmd_cancel(message: Message, state: FSMContext, store: Store) -> None:
     await state.clear()
     lang = await _lang(store, message.from_user.id)
-    await message.answer(t(lang, "flow_cancelled"), reply_markup=kb.menu_kb(lang))
+    await message.answer(t(lang, "flow_cancelled"))
 
 
 @router.message(Command("language"))
@@ -168,6 +173,48 @@ async def cmd_help(message: Message, store: Store, settings: Settings) -> None:
     await show_help(message, await _lang(store, message.from_user.id), settings)
 
 
+@router.message(Command("pending"))
+async def cmd_pending(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_pending(message, await _lang(store, message.from_user.id), backend, message.from_user.id)
+
+
+@router.message(Command("profile"))
+async def cmd_profile(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_profile(message, await _lang(store, message.from_user.id), backend, message.from_user)
+
+
+@router.message(Command("support"))
+async def cmd_support(message: Message, state: FSMContext, store: Store, backend: Backend, settings: Settings) -> None:
+    await state.clear()
+    await show_support(message, await _lang(store, message.from_user.id), backend, settings)
+
+
+@router.message(Command("policies"))
+async def cmd_policies(message: Message, state: FSMContext, store: Store) -> None:
+    await state.clear()
+    await show_policies(message, await _lang(store, message.from_user.id))
+
+
+@router.message(F.text.in_(MENU_LABELS["pending"]))
+async def btn_pending(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_pending(message, await _lang(store, message.from_user.id), backend, message.from_user.id)
+
+
+@router.message(F.text.in_(MENU_LABELS["profile"]))
+async def btn_profile(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    await show_profile(message, await _lang(store, message.from_user.id), backend, message.from_user)
+
+
+@router.message(F.text.in_(MENU_LABELS["support"]))
+async def btn_support(message: Message, state: FSMContext, store: Store, backend: Backend, settings: Settings) -> None:
+    await state.clear()
+    await show_support(message, await _lang(store, message.from_user.id), backend, settings)
+
+
 @router.message(F.text.in_(MENU_LABELS["shop"]))
 async def btn_shop(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
     await state.clear()
@@ -184,6 +231,12 @@ async def btn_orders(message: Message, state: FSMContext, store: Store, backend:
 async def btn_language(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer(t("en", "choose_language"), reply_markup=kb.language_kb())
+
+
+@router.message(F.text.in_(MENU_LABELS["policies"]))
+async def btn_policies(message: Message, state: FSMContext, store: Store) -> None:
+    await state.clear()
+    await show_policies(message, await _lang(store, message.from_user.id))
 
 
 @router.message(F.text.in_(MENU_LABELS["help"]))
@@ -203,6 +256,14 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_shop(call, lang, backend)
     elif target == "orders":
         await show_orders(call, lang, backend, call.from_user.id)
+    elif target == "pending":
+        await show_pending(call, lang, backend, call.from_user.id)
+    elif target == "profile":
+        await show_profile(call, lang, backend, call.from_user)
+    elif target == "support":
+        await show_support(call, lang, backend, settings)
+    elif target == "policies":
+        await show_policies(call, lang)
     elif target == "language":
         await _send(call, t("en", "choose_language"), kb.language_kb())
     elif target == "help":
@@ -215,13 +276,73 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
 async def flow_cancel(call: CallbackQuery, state: FSMContext, store: Store) -> None:
     await state.clear()
     lang = await _lang(store, call.from_user.id)
-    await _send(call, t(lang, "flow_cancelled"), kb.menu_kb(lang))
+    await _send(call, t(lang, "flow_cancelled"))
+
+
+def _links(settings: Settings) -> dict[str, str]:
+    return {"channel": settings.CHANNEL_URL.strip(), "reviews": settings.REVIEWS_URL.strip(), "logs": settings.LOGS_URL.strip()}
+
+
+def _support_line(lang: str, settings: Settings) -> str:
+    contact = settings.SUPPORT_CONTACT.strip()
+    return t(lang, "support_line", contact=esc(contact)) if contact else t(lang, "support_none")
+
+
+def _date(value: str | None) -> str:
+    try:
+        return datetime.fromisoformat(value).strftime("%d/%m/%Y")  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return str(value or "")[:10]
 
 
 async def show_help(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:
-    contact = settings.SUPPORT_CONTACT.strip()
-    support = t(lang, "support_line", contact=esc(contact)) if contact else t(lang, "support_none")
-    await _send(target, t(lang, "help", support=support), kb.back_menu_kb(lang))
+    await _send(target, t(lang, "help", support=_support_line(lang, settings)), kb.help_kb(lang, _links(settings)))
+
+
+async def show_pending(target: Message | CallbackQuery, lang: str, backend: Backend, user_id: int) -> None:
+    try:
+        orders = await backend.my_orders(user_id)
+    except BackendError as exc:
+        if exc.status != 404:
+            await _error(target, lang, exc)
+            return
+        orders = []
+    waiting = [o for o in orders if o["status"] in ("pending_payment", "payment_submitted")]
+    if not waiting:
+        await _send(target, t(lang, "pending_empty"), kb.back_menu_kb(lang))
+        return
+    await _send(target, t(lang, "pending_title"), kb.orders_kb(lang, waiting))
+
+
+async def show_profile(target: Message | CallbackQuery, lang: str, backend: Backend, user: User) -> None:
+    try:
+        await _ensure_customer(backend, user)
+        profile = await backend.profile(user.id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+    username = f"@{esc(profile['telegram_username'])}" if profile.get("telegram_username") else t(lang, "profile_none")
+    text = t(
+        lang, "profile",
+        name=esc(profile["full_name"]), username=username, tid=profile["telegram_id"],
+        since=_date(profile.get("member_since")), delivered=profile["orders_completed"],
+        total=profile["orders_total"], language=t(lang, "language_name"),
+    )
+    await _send(target, text, kb.profile_kb(lang))
+
+
+async def show_support(target: Message | CallbackQuery, lang: str, backend: Backend, settings: Settings) -> None:
+    cap = "1000.00"
+    try:
+        cap = money((await backend.info())["auto_verify_max_amount"])
+    except BackendError:
+        pass
+    text = t(lang, "support", contact=_support_line(lang, settings), cap=cap)
+    await _send(target, text, kb.support_kb(lang, settings.SUPPORT_CONTACT))
+
+
+async def show_policies(target: Message | CallbackQuery, lang: str) -> None:
+    await _send(target, t(lang, "policies"), kb.back_menu_kb(lang))
 
 
 # ------------------------------------------------------------------ browsing
@@ -341,11 +462,13 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
 
 
 @router.callback_query(F.data == "confirm")
-async def confirm(call: CallbackQuery, state: FSMContext, store: Store, backend: Backend) -> None:
+async def confirm(
+    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend, settings: Settings, bot: Bot,
+) -> None:
     lang = await _lang(store, call.from_user.id)
     data = await state.get_data()
     if not data.get("product_id"):
-        await _send(call, t(lang, "session_expired"), kb.menu_kb(lang))
+        await _send(call, t(lang, "session_expired"))
         return
     try:
         await _ensure_customer(backend, call.from_user)
@@ -355,6 +478,7 @@ async def confirm(call: CallbackQuery, state: FSMContext, store: Store, backend:
         return
     await state.clear()
     await store.watch(order["order_number"], call.from_user.id, state_key(order["status"], None))
+    await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
 
     methods = _methods(order["payment_accounts"])
     if not methods:
@@ -391,7 +515,7 @@ async def pay(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
         _, order_number, method = call.data.split(":", 2)
         order = await backend.order(order_number, call.from_user.id)
         if order["status"] != "pending_payment":
-            await _send(call, t(lang, "order_not_payable", status=status_label(lang, order["status"])), kb.menu_kb(lang))
+            await _send(call, t(lang, "order_not_payable", status=status_label(lang, order["status"])))
             return
         accounts = [a for a in await backend.receiving_accounts() if a["method"] == method]
         info = await backend.info()
@@ -420,7 +544,7 @@ async def pay(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
 
 async def _submit_claim(
     message: Message, state: FSMContext, store: Store, backend: Backend,
-    lang: str, order_number: str, method: str, body: dict,
+    lang: str, order_number: str, method: str, body: dict, bot: Bot, settings: Settings,
 ) -> None:
     try:
         result = await backend.submit_claim(order_number, body)
@@ -433,7 +557,7 @@ async def _submit_claim(
                 await message.answer(t(lang, "proof_not_found"))
             return
         if exc.status in (404, 409, 422) and exc.message:
-            await message.answer(t(lang, "claim_conflict", detail=esc(exc.message)), reply_markup=kb.menu_kb(lang))
+            await message.answer(t(lang, "claim_conflict", detail=esc(exc.message)))
             return
         await _error(message, lang, exc)
         return
@@ -443,16 +567,22 @@ async def _submit_claim(
     await state.clear()
     # Record what the customer has just been told so the notifier does not repeat it.
     await store.set_state(order_number, state_key(result["order_status"], status))
-    await message.answer(t(lang, key, order=order_number), reply_markup=kb.menu_kb(lang))
+    if status == "verified":
+        await logs.publish_purchase(bot, backend, settings, order_number, message.from_user.id)
+    elif status == "needs_review":
+        await admin_notify.notify_review(bot, backend, store, settings, order_number)
+    await message.answer(t(lang, key, order=order_number))
 
 
 @router.message(Flow.proof, F.text)
-async def got_proof(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+async def got_proof(
+    message: Message, state: FSMContext, store: Store, backend: Backend, bot: Bot, settings: Settings,
+) -> None:
     lang = await _lang(store, message.from_user.id)
     data = await state.get_data()
     order_number, method = data["order_number"], data["method"]
     body = {"telegram_id": message.from_user.id, "method": method, "pasted_text": (message.text or "")[:2000]}
-    await _submit_claim(message, state, store, backend, lang, order_number, method, body)
+    await _submit_claim(message, state, store, backend, lang, order_number, method, body, bot, settings)
 
 
 @router.message(Flow.proof)
@@ -475,7 +605,9 @@ async def got_bank_account(message: Message, state: FSMContext, store: Store) ->
 
 
 @router.message(Flow.bank_name, F.text)
-async def got_bank_name(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+async def got_bank_name(
+    message: Message, state: FSMContext, store: Store, backend: Backend, bot: Bot, settings: Settings,
+) -> None:
     lang = await _lang(store, message.from_user.id)
     name = (message.text or "").strip()
     if len(name) < 3 or len(name) > 150:
@@ -489,7 +621,7 @@ async def got_bank_name(message: Message, state: FSMContext, store: Store, backe
         "payer_account": data["payer_account"],
         "payer_name": name,
     }
-    await _submit_claim(message, state, store, backend, lang, data["order_number"], "bank_transfer", body)
+    await _submit_claim(message, state, store, backend, lang, data["order_number"], "bank_transfer", body, bot, settings)
 
 
 # ------------------------------------------------------------------ my orders
@@ -535,16 +667,16 @@ async def cancel_order(call: CallbackQuery, state: FSMContext, store: Store, bac
         await backend.cancel_order(number, call.from_user.id)
     except BackendError as exc:
         if exc.status == 409:
-            await _send(call, t(lang, "claim_conflict", detail=esc(exc.message)), kb.menu_kb(lang))
+            await _send(call, t(lang, "claim_conflict", detail=esc(exc.message)))
             return
         await _error(call, lang, exc)
         return
     await store.forget(number)
-    await _send(call, t(lang, "order_cancelled", order=esc(number)), kb.menu_kb(lang))
+    await _send(call, t(lang, "order_cancelled", order=esc(number)))
 
 
 # ------------------------------------------------------------------ anything else (keep LAST)
 @router.message(F.text)
 async def fallback(message: Message, store: Store) -> None:
     lang = await _lang(store, message.from_user.id)
-    await message.answer(t(lang, "menu_title"), reply_markup=kb.menu_kb(lang))
+    await message.answer(t(lang, "menu_title"))

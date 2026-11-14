@@ -134,3 +134,12 @@ class ActiveOrderOut(BaseModel):
 class BotInfo(BaseModel):
     auto_verify_max_amount: Decimal
     order_expiry_minutes: int
+
+
+class BotProfile(BaseModel):
+    full_name: str
+    telegram_username: str | None
+    telegram_id: int
+    member_since: datetime
+    orders_total: int
+    orders_completed: int

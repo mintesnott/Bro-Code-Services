@@ -7,6 +7,7 @@ import logging
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 
+from bot import admin_notify, logs
 from bot.api import Backend, BackendError
 from bot.events import TERMINAL, change_message_key, state_key
 from bot.store import Store
@@ -15,7 +16,10 @@ from bot.texts import t
 log = logging.getLogger("bot.notifier")
 
 
-async def run_once(bot: Bot, backend: Backend, store: Store) -> None:
+async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
+    # Process paid-order assignments even when no customer orders are being watched.
+    await admin_notify.deliver_outbox(bot, backend, settings)
+
     watched = await store.watched()
     if not watched:
         return
@@ -32,6 +36,10 @@ async def run_once(bot: Bot, backend: Backend, store: Store) -> None:
                 continue
             status, payment_status = order["status"], None
 
+        # Payment-review alerts remain a separate broadcast to all configured admins.
+        if payment_status == "needs_review":
+            await admin_notify.notify_review(bot, backend, store, settings, number)
+
         new_key = state_key(status, payment_status)
         if new_key == entry.last_state:
             continue
@@ -46,16 +54,19 @@ async def run_once(bot: Bot, backend: Backend, store: Store) -> None:
                 await store.forget(number)  # e.g. the customer blocked the bot
                 continue
 
+        if message_key == "n_paid":
+            await logs.publish_purchase(bot, backend, settings, number, entry.chat_id)
+
         if status in TERMINAL:
             await store.forget(number)
         else:
             await store.set_state(number, new_key)
 
 
-async def notify_loop(bot: Bot, backend: Backend, store: Store, interval: int) -> None:
+async def notify_loop(bot: Bot, backend: Backend, store: Store, settings, interval: int) -> None:
     while True:
         try:
-            await run_once(bot, backend, store)
+            await run_once(bot, backend, store, settings)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # keep the loop alive whatever happens

@@ -1,21 +1,26 @@
 from datetime import timedelta
+import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import and_, or_, select
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
-from app.models import Customer, Order, OrderStatus, Payment, PaymentMethod, ReceivingAccount
+from app.models import AdminNotificationOutbox, Customer, Order, OrderAssignment, OrderStatus, Payment, PaymentMethod, PaymentStatus, ReceivingAccount
 from app.schemas.order import (
-    ActiveOrderOut, BotInfo, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
+    ActiveOrderOut, BotInfo, BotProfile, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
     PaymentClaimIn, PaymentClaimResult, PaymentPublic, ReceivingAccountPublic,
 )
+from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
 from app.services.orders import (
-    create_order, expire_if_due, expire_stale_orders, get_customer_order, load_order, lock_row, now_utc,
+    ALLOWED_TRANSITIONS, create_order, expire_if_due, expire_stale_orders, get_customer_order, load_order,
+    lock_row, now_utc,
 )
 from app.services.payments import submit_claim
+from app.services.admin_assignments import configured_admin_ids
 from app.services.sms_parser import account_tail, extract_reference
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
@@ -88,6 +93,23 @@ async def upsert_customer(payload: CustomerUpsert, db: DbSession):
         raise HTTPException(409, "Customer data conflicts with an existing record (phone or Telegram id)")
     await db.refresh(customer)
     return customer
+
+
+@router.get("/profile", response_model=BotProfile)
+async def profile(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    rows = (await db.execute(
+        select(Order.status, func.count()).where(Order.customer_id == customer.id).group_by(Order.status)
+    )).all()
+    counts = {status: n for status, n in rows}
+    return BotProfile(
+        full_name=customer.full_name,
+        telegram_username=customer.telegram_username,
+        telegram_id=telegram_id,
+        member_since=customer.created_at,
+        orders_total=sum(counts.values()),
+        orders_completed=counts.get(OrderStatus.COMPLETED, 0),
+    )
 
 
 # ------------------------------------------------------------------ orders
@@ -194,3 +216,284 @@ async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     order.status = OrderStatus.CANCELLED
     await db.commit()
     return await load_order(db, order.id)
+
+
+# ------------------------------------------------------------------ admin actions from Telegram
+class AdminStatusIn(BaseModel):
+    status: OrderStatus
+
+
+ADMIN_TARGETS = (OrderStatus.PROCESSING, OrderStatus.COMPLETED)
+
+
+def _require_admin(admin_telegram_id: int) -> None:
+    """Validate the Telegram identity independently of the shared bot API key."""
+    if admin_telegram_id not in configured_admin_ids():
+        raise HTTPException(403, "Telegram account is not an authorized admin")
+
+
+async def _require_assigned_order(db, order: Order, admin_telegram_id: int) -> OrderAssignment:
+    assignment = await db.scalar(
+        select(OrderAssignment).where(
+            OrderAssignment.order_id == order.id,
+            OrderAssignment.assigned_admin_telegram_id == admin_telegram_id,
+        )
+    )
+    if assignment is None:
+        raise HTTPException(404, "Order not found or not assigned to this admin")
+    return assignment
+
+
+async def _admin_detail(db, order: Order) -> OrderAdminDetail:
+    customer = await db.get(Customer, order.customer_id)
+    payments = (await db.scalars(
+        select(Payment).where(Payment.order_id == order.id).order_by(Payment.created_at)
+    )).all()
+    return OrderAdminDetail(
+        **OrderOut.model_validate(order).model_dump(),
+        customer=CustomerOut.model_validate(customer),
+        payments=[PaymentAdminOut.model_validate(p) for p in payments],
+    )
+
+
+@router.get("/admin/todo", response_model=list[OrderAdminDetail])
+async def admin_todo(
+    db: DbSession,
+    admin_telegram_id: int,
+    limit: int = 20,
+):
+    """Return only paid/processing orders assigned to this authenticated admin."""
+    _require_admin(admin_telegram_id)
+
+    orders = (await db.scalars(
+        select(Order)
+        .join(OrderAssignment, OrderAssignment.order_id == Order.id)
+        .options(selectinload(Order.items))
+        .where(
+            OrderAssignment.assigned_admin_telegram_id == admin_telegram_id,
+            Order.status.in_((OrderStatus.PAID, OrderStatus.PROCESSING)),
+        )
+        .order_by(Order.created_at)
+        .limit(max(1, min(limit, 50)))
+    )).all()
+
+    return [await _admin_detail(db, order) for order in orders]
+
+
+@router.get("/admin/orders/{order_number}", response_model=OrderAdminDetail)
+async def admin_order(
+    order_number: str,
+    admin_telegram_id: int,
+    db: DbSession,
+):
+    _require_admin(admin_telegram_id)
+
+    order = await db.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == order_number.strip().upper())
+    )
+    if order is None:
+        raise HTTPException(404, "Order not found")
+
+    await _require_assigned_order(db, order, admin_telegram_id)
+    return await _admin_detail(db, order)
+
+
+@router.post("/admin/orders/{order_number}/status", response_model=OrderAdminDetail)
+async def admin_set_status(
+    order_number: str,
+    payload: AdminStatusIn,
+    admin_telegram_id: int,
+    db: DbSession,
+):
+    _require_admin(admin_telegram_id)
+
+    if payload.status not in ADMIN_TARGETS:
+        raise HTTPException(422, "Only 'processing' or 'completed' can be set here")
+
+    order_id = await db.scalar(
+        select(Order.id).where(Order.order_number == order_number.strip().upper())
+    )
+    if order_id is None:
+        raise HTTPException(404, "Order not found")
+
+    # Lock the order before checking its assignment and changing its status.
+    order = await lock_row(db, Order, order_id)
+    assignment = await _require_assigned_order(db, order, admin_telegram_id)
+
+    if payload.status not in ALLOWED_TRANSITIONS[order.status]:
+        raise HTTPException(
+            409,
+            f"Cannot move an order from {order.status.value} to {payload.status.value}",
+        )
+
+    order.status = payload.status
+
+    if payload.status == OrderStatus.COMPLETED:
+        assignment.fulfilled_by_telegram_id = admin_telegram_id
+        assignment.fulfilled_at = now_utc()
+
+    await db.commit()
+    return await _admin_detail(db, await load_order(db, order_id))
+
+
+# ------------------------------------------------------------------ durable admin notification outbox
+class OutboxLeaseIn(BaseModel):
+    lease_token: uuid.UUID
+
+
+class OutboxFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+
+
+async def _locked_outbox(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> AdminNotificationOutbox:
+    row = await db.scalar(
+        select(AdminNotificationOutbox)
+        .where(AdminNotificationOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(409, "Outbox lease is invalid or expired")
+
+    return row
+
+
+@router.post("/admin/outbox/claim")
+async def claim_admin_outbox(db: DbSession, limit: int = 20):
+    """Claim due notifications for delivery by the Telegram bot."""
+    now = now_utc()
+
+    stmt = (
+        select(AdminNotificationOutbox, Order)
+        .join(
+            OrderAssignment,
+            OrderAssignment.id == AdminNotificationOutbox.assignment_id,
+        )
+        .join(Order, Order.id == OrderAssignment.order_id)
+        .options(selectinload(Order.items))
+        .where(
+            AdminNotificationOutbox.status == "pending",
+            AdminNotificationOutbox.next_attempt_at <= now,
+            or_(
+                AdminNotificationOutbox.locked_until.is_(None),
+                AdminNotificationOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            AdminNotificationOutbox.next_attempt_at,
+            AdminNotificationOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(skip_locked=True, of=AdminNotificationOutbox)
+    )
+
+    rows = (await db.execute(stmt)).all()
+    claimed = []
+
+    for outbox, order in rows:
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+        claimed.append((outbox, order, token))
+
+    await db.commit()
+
+    result = []
+    for outbox, order, token in claimed:
+        detail = await _admin_detail(db, order)
+        result.append({
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "assigned_admin_telegram_id": outbox.assigned_admin_telegram_id,
+            "attempts": outbox.attempts,
+            "order": detail.model_dump(mode="json"),
+        })
+
+    return result
+
+
+@router.post("/admin/outbox/{outbox_id}/sent")
+async def acknowledge_admin_outbox_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_outbox(db, outbox_id, payload.lease_token)
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/admin/outbox/{outbox_id}/failed")
+async def acknowledge_admin_outbox_failed(
+    outbox_id: uuid.UUID,
+    payload: OutboxFailureIn,
+    db: DbSession,
+):
+    row = await _locked_outbox(db, outbox_id, payload.lease_token)
+
+    # Retry the same assignment with exponential backoff, capped at 30 minutes.
+    delay_seconds = min(1800, 30 * (2 ** min(max(row.attempts - 1, 0), 10)))
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "retry_after_seconds": delay_seconds,
+        "assigned_admin_telegram_id": row.assigned_admin_telegram_id,
+    }
+
+
+@router.get(
+    "/admin/review-orders/{order_number}",
+    response_model=OrderAdminDetail,
+)
+async def admin_review_order(
+    order_number: str,
+    admin_telegram_id: int,
+    db: DbSession,
+):
+    """Allow any configured admin to inspect an order whose latest payment needs review."""
+    _require_admin(admin_telegram_id)
+
+    order = await db.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == order_number.strip().upper())
+    )
+    if order is None:
+        raise HTTPException(404, "Order not found")
+
+    latest_payment = await db.scalar(
+        select(Payment)
+        .where(Payment.order_id == order.id)
+        .order_by(Payment.created_at.desc())
+        .limit(1)
+    )
+
+    if latest_payment is None or latest_payment.status != PaymentStatus.NEEDS_REVIEW:
+        raise HTTPException(404, "Order has no payment awaiting review")
+
+    return await _admin_detail(db, order)

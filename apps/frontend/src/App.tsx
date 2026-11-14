@@ -1,0 +1,35 @@
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { AuthProvider } from './auth/AuthProvider'
+import ProtectedRoute from './components/ProtectedRoute'
+import DashboardLayout from './layouts/DashboardLayout'
+import DashboardPage from './pages/DashboardPage'
+import LoginPage from './pages/LoginPage'
+import ModulePlaceholder from './pages/ModulePlaceholder'
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+
+          <Route element={<ProtectedRoute />}>
+            <Route element={<DashboardLayout />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/orders" element={<ModulePlaceholder />} />
+              <Route path="/payments" element={<ModulePlaceholder />} />
+              <Route path="/catalog" element={<ModulePlaceholder />} />
+              <Route path="/admins" element={<ModulePlaceholder />} />
+              <Route path="/settings" element={<ModulePlaceholder />} />
+            </Route>
+          </Route>
+
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  )
+}
+
+export default App

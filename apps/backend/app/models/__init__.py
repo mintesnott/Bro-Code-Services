@@ -1,3 +1,4 @@
+from app.models.admin_assignment import AdminNotificationOutbox, AdminRotation, OrderAssignment  # noqa: F401
 from app.models.admin_user import AdminUser  # noqa: F401
 from app.models.banking import BankTransaction, BankTransactionStatus, Device, ReceivingAccount  # noqa: F401
 from app.models.catalog import Category, Product  # noqa: F401

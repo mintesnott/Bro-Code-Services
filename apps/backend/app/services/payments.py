@@ -13,6 +13,7 @@ from app.models import (
 )
 from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
+from app.services.admin_assignments import assign_paid_order
 from app.services.orders import expire_if_due, lock_row, now_utc
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 
@@ -111,6 +112,18 @@ def _identity_matches(payment: Payment, tx: BankTransaction) -> bool:
     )
 
 
+async def _apply_and_assign(
+    db: AsyncSession,
+    payment: Payment,
+    tx: BankTransaction,
+    order: Order,
+    problems: list[str],
+) -> None:
+    _apply(payment, tx, order, problems)
+    if payment.status == PaymentStatus.VERIFIED and order.status == OrderStatus.PAID:
+        await assign_paid_order(db, order)
+
+
 def _apply(payment: Payment, tx: BankTransaction, order: Order, problems: list[str]) -> None:
     if problems:
         payment.status = PaymentStatus.NEEDS_REVIEW
@@ -172,10 +185,10 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
                 f"Payment method mismatch: the customer chose {payment.method.value} "
                 f"but the transaction arrived as {other.method.value}"
             ] + _problems(payment, other, order)
-            _apply(payment, other, order, problems)
+            await _apply_and_assign(db, payment, other, order, problems)
             return
         order = await lock_row(db, Order, payment.order_id)
-        _apply(payment, tx, order, _problems(payment, tx, order))
+        await _apply_and_assign(db, payment, tx, order, _problems(payment, tx, order))
         return
 
     # ---- identity mode (CBE bank SMS has no id): amount + sender account tail + sender name
@@ -208,7 +221,7 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
             "an admin must choose the right one"
         )
         return
-    _apply(payment, strong[0], order, _problems(payment, strong[0], order))
+    await _apply_and_assign(db, payment, strong[0], order, _problems(payment, strong[0], order))
 
 
 # ------------------------------------------------------------------ device ingestion
@@ -331,6 +344,7 @@ async def approve_payment(
     payment.reviewed_at = now
     payment.verified_at = now
     order.status = OrderStatus.PAID
+    await assign_paid_order(db, order)
     await db.commit()
     return payment
 

@@ -51,6 +51,13 @@ async def session_factory(engine):
 
 @pytest_asyncio.fixture(autouse=True)
 async def _clean_tables(engine):
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO admin_rotation (id) VALUES (1) "
+                "ON CONFLICT (id) DO NOTHING"
+            )
+        )
     yield
     tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
     async with engine.begin() as conn:
@@ -141,3 +148,4 @@ def _test_defaults(monkeypatch):
     """Tests must not depend on the real .env values for these two settings."""
     monkeypatch.setattr(settings, "SMS_ALLOWED_SENDERS", "")
     monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("1000"))
+    monkeypatch.setattr(settings, "ADMIN_IDS", "9001,9002,9003")

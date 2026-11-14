@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     DB_ECHO: bool = False
 
     BOT_API_KEY: str
+    ADMIN_IDS: str = ""  # shared Telegram admin IDs, comma-separated
     ORDER_EXPIRY_MINUTES: int = 30
     RECEIVED_AT_TOLERANCE_MINUTES: int = 10
 

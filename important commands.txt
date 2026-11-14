@@ -1,1 +1,28 @@
+Can it still get stuck?
 uv run python -m bot.main --> start telegram bot
+
+
+bot running 
+
+cd bot && uv run pytest -q          # expect 19 passed
+uv run python -m bot.main           # stop the old bot first (Ctrl+C)
+
+uv starting --> starting the server
+
+uv run uvicorn app.main:app --reload
+
+
+--> connecting pc and android app through same wifi
+hostname -I | awk '{print $1}'             # e.g. 192.168.1.23  (your laptop's address)
+cd ~/Projects/bro-code-5g/apps/backend
+uv run uvicorn app.main:app --reload --host 0.0.0.0
+sudo ufw status                            # if it says "active":  sudo ufw allow 8000/tcp
+
+
+android apk build
+
+cd ~/Projects/bro-code-5g/apps/android-listener
+
+./gradlew clean assembleDebug
+adb devices
+adb install -r app/build/outputs/apk/debug/app-debug.apk

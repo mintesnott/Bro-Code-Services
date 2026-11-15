@@ -22,10 +22,12 @@ export default function TelegramConnectorPage() {
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatus = useCallback(async (showLoading = true) => {
     if (!token) return
-    setLoading(true)
-    setError('')
+    if (showLoading) {
+      setLoading(true)
+      setError('')
+    }
 
     try {
       const admin = await apiRequest<CurrentAdmin>('/auth/me', {}, token)
@@ -38,7 +40,11 @@ export default function TelegramConnectorPage() {
   }, [token])
 
   useEffect(() => {
-    void refreshStatus()
+    const timer = window.setTimeout(() => {
+      void refreshStatus(false)
+    }, 0)
+
+    return () => window.clearTimeout(timer)
   }, [refreshStatus])
 
   useEffect(() => {

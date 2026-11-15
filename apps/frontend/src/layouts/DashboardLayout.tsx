@@ -13,6 +13,7 @@ const allRoles: AdminRole[] = ['super_admin', 'admin', 'support']
 const navigation: NavigationItem[] = [
   { label: 'Overview', path: '/dashboard', roles: allRoles },
   { label: 'My Account', path: '/account', roles: allRoles },
+  { label: 'Telegram', path: '/telegram', roles: allRoles },
   { label: 'Reports', path: '/reports', roles: allRoles },
   { label: 'Orders', path: '/orders', roles: allRoles },
   { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'] },

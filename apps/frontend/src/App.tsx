@@ -11,6 +11,7 @@ import CatalogPage from './pages/CatalogPage'
 import AdminsPage from './pages/AdminsPage'
 import MyAccountPage from './pages/MyAccountPage'
 import SystemSettingsPage from './pages/SystemSettingsPage'
+import TelegramConnectorPage from './pages/TelegramConnectorPage'
 
 function App() {
   return (
@@ -29,6 +30,7 @@ function App() {
               <Route path="/admins" element={<AdminsPage />} />
               <Route path="/account" element={<MyAccountPage />} />
               <Route path="/settings" element={<SystemSettingsPage />} />
+              <Route path="/telegram" element={<TelegramConnectorPage />} />
             </Route>
           </Route>
 

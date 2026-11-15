@@ -26,18 +26,34 @@ def verify_password(password: str, hashed: str) -> bool:
     return _password_hash.verify(password, hashed)
 
 
-def create_access_token(subject: str) -> str:
+def create_access_token(subject: str, token_version: int = 0) -> str:
     expire = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     return jwt.encode(
-        {"sub": subject, "exp": expire},
+        {"sub": subject, "ver": token_version, "exp": expire},
         settings.JWT_SECRET,
         algorithm=settings.JWT_ALGORITHM,
     )
 
 
-def decode_access_token(token: str) -> str | None:
+def decode_access_token(token: str) -> tuple[str, int] | None:
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(
+            token,
+            settings.JWT_SECRET,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
     except jwt.PyJWTError:
         return None
-    return payload.get("sub")
+
+    subject = payload.get("sub")
+    token_version = payload.get("ver", 0)
+
+    if (
+        not isinstance(subject, str)
+        or not isinstance(token_version, int)
+        or isinstance(token_version, bool)
+        or token_version < 0
+    ):
+        return None
+
+    return subject, token_version

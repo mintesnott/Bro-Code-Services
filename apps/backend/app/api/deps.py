@@ -27,17 +27,26 @@ async def get_current_admin(
         detail="Invalid or expired token",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    subject = decode_access_token(token)
-    if subject is None:
+    decoded = decode_access_token(token)
+    if decoded is None:
         raise unauthorized
+
+    subject, token_version = decoded
+
     try:
         admin_id = uuid.UUID(subject)
     except ValueError:
         raise unauthorized
 
     admin = await db.get(AdminUser, admin_id)
-    if admin is None or not admin.is_active:
+
+    if (
+        admin is None
+        or not admin.is_active
+        or admin.token_version != token_version
+    ):
         raise unauthorized
+
     return admin
 
 

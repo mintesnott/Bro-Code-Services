@@ -3,17 +3,17 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy import delete, select
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.models import AdminUser
 from app.models.telegram_link_token import TelegramLinkToken
-from app.schemas.auth import AdminOut, Token
+from app.schemas.auth import AdminOut, PasswordChange, Token
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -29,7 +29,12 @@ async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSes
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return Token(access_token=create_access_token(str(admin.id)))
+    return Token(
+    access_token=create_access_token(
+        str(admin.id),
+        admin.token_version,
+    )
+)
 
 
 class TelegramLinkCodeOut(BaseModel):
@@ -75,3 +80,29 @@ async def create_telegram_link_code(admin: CurrentAdmin, db: DbSession):
 @router.get("/me", response_model=AdminOut)
 async def me(admin: CurrentAdmin):
     return admin
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    payload: PasswordChange,
+    admin: CurrentAdmin,
+    db: DbSession,
+):
+    if not verify_password(payload.current_password, admin.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from the current password",
+        )
+
+    admin.password_hash = hash_password(payload.new_password)
+    admin.token_version += 1
+
+    await db.commit()
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

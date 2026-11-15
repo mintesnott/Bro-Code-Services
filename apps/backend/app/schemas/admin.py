@@ -13,10 +13,13 @@ class AdminCreate(BaseModel):
 
 
 class AdminUpdate(BaseModel):
-    full_name: str | None = Field(default=None, max_length=150)
+    full_name: str | None = Field(default=None, min_length=1, max_length=150)
     role: AdminRole | None = None
     is_active: bool | None = None
-    password: str | None = Field(default=None, min_length=10, max_length=128)
+
+
+class PasswordReset(BaseModel):
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 class AdminDetail(BaseModel):

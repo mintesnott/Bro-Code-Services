@@ -5,6 +5,7 @@ export interface Admin {
   email: string
   full_name: string
   role: AdminRole
+  telegram_id: number | null
 }
 
 export interface LoginResponse {

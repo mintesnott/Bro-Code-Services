@@ -1,0 +1,985 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { apiRequest } from '../api/client'
+import { useAuth } from '../auth/useAuth'
+
+interface Category {
+  id: string
+  parent_id: string | null
+  name: string
+  slug: string
+  description: string | null
+  image_url: string | null
+  sort_order: number
+  is_active: boolean
+}
+
+interface InputField {
+  key: string
+  label: string
+  required: boolean
+  type: string
+}
+
+interface Product {
+  id: string
+  category_id: string
+  name: string
+  description: string | null
+  price: string
+  currency: string
+  details: Record<string, unknown> | null
+  input_fields: InputField[] | null
+  sort_order: number
+  is_active: boolean
+}
+
+type Tab = 'products' | 'categories'
+
+const inputTypes = ['text', 'number', 'email', 'phone']
+
+const inputClass =
+  'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
+
+const labelClass = 'block text-xs font-semibold text-slate-600'
+
+function ActiveBadge({ active }: { active: boolean }) {
+  return (
+    <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+      active
+        ? 'bg-green-50 text-green-700'
+        : 'bg-slate-100 text-slate-500'
+    }`}>
+      {active ? 'Active' : 'Inactive'}
+    </span>
+  )
+}
+
+function Modal({
+  title,
+  children,
+  onClose,
+}: {
+  title: string
+  children: React.ReactNode
+  onClose: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4">
+      <div className="my-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl">
+        <div className="sticky top-0 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
+          <h2 className="text-lg font-bold text-brand-dark">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-3 py-1 text-lg text-slate-500 hover:bg-slate-100"
+          >
+            ×
+          </button>
+        </div>
+        <div className="p-5">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+export default function CatalogPage() {
+  const { token } = useAuth()
+
+  const [tab, setTab] = useState<Tab>('products')
+  const [categories, setCategories] = useState<Category[]>([])
+  const [products, setProducts] = useState<Product[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('all')
+  const [reloadKey, setReloadKey] = useState(0)
+
+  const [categoryModal, setCategoryModal] = useState(false)
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null)
+
+  const [productModal, setProductModal] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+
+  const [categoryForm, setCategoryForm] = useState({
+    name: '',
+    slug: '',
+    parent_id: '',
+    description: '',
+    image_url: '',
+    sort_order: '0',
+    is_active: true,
+  })
+
+  const [productForm, setProductForm] = useState({
+    category_id: '',
+    name: '',
+    description: '',
+    price: '',
+    currency: 'ETB',
+    details: '{}',
+    sort_order: '0',
+    is_active: true,
+  })
+
+  const [inputFields, setInputFields] = useState<InputField[]>([])
+
+  useEffect(() => {
+    let active = true
+
+    async function loadCatalog() {
+      if (!token) return
+
+      setLoading(true)
+      setError('')
+
+      try {
+        const [categoryResult, productResult] = await Promise.all([
+          apiRequest<Category[]>('/admin/categories', {}, token),
+          apiRequest<Product[]>('/admin/products', {}, token),
+        ])
+
+        if (active) {
+          setCategories(categoryResult)
+          setProducts(productResult)
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Unable to load catalog.')
+        }
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    void loadCatalog()
+
+    return () => {
+      active = false
+    }
+  }, [token, reloadKey])
+
+  const filteredProducts = useMemo(() => {
+    const query = search.trim().toLowerCase()
+
+    return products.filter((product) => {
+      const matchesSearch =
+        !query ||
+        product.name.toLowerCase().includes(query) ||
+        (product.description ?? '').toLowerCase().includes(query)
+
+      const matchesCategory =
+        categoryFilter === 'all' || product.category_id === categoryFilter
+
+      return matchesSearch && matchesCategory
+    })
+  }, [products, search, categoryFilter])
+
+  const filteredCategories = useMemo(() => {
+    const query = search.trim().toLowerCase()
+
+    return categories.filter((category) =>
+      !query ||
+      category.name.toLowerCase().includes(query) ||
+      category.slug.toLowerCase().includes(query),
+    )
+  }, [categories, search])
+
+  function categoryName(id: string) {
+    return categories.find((category) => category.id === id)?.name ?? 'Unknown category'
+  }
+
+  function openNewCategory() {
+    setEditingCategory(null)
+    setCategoryForm({
+      name: '',
+      slug: '',
+      parent_id: '',
+      description: '',
+      image_url: '',
+      sort_order: '0',
+      is_active: true,
+    })
+    setCategoryModal(true)
+  }
+
+  function openEditCategory(category: Category) {
+    setEditingCategory(category)
+    setCategoryForm({
+      name: category.name,
+      slug: category.slug,
+      parent_id: category.parent_id ?? '',
+      description: category.description ?? '',
+      image_url: category.image_url ?? '',
+      sort_order: String(category.sort_order),
+      is_active: category.is_active,
+    })
+    setCategoryModal(true)
+  }
+
+  function openNewProduct() {
+    setEditingProduct(null)
+    setProductForm({
+      category_id: categories[0]?.id ?? '',
+      name: '',
+      description: '',
+      price: '',
+      currency: 'ETB',
+      details: '{}',
+      sort_order: '0',
+      is_active: true,
+    })
+    setInputFields([])
+    setProductModal(true)
+  }
+
+  function openEditProduct(product: Product) {
+    setEditingProduct(product)
+    setProductForm({
+      category_id: product.category_id,
+      name: product.name,
+      description: product.description ?? '',
+      price: product.price,
+      currency: product.currency,
+      details: JSON.stringify(product.details ?? {}, null, 2),
+      sort_order: String(product.sort_order),
+      is_active: product.is_active,
+    })
+    setInputFields(product.input_fields ?? [])
+    setProductModal(true)
+  }
+
+  async function saveCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!token) return
+
+    setSaving(true)
+    setError('')
+
+    const payload = {
+      name: categoryForm.name.trim(),
+      slug: categoryForm.slug.trim() || null,
+      parent_id: categoryForm.parent_id || null,
+      description: categoryForm.description.trim() || null,
+      image_url: categoryForm.image_url.trim() || null,
+      sort_order: Number(categoryForm.sort_order),
+      is_active: categoryForm.is_active,
+    }
+
+    try {
+      if (editingCategory) {
+        await apiRequest<Category>(
+          `/admin/categories/${editingCategory.id}`,
+          { method: 'PATCH', body: JSON.stringify(payload) },
+          token,
+        )
+      } else {
+        await apiRequest<Category>(
+          '/admin/categories',
+          { method: 'POST', body: JSON.stringify(payload) },
+          token,
+        )
+      }
+
+      setCategoryModal(false)
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save category.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!token) return
+
+    let details: Record<string, unknown>
+
+    try {
+      const parsed: unknown = JSON.parse(productForm.details || '{}')
+
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed)
+      ) {
+        throw new Error('Product details must be a JSON object.')
+      }
+
+      details = parsed as Record<string, unknown>
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid product details JSON.')
+      return
+    }
+
+    if (!productForm.category_id) {
+      setError('Please create a category before adding a product.')
+      return
+    }
+
+    setSaving(true)
+    setError('')
+
+    const payload = {
+      category_id: productForm.category_id,
+      name: productForm.name.trim(),
+      description: productForm.description.trim() || null,
+      price: productForm.price,
+      currency: productForm.currency.toUpperCase(),
+      details,
+      input_fields: inputFields,
+      sort_order: Number(productForm.sort_order),
+      is_active: productForm.is_active,
+    }
+
+    try {
+      if (editingProduct) {
+        await apiRequest<Product>(
+          `/admin/products/${editingProduct.id}`,
+          { method: 'PATCH', body: JSON.stringify(payload) },
+          token,
+        )
+      } else {
+        await apiRequest<Product>(
+          '/admin/products',
+          { method: 'POST', body: JSON.stringify(payload) },
+          token,
+        )
+      }
+
+      setProductModal(false)
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save product.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function toggleCategory(category: Category) {
+    if (!token) return
+    setError('')
+
+    try {
+      await apiRequest<Category>(
+        `/admin/categories/${category.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ is_active: !category.is_active }),
+        },
+        token,
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update category.')
+    }
+  }
+
+  async function toggleProduct(product: Product) {
+    if (!token) return
+    setError('')
+
+    try {
+      await apiRequest<Product>(
+        `/admin/products/${product.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ is_active: !product.is_active }),
+        },
+        token,
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update product.')
+    }
+  }
+
+  async function deleteCategory(category: Category) {
+    if (!token) return
+
+    const confirmed = window.confirm(
+      `Delete category "${category.name}"? This cannot be undone.`,
+    )
+    if (!confirmed) return
+
+    setError('')
+
+    try {
+      await apiRequest<void>(
+        `/admin/categories/${category.id}`,
+        { method: 'DELETE' },
+        token,
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete category.')
+    }
+  }
+
+  async function deleteProduct(product: Product) {
+    if (!token) return
+
+    const confirmed = window.confirm(
+      `Delete product "${product.name}"? This cannot be undone.`,
+    )
+    if (!confirmed) return
+
+    setError('')
+
+    try {
+      await apiRequest<void>(
+        `/admin/products/${product.id}`,
+        { method: 'DELETE' },
+        token,
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete product.')
+    }
+  }
+
+  function updateInputField(
+    index: number,
+    field: keyof InputField,
+    value: string | boolean,
+  ) {
+    setInputFields((current) =>
+      current.map((item, itemIndex) =>
+        itemIndex === index ? { ...item, [field]: value } : item,
+      ),
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h2 className="text-2xl font-extrabold text-brand-dark">Catalog</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Manage product categories, products, and customer input fields.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={tab === 'products' ? openNewProduct : openNewCategory}
+          disabled={tab === 'products' ? categories.length === 0 : false}
+          className="rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + Add {tab === 'products' ? 'Product' : 'Category'}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Total products</p>
+          <p className="mt-1 text-2xl font-bold text-brand-dark">{products.length}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Active products</p>
+          <p className="mt-1 text-2xl font-bold text-green-700">
+            {products.filter((item) => item.is_active).length}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Categories</p>
+          <p className="mt-1 text-2xl font-bold text-brand-dark">{categories.length}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Active categories</p>
+          <p className="mt-1 text-2xl font-bold text-green-700">
+            {categories.filter((item) => item.is_active).length}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex gap-2 border-b border-slate-200">
+        {(['products', 'categories'] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => {
+              setTab(item)
+              setSearch('')
+              setError('')
+            }}
+            className={`border-b-2 px-4 py-3 text-sm font-semibold capitalize ${
+              tab === item
+                ? 'border-brand text-brand'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')} className="font-bold">
+            ×
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={tab === 'products' ? 'Search products...' : 'Search categories...'}
+          className={`${inputClass} mt-0 flex-1`}
+        />
+
+        {tab === 'products' && (
+          <select
+            value={categoryFilter}
+            onChange={(event) => setCategoryFilter(event.target.value)}
+            className={`${inputClass} mt-0 sm:max-w-xs`}
+          >
+            <option value="all">All categories</option>
+            {categories.map((category) => (
+              <option key={category.id} value={category.id}>
+                {category.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          Loading catalog...
+        </div>
+      ) : tab === 'products' ? (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          {filteredProducts.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              No products found.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3">Product</th>
+                    <th className="px-5 py-3">Category</th>
+                    <th className="px-5 py-3">Price</th>
+                    <th className="px-5 py-3">Customer fields</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredProducts.map((product) => (
+                    <tr key={product.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-brand-dark">{product.name}</p>
+                        <p className="mt-1 max-w-xs truncate text-xs text-slate-500">
+                          {product.description || 'No description'}
+                        </p>
+                      </td>
+                      <td className="px-5 py-4 text-slate-600">
+                        {categoryName(product.category_id)}
+                      </td>
+                      <td className="px-5 py-4 font-semibold text-slate-700">
+                        {Number(product.price).toLocaleString('en')} {product.currency}
+                      </td>
+                      <td className="px-5 py-4 text-slate-600">
+                        {product.input_fields?.length ?? 0}
+                      </td>
+                      <td className="px-5 py-4">
+                        <ActiveBadge active={product.is_active} />
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditProduct(product)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void toggleProduct(product)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                          >
+                            {product.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteProduct(product)}
+                            className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          {filteredCategories.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              No categories found.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-5 py-3">Category</th>
+                    <th className="px-5 py-3">Slug</th>
+                    <th className="px-5 py-3">Parent</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredCategories.map((category) => (
+                    <tr key={category.id} className="hover:bg-slate-50">
+                      <td className="px-5 py-4 font-semibold text-brand-dark">
+                        {category.name}
+                      </td>
+                      <td className="px-5 py-4 text-slate-500">{category.slug}</td>
+                      <td className="px-5 py-4 text-slate-500">
+                        {category.parent_id ? categoryName(category.parent_id) : 'Root'}
+                      </td>
+                      <td className="px-5 py-4">
+                        <ActiveBadge active={category.is_active} />
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openEditCategory(category)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void toggleCategory(category)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100"
+                          >
+                            {category.is_active ? 'Deactivate' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void deleteCategory(category)}
+                            className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {categoryModal && (
+        <Modal
+          title={editingCategory ? 'Edit category' : 'Create category'}
+          onClose={() => setCategoryModal(false)}
+        >
+          <form onSubmit={(event) => void saveCategory(event)} className="space-y-4">
+            <div>
+              <label className={labelClass}>Category name *</label>
+              <input
+                required
+                maxLength={120}
+                value={categoryForm.name}
+                onChange={(event) => setCategoryForm({ ...categoryForm, name: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>Slug (optional)</label>
+              <input
+                maxLength={160}
+                value={categoryForm.slug}
+                onChange={(event) => setCategoryForm({ ...categoryForm, slug: event.target.value })}
+                placeholder="Leave blank to generate automatically"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>Parent category</label>
+              <select
+                value={categoryForm.parent_id}
+                onChange={(event) => setCategoryForm({ ...categoryForm, parent_id: event.target.value })}
+                className={inputClass}
+              >
+                <option value="">No parent (root category)</option>
+                {categories
+                  .filter((item) => item.id !== editingCategory?.id)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>{item.name}</option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>Description</label>
+              <textarea
+                rows={3}
+                value={categoryForm.description}
+                onChange={(event) => setCategoryForm({ ...categoryForm, description: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>Image URL (optional)</label>
+              <input
+                type="url"
+                value={categoryForm.image_url}
+                onChange={(event) => setCategoryForm({ ...categoryForm, image_url: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Sort order</label>
+                <input
+                  type="number"
+                  value={categoryForm.sort_order}
+                  onChange={(event) => setCategoryForm({ ...categoryForm, sort_order: event.target.value })}
+                  className={inputClass}
+                />
+              </div>
+              <label className="flex items-center gap-2 pt-6 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={categoryForm.is_active}
+                  onChange={(event) => setCategoryForm({ ...categoryForm, is_active: event.target.checked })}
+                />
+                Active
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button type="button" onClick={() => setCategoryModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
+                Cancel
+              </button>
+              <button disabled={saving} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {saving ? 'Saving...' : 'Save category'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {productModal && (
+        <Modal
+          title={editingProduct ? 'Edit product' : 'Create product'}
+          onClose={() => setProductModal(false)}
+        >
+          <form onSubmit={(event) => void saveProduct(event)} className="space-y-4">
+            <div>
+              <label className={labelClass}>Product name *</label>
+              <input
+                required
+                maxLength={150}
+                value={productForm.name}
+                onChange={(event) => setProductForm({ ...productForm, name: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>Category *</label>
+              <select
+                required
+                value={productForm.category_id}
+                onChange={(event) => setProductForm({ ...productForm, category_id: event.target.value })}
+                className={inputClass}
+              >
+                <option value="">Select category</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className={labelClass}>Description</label>
+              <textarea
+                rows={3}
+                value={productForm.description}
+                onChange={(event) => setProductForm({ ...productForm, description: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Price *</label>
+                <input
+                  required
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={productForm.price}
+                  onChange={(event) => setProductForm({ ...productForm, price: event.target.value })}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Currency *</label>
+                <input
+                  required
+                  minLength={3}
+                  maxLength={3}
+                  value={productForm.currency}
+                  onChange={(event) => setProductForm({ ...productForm, currency: event.target.value })}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>Sort order</label>
+              <input
+                type="number"
+                value={productForm.sort_order}
+                onChange={(event) => setProductForm({ ...productForm, sort_order: event.target.value })}
+                className={inputClass}
+              />
+            </div>
+
+            <section className="space-y-3 rounded-xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-brand-dark">Customer input fields</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Information customers must provide when ordering.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInputFields((current) => [
+                    ...current,
+                    { key: '', label: '', type: 'text', required: true },
+                  ])}
+                  className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-brand hover:bg-blue-50"
+                >
+                  + Add field
+                </button>
+              </div>
+
+              {inputFields.length === 0 && (
+                <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+                  No customer input fields configured.
+                </p>
+              )}
+
+              {inputFields.map((field, index) => (
+                <div key={index} className="space-y-3 rounded-lg bg-slate-50 p-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className={labelClass}>Field key *</label>
+                      <input
+                        required
+                        value={field.key}
+                        onChange={(event) => updateInputField(index, 'key', event.target.value)}
+                        placeholder="e.g. phone_number"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelClass}>Customer label *</label>
+                      <input
+                        required
+                        value={field.label}
+                        onChange={(event) => updateInputField(index, 'label', event.target.value)}
+                        placeholder="e.g. Phone number"
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <select
+                      value={field.type}
+                      onChange={(event) => updateInputField(index, 'type', event.target.value)}
+                      className={`${inputClass} mt-0 max-w-40`}
+                    >
+                      {inputTypes.map((type) => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={field.required}
+                        onChange={(event) => updateInputField(index, 'required', event.target.checked)}
+                      />
+                      Required
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() => setInputFields((current) => current.filter((_, i) => i !== index))}
+                      className="text-xs font-semibold text-red-600 hover:underline"
+                    >
+                      Remove field
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </section>
+
+            <div>
+              <label className={labelClass}>Additional details (JSON object)</label>
+              <textarea
+                rows={5}
+                spellCheck={false}
+                value={productForm.details}
+                onChange={(event) => setProductForm({ ...productForm, details: event.target.value })}
+                className={`${inputClass} font-mono text-xs`}
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                Example: {'{"duration": "30 days", "network": "5G"}'}
+              </p>
+            </div>
+
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={productForm.is_active}
+                onChange={(event) => setProductForm({ ...productForm, is_active: event.target.checked })}
+              />
+              Active
+            </label>
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button type="button" onClick={() => setProductModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
+                Cancel
+              </button>
+              <button disabled={saving} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {saving ? 'Saving...' : 'Save product'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
+  )
+}

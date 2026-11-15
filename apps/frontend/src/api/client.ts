@@ -34,5 +34,9 @@ export async function apiRequest<T>(
     throw new Error(message)
   }
 
+  if (response.status === 204) {
+    return undefined as T
+  }
+
   return response.json() as Promise<T>
 }

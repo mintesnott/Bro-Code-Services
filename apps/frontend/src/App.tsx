@@ -4,13 +4,13 @@ import ProtectedRoute from './components/ProtectedRoute'
 import DashboardLayout from './layouts/DashboardLayout'
 import DashboardPage from './pages/DashboardPage'
 import LoginPage from './pages/LoginPage'
-import ModulePlaceholder from './pages/ModulePlaceholder'
 import ReportsPage from './pages/ReportsPage'
 import OrdersPage from './pages/OrdersPage'
 import PaymentsPage from './pages/PaymentsPage'
 import CatalogPage from './pages/CatalogPage'
 import AdminsPage from './pages/AdminsPage'
 import MyAccountPage from './pages/MyAccountPage'
+import SystemSettingsPage from './pages/SystemSettingsPage'
 
 function App() {
   return (
@@ -28,7 +28,7 @@ function App() {
               <Route path="/catalog" element={<CatalogPage />} />
               <Route path="/admins" element={<AdminsPage />} />
               <Route path="/account" element={<MyAccountPage />} />
-              <Route path="/settings" element={<ModulePlaceholder />} />
+              <Route path="/settings" element={<SystemSettingsPage />} />
             </Route>
           </Route>
 

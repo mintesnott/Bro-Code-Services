@@ -9,6 +9,8 @@ import ReportsPage from './pages/ReportsPage'
 import OrdersPage from './pages/OrdersPage'
 import PaymentsPage from './pages/PaymentsPage'
 import CatalogPage from './pages/CatalogPage'
+import AdminsPage from './pages/AdminsPage'
+import MyAccountPage from './pages/MyAccountPage'
 
 function App() {
   return (
@@ -24,7 +26,8 @@ function App() {
               <Route path="/orders" element={<OrdersPage />} />
               <Route path="/payments" element={<PaymentsPage />} />
               <Route path="/catalog" element={<CatalogPage />} />
-              <Route path="/admins" element={<ModulePlaceholder />} />
+              <Route path="/admins" element={<AdminsPage />} />
+              <Route path="/account" element={<MyAccountPage />} />
               <Route path="/settings" element={<ModulePlaceholder />} />
             </Route>
           </Route>

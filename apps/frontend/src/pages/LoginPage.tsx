@@ -52,6 +52,14 @@ export default function LoginPage() {
         <p className="mb-8 mt-2 text-sm leading-6 text-slate-500">
           Sign in to access your administration workspace.
         </p>
+        {location.state?.passwordChanged && (
+          <div
+            role="status"
+            className="mb-5 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700"
+          >
+            Your password was changed successfully. Please sign in with your new password.
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="grid gap-3">
           <label htmlFor="email" className="mt-2 text-sm font-semibold text-slate-700">

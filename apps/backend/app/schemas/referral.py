@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
@@ -17,3 +18,22 @@ class BotReferralInviteOut(BaseModel):
 
 class ReferralCodeIn(BaseModel):
     referral_code: str | None = Field(default=None, max_length=64)
+
+class BotReferralCampaignOut(BaseModel):
+    campaign_id: uuid.UUID
+    name: str
+    description: str | None
+    reward_type: str
+    reward_value: Decimal
+    reward_cost: Decimal
+    currency: str
+    referrals_required: int
+    minimum_service_amount: Decimal | None
+    starts_at: datetime
+    ends_at: datetime | None
+
+
+class BotReferralProgressOut(BotReferralCampaignOut):
+    pending_referrals: int
+    qualified_referrals: int
+    claim_status: str | None

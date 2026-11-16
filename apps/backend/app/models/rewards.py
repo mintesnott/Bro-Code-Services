@@ -13,6 +13,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    text,
     UniqueConstraint,
     Uuid,
 )
@@ -182,10 +183,14 @@ class RewardCampaign(UUIDPKMixin, TimestampMixin, Base):
 class RewardClaim(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "reward_claims"
     __table_args__ = (
-        UniqueConstraint(
+        Index(
+            "uq_reward_claim_campaign_customer_active",
             "campaign_id",
             "customer_id",
-            name="uq_reward_claim_campaign_customer",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('RESERVED', 'APPROVED', 'REDEEMED', 'FULFILLED')"
+            ),
         ),
         CheckConstraint(
             "reserved_cost >= 0",

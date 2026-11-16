@@ -22,6 +22,10 @@ class Store:
         )
         self._exec("CREATE TABLE IF NOT EXISTS seen_keys (key TEXT PRIMARY KEY)")
         self._exec(
+            "CREATE TABLE IF NOT EXISTS pending_referrals ("
+            "chat_id INTEGER PRIMARY KEY, referral_code TEXT NOT NULL)"
+        )
+        self._exec(
             "CREATE TABLE IF NOT EXISTS watched ("
             "order_number TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, last_state TEXT NOT NULL)"
         )
@@ -68,3 +72,23 @@ class Store:
 
     async def mark(self, key: str) -> None:
         await self._run("INSERT OR IGNORE INTO seen_keys (key) VALUES (?)", (key,))
+
+    async def save_pending_referral(self, chat_id: int, referral_code: str) -> None:
+        await self._run(
+            "INSERT INTO pending_referrals (chat_id, referral_code) VALUES (?, ?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET referral_code = excluded.referral_code",
+            (chat_id, referral_code),
+        )
+
+    async def get_pending_referral(self, chat_id: int) -> str | None:
+        rows = await self._run(
+            "SELECT referral_code FROM pending_referrals WHERE chat_id = ?",
+            (chat_id,),
+        )
+        return rows[0][0] if rows else None
+
+    async def clear_pending_referral(self, chat_id: int) -> None:
+        await self._run(
+            "DELETE FROM pending_referrals WHERE chat_id = ?",
+            (chat_id,),
+        )

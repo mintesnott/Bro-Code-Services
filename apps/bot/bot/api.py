@@ -68,10 +68,57 @@ class Backend:
         return await self._request("GET", "/bot/receiving-accounts")
 
     # ---- customers and orders
-    async def upsert_customer(self, telegram_id: int, full_name: str, username: str | None) -> dict:
+    async def upsert_customer(
+        self,
+        telegram_id: int,
+        full_name: str,
+        username: str | None,
+        referral_code: str | None = None,
+    ) -> dict:
+        payload = {
+            "telegram_id": telegram_id,
+            "full_name": full_name[:150],
+            "telegram_username": username,
+        }
+        if referral_code:
+            payload["referral_code"] = referral_code
+
         return await self._request(
-            "PUT", "/bot/customers",
-            json={"telegram_id": telegram_id, "full_name": full_name[:150], "telegram_username": username},
+            "PUT", "/bot/customers", json=payload
+        )
+
+    # ---- referral program
+    async def referral_campaigns(self) -> list[dict]:
+        return await self._request("GET", "/bot/referrals/campaigns")
+
+    async def referral_progress(self, telegram_id: int) -> list[dict]:
+        return await self._request(
+            "GET",
+            "/bot/referrals/progress",
+            params={"telegram_id": telegram_id},
+        )
+
+    async def create_referral_invite(
+        self, telegram_id: int, campaign_id: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            "/bot/referrals/invites",
+            json={
+                "telegram_id": telegram_id,
+                "campaign_id": campaign_id,
+            },
+        )
+
+    # ---- customer discount campaigns
+    async def campaigns(self) -> list[dict]:
+        return await self._request("GET", "/bot/campaigns")
+
+    async def claim_campaign(self, campaign_id: str, telegram_id: int) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/campaigns/{campaign_id}/claim",
+            json={"telegram_id": telegram_id},
         )
 
     async def create_order(self, telegram_id: int, product_id: str, answers: dict[str, str]) -> dict:

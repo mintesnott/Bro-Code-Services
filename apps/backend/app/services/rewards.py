@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.rewards import (
@@ -46,6 +46,33 @@ async def _lock_campaign(
         raise HTTPException(404, "Reward campaign not found.")
 
     return campaign
+
+
+async def _lock_idempotency_key(
+    db: AsyncSession,
+    idempotency_key: str | None,
+) -> None:
+    """Validate and serialize operations using the same idempotency key."""
+    if idempotency_key is None:
+        return
+
+    if not idempotency_key.strip():
+        raise HTTPException(422, "Idempotency key cannot be blank.")
+
+    if len(idempotency_key) > 100:
+        raise HTTPException(
+            422,
+            "Idempotency key cannot exceed 100 characters.",
+        )
+
+    await db.execute(
+        text(
+            "SELECT pg_advisory_xact_lock("
+            "hashtextextended(:idempotency_key, 0)"
+            ")"
+        ),
+        {"idempotency_key": idempotency_key},
+    )
 
 
 async def _existing_transaction(
@@ -137,6 +164,7 @@ async def reserve_budget(
 ) -> RewardTransaction:
     """Reserve campaign budget for a reward commitment."""
     amount = _validate_amount(amount)
+    await _lock_idempotency_key(db, idempotency_key)
     campaign = await _lock_campaign(db, campaign_id)
 
     existing = await _existing_transaction(
@@ -188,6 +216,7 @@ async def release_budget(
 ) -> RewardTransaction:
     """Release previously reserved campaign budget."""
     amount = _validate_amount(amount)
+    await _lock_idempotency_key(db, idempotency_key)
     campaign = await _lock_campaign(db, campaign_id)
 
     existing = await _existing_transaction(
@@ -237,6 +266,7 @@ async def spend_budget(
 ) -> RewardTransaction:
     """Convert previously reserved campaign budget into actual spending."""
     amount = _validate_amount(amount)
+    await _lock_idempotency_key(db, idempotency_key)
     campaign = await _lock_campaign(db, campaign_id)
 
     existing = await _existing_transaction(

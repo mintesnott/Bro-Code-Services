@@ -8,7 +8,7 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove, User
@@ -61,8 +61,15 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
     await _send(target, t(lang, "error_unreachable" if unreachable else "error_generic"))
 
 
-async def _ensure_customer(backend: Backend, user: User) -> None:
-    await backend.upsert_customer(user.id, user.full_name or str(user.id), user.username)
+async def _ensure_customer(
+    backend: Backend, user: User, referral_code: str | None = None
+) -> None:
+    await backend.upsert_customer(
+        user.id,
+        user.full_name or str(user.id),
+        user.username,
+        referral_code=referral_code,
+    )
 
 
 def _methods(accounts: list[dict]) -> list[str]:
@@ -112,12 +119,36 @@ async def _welcome(message: Message, lang: str) -> None:
 
 # ------------------------------------------------------------------ start, language, menu
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext, store: Store) -> None:
+async def cmd_start(
+    message: Message,
+    command: CommandObject,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
     await state.clear()
+
+    referral_code = (command.args or "").strip()[:64] or None
+    if referral_code:
+        await store.save_pending_referral(message.from_user.id, referral_code)
+
     lang = await store.get_lang(message.from_user.id)
+
     if lang is None:
-        await message.answer(t("en", "choose_language"), reply_markup=kb.language_kb())
+        await message.answer(
+            t("en", "choose_language"),
+            reply_markup=kb.language_kb(),
+        )
         return
+
+    if referral_code:
+        try:
+            await _ensure_customer(backend, message.from_user, referral_code)
+            await store.clear_pending_referral(message.from_user.id)
+        except BackendError as exc:
+            await _error(message, lang, exc)
+            return
+
     await _welcome(message, lang)
 
 
@@ -128,8 +159,17 @@ async def choose_language(call: CallbackQuery, store: Store, backend: Backend) -
         await call.answer()
         return
     await store.set_lang(call.from_user.id, lang)
+
+    referral_code = await store.get_pending_referral(call.from_user.id)
+
     try:
-        await _ensure_customer(backend, call.from_user)
+        await _ensure_customer(
+            backend,
+            call.from_user,
+            referral_code=referral_code,
+        )
+        if referral_code:
+            await store.clear_pending_referral(call.from_user.id)
     except BackendError as exc:
         await _error(call, lang, exc)
         return
@@ -195,6 +235,50 @@ async def cmd_support(message: Message, state: FSMContext, store: Store, backend
 async def cmd_policies(message: Message, state: FSMContext, store: Store) -> None:
     await state.clear()
     await show_policies(message, await _lang(store, message.from_user.id))
+
+
+@router.message(Command("referrals"))
+async def cmd_referrals(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_referrals(message, lang, backend, message.from_user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+
+
+@router.message(F.text.in_(MENU_LABELS["referrals"]))
+async def btn_referrals(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_referrals(message, lang, backend, message.from_user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+
+
+@router.message(Command("campaigns"))
+async def cmd_campaigns(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_campaigns(message, lang, backend)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+
+
+@router.message(F.text.in_(MENU_LABELS["campaigns"]))
+async def btn_campaigns(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_campaigns(message, lang, backend)
+    except BackendError as exc:
+        await _error(message, lang, exc)
 
 
 @router.message(F.text.in_(MENU_LABELS["pending"]))
@@ -264,12 +348,70 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_support(call, lang, backend, settings)
     elif target == "policies":
         await show_policies(call, lang)
+    elif target == "campaigns":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_campaigns(call, lang, backend)
+        except BackendError as exc:
+            await _error(call, lang, exc)
+    elif target == "referrals":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_referrals(call, lang, backend, call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
     elif target == "language":
         await _send(call, t("en", "choose_language"), kb.language_kb())
     elif target == "help":
         await show_help(call, lang, settings)
     else:
         await call.answer()
+
+
+@router.callback_query(F.data.startswith("refinvite:"))
+async def create_referral_link(
+    call: CallbackQuery,
+    bot: Bot,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    campaign_id = call.data.split(":", 1)[1]
+
+    try:
+        invite = await backend.create_referral_invite(call.from_user.id, campaign_id)
+        bot_user = await bot.get_me()
+        if not bot_user.username:
+            raise RuntimeError("The Telegram bot does not have a username.")
+
+        invite_url = f"https://t.me/{bot_user.username}?start={invite['start_parameter']}"
+        await _send(
+            call,
+            t(lang, "referral_link_ready"),
+            kb.referral_link_kb(lang, invite_url),
+        )
+    except BackendError as exc:
+        await _error(call, lang, exc)
+    except (KeyError, RuntimeError):
+        log.exception("Could not create referral invite link")
+        await _send(call, t(lang, "referral_invite_error"))
+
+
+@router.callback_query(F.data.startswith("campaignclaim:"))
+async def claim_campaign(call: CallbackQuery, store: Store, backend: Backend) -> None:
+    lang = await _lang(store, call.from_user.id)
+    campaign_id = call.data.split(":", 1)[1]
+    try:
+        await _ensure_customer(backend, call.from_user)
+        result = await backend.claim_campaign(campaign_id, call.from_user.id)
+        code = esc(str(result["code"]))
+        await _send(call, t(lang, "campaign_claim_success", code=code))
+    except BackendError as exc:
+        log.warning("Campaign claim failed with status %s", exc.status)
+        await _send(call, t(lang, "campaign_claim_failed"))
+    except (KeyError, TypeError):
+        log.exception("Unexpected campaign claim response")
+        await _send(call, t(lang, "campaign_claim_failed"))
 
 
 @router.callback_query(F.data == "flow:cancel")
@@ -293,6 +435,86 @@ def _date(value: str | None) -> str:
         return datetime.fromisoformat(value).strftime("%d/%m/%Y")  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return str(value or "")[:10]
+
+
+async def show_campaigns(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+) -> None:
+    campaigns = await backend.campaigns()
+    if not campaigns:
+        await _send(target, t(lang, "campaigns_empty"), kb.back_menu_kb(lang))
+        return
+
+    lines = [t(lang, "campaigns_title")]
+    for campaign in campaigns:
+        currency = esc(str(campaign.get("currency") or "ETB"))
+        reward_type = campaign.get("reward_type")
+        value = money(campaign.get("reward_value", 0))
+
+        lines.extend(["", t(lang, "campaign_item", name=esc(str(campaign.get("name") or "")))])
+
+        if campaign.get("description"):
+            lines.append(esc(str(campaign["description"])))
+
+        if reward_type == "percentage":
+            lines.append(t(lang, "campaign_reward_percentage", value=value))
+        else:
+            lines.append(t(lang, "campaign_reward_fixed", value=value, currency=currency))
+
+        if campaign.get("max_discount_amount") is not None:
+            lines.append(t(lang, "campaign_max_discount", value=money(campaign["max_discount_amount"]), currency=currency))
+
+        if campaign.get("minimum_paid_orders", 0):
+            lines.append(t(lang, "campaign_minimum_orders", count=campaign["minimum_paid_orders"]))
+
+        if campaign.get("minimum_purchase_amount") is not None:
+            lines.append(t(lang, "campaign_minimum_purchase", value=money(campaign["minimum_purchase_amount"]), currency=currency))
+
+        if campaign.get("remaining_claims") is not None:
+            lines.append(t(lang, "campaign_remaining", count=campaign["remaining_claims"]))
+
+    await _send(target, "\n".join(lines), kb.campaigns_kb(lang, campaigns))
+
+
+async def show_referrals(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    user_id: int,
+) -> None:
+    campaigns = await backend.referral_campaigns()
+    progress = await backend.referral_progress(user_id)
+    progress_by_id = {str(item["campaign_id"]): item for item in progress}
+
+    if not campaigns:
+        await _send(target, t(lang, "referrals_empty"), kb.back_menu_kb(lang))
+        return
+
+    lines = [t(lang, "referrals_title")]
+    for campaign in campaigns:
+        item = progress_by_id.get(str(campaign["campaign_id"]), campaign)
+        lines.extend([
+            "",
+            t(lang, "referral_campaign", name=esc(campaign["name"])),
+        ])
+        if campaign.get("description"):
+            lines.append(esc(campaign["description"]))
+        lines.extend([
+            t(lang, "referral_reward",
+              value=money(campaign["reward_value"]),
+              currency=esc(campaign["currency"]),
+              reward_type=esc(campaign["reward_type"])),
+            t(lang, "referral_progress"),
+            t(lang, "referral_pending", count=item.get("pending_referrals", 0)),
+            t(lang, "referral_qualified", count=item.get("qualified_referrals", 0)),
+            t(lang, "referral_target", count=campaign["referrals_required"]),
+        ])
+        if item.get("claim_status"):
+            lines.append(t(lang, "referral_claim", status=esc(item["claim_status"])))
+
+    await _send(target, "\n".join(lines), kb.referral_campaigns_kb(lang, campaigns))
 
 
 async def show_help(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:

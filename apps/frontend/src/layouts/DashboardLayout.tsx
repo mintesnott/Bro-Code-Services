@@ -18,6 +18,7 @@ const navigation: NavigationItem[] = [
   { label: 'Orders', path: '/orders', roles: allRoles },
   { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'] },
   { label: 'Catalog', path: '/catalog', roles: ['super_admin', 'admin'] },
+  { label: 'Rewards', path: '/rewards', roles: ['super_admin', 'admin'] },
   { label: 'Admin management', path: '/admins', roles: ['super_admin'] },
   { label: 'System settings', path: '/settings', roles: ['super_admin'] },
 ]

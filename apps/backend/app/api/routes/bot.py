@@ -27,7 +27,12 @@ from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
 from app.schemas.rewards import (
     BotCampaignClaimIn, BotCampaignClaimOut, BotCampaignOut,
 )
-from app.schemas.referral import BotReferralInviteCreate, BotReferralInviteOut
+from app.schemas.referral import (
+    BotReferralCampaignOut,
+    BotReferralInviteCreate,
+    BotReferralInviteOut,
+    BotReferralProgressOut,
+)
 from app.services.orders import (
     ALLOWED_TRANSITIONS, create_order, expire_if_due, expire_stale_orders, get_customer_order, load_order,
     lock_row, now_utc,
@@ -186,6 +191,114 @@ async def claim_discount_campaign(
     )
 
 
+
+
+@router.get(
+    "/referrals/campaigns",
+    response_model=list[BotReferralCampaignOut],
+)
+async def list_referral_campaigns(db: DbSession):
+    now = now_utc()
+    campaigns = (await db.scalars(
+        select(RewardCampaign)
+        .where(
+            RewardCampaign.campaign_type == CampaignType.REFERRAL,
+            RewardCampaign.is_active.is_(True),
+            RewardCampaign.starts_at <= now,
+            or_(
+                RewardCampaign.ends_at.is_(None),
+                RewardCampaign.ends_at > now,
+            ),
+        )
+        .order_by(RewardCampaign.starts_at.desc())
+    )).all()
+
+    return [
+        BotReferralCampaignOut(
+            campaign_id=campaign.id,
+            name=campaign.name,
+            description=campaign.description,
+            reward_type=campaign.reward_type.value,
+            reward_value=campaign.reward_value,
+            reward_cost=campaign.reward_cost,
+            currency=campaign.currency,
+            referrals_required=campaign.referrals_required,
+            minimum_service_amount=campaign.minimum_service_amount,
+            starts_at=campaign.starts_at,
+            ends_at=campaign.ends_at,
+        )
+        for campaign in campaigns
+    ]
+
+
+@router.get(
+    "/referrals/progress",
+    response_model=list[BotReferralProgressOut],
+)
+async def referral_progress(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    now = now_utc()
+
+    campaigns = (await db.scalars(
+        select(RewardCampaign)
+        .where(
+            RewardCampaign.campaign_type == CampaignType.REFERRAL,
+            RewardCampaign.is_active.is_(True),
+            RewardCampaign.starts_at <= now,
+            or_(
+                RewardCampaign.ends_at.is_(None),
+                RewardCampaign.ends_at > now,
+            ),
+        )
+        .order_by(RewardCampaign.starts_at.desc())
+    )).all()
+
+    result = []
+
+    for campaign in campaigns:
+        status_rows = await db.execute(
+            select(Referral.status, func.count(Referral.id))
+            .where(
+                Referral.campaign_id == campaign.id,
+                Referral.referrer_customer_id == customer.id,
+            )
+            .group_by(Referral.status)
+        )
+        counts = {status: count for status, count in status_rows.all()}
+
+        pending = counts.get(ReferralStatus.PENDING, 0)
+        qualified = (
+            counts.get(ReferralStatus.QUALIFIED, 0)
+            + counts.get(ReferralStatus.REWARDED, 0)
+        )
+
+        claim = await db.scalar(
+            select(RewardClaim).where(
+                RewardClaim.campaign_id == campaign.id,
+                RewardClaim.customer_id == customer.id,
+            )
+        )
+
+        result.append(
+            BotReferralProgressOut(
+                campaign_id=campaign.id,
+                name=campaign.name,
+                description=campaign.description,
+                reward_type=campaign.reward_type.value,
+                reward_value=campaign.reward_value,
+                reward_cost=campaign.reward_cost,
+                currency=campaign.currency,
+                referrals_required=campaign.referrals_required,
+                minimum_service_amount=campaign.minimum_service_amount,
+                starts_at=campaign.starts_at,
+                ends_at=campaign.ends_at,
+                pending_referrals=pending,
+                qualified_referrals=qualified,
+                claim_status=claim.status.value if claim else None,
+            )
+        )
+
+    return result
 
 
 @router.post("/referrals/invites", response_model=BotReferralInviteOut)

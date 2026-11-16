@@ -4,19 +4,23 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import DbSession, require_permission
-from app.core.permissions import Permission
+from app.api.deps import CurrentAdmin, DbSession, require_permission
+from app.core.permissions import Permission, has_permission
 from app.models import Service
 from app.schemas.service import ServiceCreate, ServiceOut, ServiceUpdate
 
 router = APIRouter(
     prefix="/admin/services",
     tags=["admin: services"],
-    dependencies=[Depends(require_permission(Permission.SERVICES_MANAGE))],
 )
 
 
-@router.post("", response_model=ServiceOut, status_code=201)
+@router.post(
+    "",
+    response_model=ServiceOut,
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.SERVICES_MANAGE))],
+)
 async def create_service(payload: ServiceCreate, db: DbSession):
     name = payload.name.strip()
     if not name:
@@ -43,11 +47,23 @@ async def create_service(payload: ServiceCreate, db: DbSession):
     return service
 
 
-@router.get("", response_model=list[ServiceOut])
+@router.get(
+    "",
+    response_model=list[ServiceOut],
+    dependencies=[
+        Depends(require_permission(Permission.SERVICE_TRANSACTIONS_MANAGE))
+    ],
+)
 async def list_services(
     db: DbSession,
+    admin: CurrentAdmin,
     include_inactive: bool = False,
 ):
+    if include_inactive and not has_permission(
+        admin.role, Permission.SERVICES_MANAGE
+    ):
+        raise HTTPException(403, "You do not have permission to view inactive services")
+
     stmt = select(Service).order_by(Service.sort_order, Service.name)
 
     if not include_inactive:
@@ -56,7 +72,11 @@ async def list_services(
     return (await db.scalars(stmt)).all()
 
 
-@router.patch("/{service_id}", response_model=ServiceOut)
+@router.patch(
+    "/{service_id}",
+    response_model=ServiceOut,
+    dependencies=[Depends(require_permission(Permission.SERVICES_MANAGE))],
+)
 async def update_service(
     service_id: uuid.UUID,
     payload: ServiceUpdate,

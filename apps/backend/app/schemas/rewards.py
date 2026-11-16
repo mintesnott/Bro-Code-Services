@@ -82,19 +82,38 @@ class RewardCampaignCreate(BaseModel):
             if self.reward_type == RewardType.STORE_CREDIT and self.reward_cost < self.reward_value:
                 raise ValueError("reward_cost must cover the store-credit value")
 
-        elif self.campaign_type in (CampaignType.REFERRAL, CampaignType.MILESTONE):
+        elif self.campaign_type == CampaignType.REFERRAL:
+            allowed_referral_rewards = (
+                RewardType.STORE_CREDIT,
+                RewardType.FREE_ADDON,
+                RewardType.PHYSICAL_GIFT,
+            )
+            if self.reward_type not in allowed_referral_rewards:
+                raise ValueError(
+                    "Referral campaigns require store_credit, free_addon, or physical_gift rewards"
+                )
+            if self.reward_value <= 0:
+                raise ValueError("Referral reward value must be greater than zero")
+            if (
+                self.reward_type == RewardType.STORE_CREDIT
+                and self.reward_cost < self.reward_value
+            ):
+                raise ValueError("reward_cost must cover the store-credit value")
+
+        elif self.campaign_type == CampaignType.MILESTONE:
             if self.reward_type == RewardType.DRAW_ENTRY:
-                raise ValueError("Referral and milestone rewards cannot be draw entries")
-            if self.campaign_type == CampaignType.MILESTONE and self.minimum_paid_orders < 1:
+                raise ValueError("Milestone rewards cannot be draw entries")
+            if self.minimum_paid_orders < 1:
                 raise ValueError("Milestone campaigns require at least one paid order")
 
         return self
 
 
 class RewardCampaignUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=150)
     description: str | None = None
-    campaign_type: CampaignType | None = None
     reward_type: RewardType | None = None
     reward_value: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     reward_cost: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)

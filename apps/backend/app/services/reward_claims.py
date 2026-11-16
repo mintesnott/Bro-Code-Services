@@ -2,11 +2,13 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.rewards import (
     CampaignType,
+    Referral,
+    ReferralStatus,
     RewardCampaign,
     RewardClaim,
     RewardClaimStatus,
@@ -104,6 +106,16 @@ async def fulfill_referral_claim(
     claim.status = RewardClaimStatus.FULFILLED
     claim.fulfilled_by = admin_id
     claim.fulfilled_at = now
+
+    await db.execute(
+        update(Referral)
+        .where(
+            Referral.campaign_id == campaign.id,
+            Referral.referrer_customer_id == claim.customer_id,
+            Referral.status == ReferralStatus.QUALIFIED,
+        )
+        .values(status=ReferralStatus.REWARDED)
+    )
 
     return claim
 

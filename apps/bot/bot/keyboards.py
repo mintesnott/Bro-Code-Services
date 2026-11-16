@@ -30,6 +30,8 @@ def main_reply_kb(lang: str) -> ReplyKeyboardMarkup:
             row("btn_pending", "btn_profile"),
             row("btn_support", "btn_help"),
             row("btn_language", "btn_policies"),
+            [KeyboardButton(text=t(lang, "btn_campaigns"))],
+            [KeyboardButton(text=t(lang, "btn_referrals"))],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -45,8 +47,35 @@ def menu_kb(lang: str) -> InlineKeyboardMarkup:
         [_btn(t(lang, "btn_shop"), "menu:shop"), _btn(t(lang, "btn_orders"), "menu:orders")],
         [_btn(t(lang, "btn_pending"), "menu:pending"), _btn(t(lang, "btn_profile"), "menu:profile")],
         [_btn(t(lang, "btn_support"), "menu:support"), _btn(t(lang, "btn_help"), "menu:help")],
+        [_btn(t(lang, "btn_campaigns"), "menu:campaigns")],
+        [_btn(t(lang, "btn_referrals"), "menu:referrals")],
     ])
 
+
+
+def campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(t(lang, "campaign_claim_button"), f"campaignclaim:{campaign['id']}")]
+        for campaign in campaigns
+    ]
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home")])
+    return _markup(rows)
+
+
+def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(f"🎁 {str(campaign['name'])[:45]}", f"refinvite:{campaign['campaign_id']}")]
+        for campaign in campaigns
+    ]
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home")])
+    return _markup(rows)
+
+
+def referral_link_kb(lang: str, url: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [InlineKeyboardButton(text=t(lang, "referral_invite"), url=url)],
+        [_btn(t(lang, "btn_back"), "menu:referrals")],
+    ])
 
 def back_menu_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([[_btn(t(lang, "btn_menu"), "menu:home")]])

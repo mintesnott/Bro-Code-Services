@@ -13,6 +13,7 @@ class CustomerUpsert(BaseModel):
     full_name: str = Field(min_length=1, max_length=150)
     telegram_username: str | None = Field(default=None, max_length=64)
     phone: str | None = Field(default=None, max_length=20)
+    referral_code: str | None = Field(default=None, max_length=64)
 
 
 class CustomerOut(BaseModel):
@@ -36,6 +37,7 @@ class OrderCreate(BaseModel):
     telegram_id: int
     items: list[OrderItemIn] = Field(min_length=1, max_length=20)
     notes: str | None = Field(default=None, max_length=500)
+    reward_code: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class OrderItemOut(BaseModel):
@@ -56,6 +58,8 @@ class OrderOut(BaseModel):
     order_number: str
     customer_id: uuid.UUID
     status: OrderStatus
+    subtotal_amount: Decimal
+    discount_amount: Decimal
     total_amount: Decimal
     currency: str
     notes: str | None

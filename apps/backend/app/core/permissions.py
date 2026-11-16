@@ -15,6 +15,9 @@ class Permission(str, enum.Enum):
     PAYMENTS_OVERRIDE = "payments:override"
     SETTINGS_MANAGE = "settings:manage"
     ADMINS_MANAGE = "admins:manage"
+    CAMPAIGNS_MANAGE = "campaigns:manage"
+    SERVICES_MANAGE = "services:manage"
+    SERVICE_TRANSACTIONS_MANAGE = "service_transactions:manage"
 
 
 ROLE_PERMISSIONS: dict[AdminRole, set[Permission]] = {
@@ -22,6 +25,8 @@ ROLE_PERMISSIONS: dict[AdminRole, set[Permission]] = {
     AdminRole.ADMIN: {
         Permission.CATALOG_MANAGE, Permission.ORDERS_VIEW,
         Permission.ORDERS_MANAGE, Permission.PAYMENTS_REVIEW,
+        Permission.CAMPAIGNS_MANAGE,
+        Permission.SERVICE_TRANSACTIONS_MANAGE,
     },
     AdminRole.SUPPORT: {Permission.ORDERS_VIEW, Permission.ORDERS_MANAGE},
 }

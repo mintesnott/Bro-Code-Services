@@ -15,6 +15,7 @@ from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
 from app.services.admin_assignments import assign_paid_order
 from app.services.orders import expire_if_due, lock_row, now_utc
+from app.services.rewards import settle_order_discount
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
@@ -121,6 +122,7 @@ async def _apply_and_assign(
 ) -> None:
     _apply(payment, tx, order, problems)
     if payment.status == PaymentStatus.VERIFIED and order.status == OrderStatus.PAID:
+        await settle_order_discount(db, order)
         await assign_paid_order(db, order)
 
 
@@ -344,6 +346,7 @@ async def approve_payment(
     payment.reviewed_at = now
     payment.verified_at = now
     order.status = OrderStatus.PAID
+    await settle_order_discount(db, order)
     await assign_paid_order(db, order)
     await db.commit()
     return payment

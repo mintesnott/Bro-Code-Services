@@ -17,6 +17,7 @@ from app.schemas.payment import (
 from app.services.orders import (
     ALLOWED_TRANSITIONS, expire_if_due, expire_stale_orders, load_order, lock_row,
 )
+from app.services.rewards import release_order_discount
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 
@@ -283,5 +284,7 @@ async def change_status(
             )
 
     order.status = payload.status
+    if payload.status == OrderStatus.CANCELLED:
+        await release_order_discount(db, order)
     await db.commit()
     return await load_order(db, order.id)

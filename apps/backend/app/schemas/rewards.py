@@ -1,0 +1,170 @@
+import uuid
+from datetime import datetime
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.models.rewards import CampaignType, RewardType
+
+
+class RewardCampaignCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=150)
+    description: str | None = None
+    campaign_type: CampaignType
+    reward_type: RewardType
+    reward_value: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    reward_cost: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    currency: str = Field(default="ETB", min_length=3, max_length=3)
+    max_discount_amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    minimum_paid_orders: int = Field(default=0, ge=0)
+    referrals_required: int = Field(default=3, ge=1)
+    minimum_service_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    eligible_service_ids: list[uuid.UUID] = Field(default_factory=list)
+    max_claims: int | None = Field(default=None, ge=1)
+    max_winners: int | None = Field(default=None, ge=1)
+    budget_limit: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    starts_at: datetime
+    ends_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_campaign_configuration(self):
+        if self.starts_at.tzinfo is None or self.starts_at.utcoffset() is None:
+            raise ValueError("starts_at must include a timezone")
+
+        if self.ends_at is not None:
+            if self.ends_at.tzinfo is None or self.ends_at.utcoffset() is None:
+                raise ValueError("ends_at must include a timezone")
+            if self.ends_at <= self.starts_at:
+                raise ValueError("ends_at must be later than starts_at")
+
+        if self.reward_cost > self.budget_limit:
+            raise ValueError("reward_cost cannot exceed the campaign budget")
+        if self.campaign_type == CampaignType.REFERRAL:
+            if not self.eligible_service_ids:
+                raise ValueError("Referral campaigns require at least one eligible service")
+        elif self.eligible_service_ids or self.minimum_service_amount is not None:
+            raise ValueError("Eligible services and minimum service amount are only for referral campaigns")
+
+        if self.campaign_type == CampaignType.DISCOUNT:
+            if self.reward_type not in (RewardType.PERCENTAGE, RewardType.FIXED_AMOUNT):
+                raise ValueError("Discount campaigns require percentage or fixed_amount rewards")
+            if self.reward_type == RewardType.PERCENTAGE:
+                if not Decimal("0") < self.reward_value <= Decimal("100"):
+                    raise ValueError("Percentage must be greater than 0 and at most 100")
+                if self.max_discount_amount is None:
+                    raise ValueError("Percentage discounts require max_discount_amount")
+                if self.reward_cost < self.max_discount_amount:
+                    raise ValueError("reward_cost must cover the maximum discount")
+            else:
+                if self.reward_value <= 0:
+                    raise ValueError("Fixed discounts must be greater than zero")
+                if self.reward_cost < self.reward_value:
+                    raise ValueError("reward_cost must cover the fixed discount")
+
+        elif self.campaign_type == CampaignType.LUCKY_DRAW:
+            if self.reward_type != RewardType.DRAW_ENTRY:
+                raise ValueError("Lucky draws must use draw_entry")
+            if self.max_winners is None:
+                raise ValueError("Lucky draws require max_winners")
+            if self.max_claims is not None and self.max_winners > self.max_claims:
+                raise ValueError("max_winners cannot exceed max_claims")
+
+            required_prize_budget = self.max_winners * self.reward_cost
+            if required_prize_budget > self.budget_limit:
+                raise ValueError("Campaign budget cannot cover all lucky-draw prizes")
+
+        elif self.campaign_type == CampaignType.PERSONAL_GIFT:
+            if self.reward_type not in (
+                RewardType.STORE_CREDIT, RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT
+            ):
+                raise ValueError("Personal gifts require a gift, add-on, or store-credit reward")
+            if self.reward_type == RewardType.STORE_CREDIT and self.reward_cost < self.reward_value:
+                raise ValueError("reward_cost must cover the store-credit value")
+
+        elif self.campaign_type in (CampaignType.REFERRAL, CampaignType.MILESTONE):
+            if self.reward_type == RewardType.DRAW_ENTRY:
+                raise ValueError("Referral and milestone rewards cannot be draw entries")
+            if self.campaign_type == CampaignType.MILESTONE and self.minimum_paid_orders < 1:
+                raise ValueError("Milestone campaigns require at least one paid order")
+
+        return self
+
+
+class RewardCampaignUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    description: str | None = None
+    campaign_type: CampaignType | None = None
+    reward_type: RewardType | None = None
+    reward_value: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    reward_cost: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    max_discount_amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    minimum_paid_orders: int | None = Field(default=None, ge=0)
+    referrals_required: int | None = Field(default=None, ge=1)
+    minimum_service_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    eligible_service_ids: list[uuid.UUID] | None = None
+    max_claims: int | None = Field(default=None, ge=1)
+    max_winners: int | None = Field(default=None, ge=1)
+    budget_limit: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
+class RewardCampaignOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    campaign_type: CampaignType
+    reward_type: RewardType
+    reward_value: Decimal
+    reward_cost: Decimal
+    currency: str
+    max_discount_amount: Decimal | None
+    minimum_purchase_amount: Decimal | None
+    minimum_paid_orders: int
+    referrals_required: int
+    minimum_service_amount: Decimal | None
+    eligible_service_ids: list[uuid.UUID]
+    max_claims: int | None
+    max_winners: int | None
+    budget_limit: Decimal
+    reserved_budget: Decimal
+    spent_budget: Decimal
+    starts_at: datetime
+    ends_at: datetime | None
+    is_active: bool
+    created_by: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class BotCampaignOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    reward_type: RewardType
+    reward_value: Decimal
+    currency: str
+    max_discount_amount: Decimal | None
+    minimum_purchase_amount: Decimal | None
+    minimum_paid_orders: int
+    starts_at: datetime
+    ends_at: datetime | None
+    remaining_claims: int | None
+
+
+class BotCampaignClaimIn(BaseModel):
+    telegram_id: int = Field(gt=0)
+
+
+class BotCampaignClaimOut(BaseModel):
+    claim_id: uuid.UUID
+    campaign_id: uuid.UUID
+    code: str
+    status: str
+    claimed_at: datetime
+    expires_at: datetime | None

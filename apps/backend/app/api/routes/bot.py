@@ -1,4 +1,5 @@
 import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 import uuid
 
@@ -13,16 +14,28 @@ from app.core.config import settings
 from app.models import AdminNotificationOutbox, Customer, Order, OrderAssignment, OrderStatus, Payment, PaymentMethod, PaymentStatus, ReceivingAccount
 from app.models.admin_user import AdminUser
 from app.models.telegram_link_token import TelegramLinkToken
+from app.models.rewards import (
+    CampaignType, Referral, ReferralStatus, RewardCampaign, RewardClaim,
+    RewardClaimStatus, RewardType,
+)
+from app.models.referral import ReferralInvite
 from app.schemas.order import (
     ActiveOrderOut, BotInfo, BotProfile, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
     PaymentClaimIn, PaymentClaimResult, PaymentPublic, ReceivingAccountPublic,
 )
 from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
+from app.schemas.rewards import (
+    BotCampaignClaimIn, BotCampaignClaimOut, BotCampaignOut,
+)
+from app.schemas.referral import BotReferralInviteCreate, BotReferralInviteOut
 from app.services.orders import (
     ALLOWED_TRANSITIONS, create_order, expire_if_due, expire_stale_orders, get_customer_order, load_order,
     lock_row, now_utc,
 )
 from app.services.payments import submit_claim
+from app.services.rewards import (
+    create_customer_claim, release_order_discount,
+)
 from app.services.admin_assignments import configured_admin_ids
 from app.services.sms_parser import account_tail, extract_reference
 
@@ -74,26 +87,222 @@ async def receiving_accounts(db: DbSession):
     )).all()
 
 
+@router.get("/campaigns", response_model=list[BotCampaignOut])
+async def list_discount_campaigns(db: DbSession):
+    now = now_utc()
+    active_claim_statuses = (
+        RewardClaimStatus.RESERVED,
+        RewardClaimStatus.APPROVED,
+        RewardClaimStatus.REDEEMED,
+        RewardClaimStatus.FULFILLED,
+    )
+
+    rows = (await db.execute(
+        select(
+            RewardCampaign,
+            func.count(RewardClaim.id).label("claim_count"),
+        )
+        .outerjoin(
+            RewardClaim,
+            and_(
+                RewardClaim.campaign_id == RewardCampaign.id,
+                RewardClaim.status.in_(active_claim_statuses),
+            ),
+        )
+        .where(
+            RewardCampaign.campaign_type == CampaignType.DISCOUNT,
+            RewardCampaign.is_active.is_(True),
+            RewardCampaign.starts_at <= now,
+            or_(
+                RewardCampaign.ends_at.is_(None),
+                RewardCampaign.ends_at > now,
+            ),
+        )
+        .group_by(RewardCampaign.id)
+        .order_by(RewardCampaign.starts_at.desc())
+    )).all()
+
+    result = []
+    for campaign, claim_count in rows:
+        remaining = (
+            None
+            if campaign.max_claims is None
+            else max(campaign.max_claims - claim_count, 0)
+        )
+
+        if remaining == 0:
+            continue
+
+        result.append(BotCampaignOut(
+            id=campaign.id,
+            name=campaign.name,
+            description=campaign.description,
+            reward_type=campaign.reward_type,
+            reward_value=campaign.reward_value,
+            currency=campaign.currency,
+            max_discount_amount=campaign.max_discount_amount,
+            minimum_purchase_amount=campaign.minimum_purchase_amount,
+            minimum_paid_orders=campaign.minimum_paid_orders,
+            starts_at=campaign.starts_at,
+            ends_at=campaign.ends_at,
+            remaining_claims=remaining,
+        ))
+
+    return result
+
+
+@router.post(
+    "/campaigns/{campaign_id}/claim",
+    response_model=BotCampaignClaimOut,
+)
+async def claim_discount_campaign(
+    campaign_id: uuid.UUID,
+    payload: BotCampaignClaimIn,
+    db: DbSession,
+):
+    customer = await _customer(db, payload.telegram_id)
+
+    campaign = await db.get(RewardCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign not found")
+    if campaign.campaign_type != CampaignType.DISCOUNT:
+        raise HTTPException(409, "This endpoint only supports discount campaigns.")
+
+    claim, raw_code = await create_customer_claim(
+        db,
+        campaign_id,
+        customer.id,
+    )
+
+    await db.commit()
+
+    return BotCampaignClaimOut(
+        claim_id=claim.id,
+        campaign_id=campaign_id,
+        code=raw_code,
+        status=claim.status.value,
+        claimed_at=claim.claimed_at,
+        expires_at=claim.expires_at,
+    )
+
+
+
+
+@router.post("/referrals/invites", response_model=BotReferralInviteOut)
+async def create_referral_invite(
+    payload: BotReferralInviteCreate,
+    db: DbSession,
+):
+    customer = await _customer(db, payload.telegram_id)
+    now = now_utc()
+
+    campaign = await db.get(RewardCampaign, payload.campaign_id)
+    if (
+        campaign is None
+        or campaign.campaign_type != CampaignType.REFERRAL
+        or not campaign.is_active
+        or campaign.starts_at > now
+        or (campaign.ends_at is not None and campaign.ends_at <= now)
+    ):
+        raise HTTPException(404, "Active referral campaign not found.")
+
+    raw_token = secrets.token_urlsafe(32)
+    invite = ReferralInvite(
+        campaign_id=campaign.id,
+        referrer_customer_id=customer.id,
+        code_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+        expires_at=campaign.ends_at,
+        is_active=True,
+    )
+    db.add(invite)
+    await db.commit()
+
+    return BotReferralInviteOut(
+        campaign_id=campaign.id,
+        start_parameter=raw_token,
+        expires_at=invite.expires_at,
+    )
+
+
 # ------------------------------------------------------------------ customers
 @router.put("/customers", response_model=CustomerOut)
 async def upsert_customer(payload: CustomerUpsert, db: DbSession):
-    customer = await db.scalar(select(Customer).where(Customer.telegram_id == payload.telegram_id))
-    if customer is None:
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == payload.telegram_id)
+    )
+    is_new_customer = customer is None
+
+    if is_new_customer:
         customer = Customer(
-            telegram_id=payload.telegram_id, full_name=payload.full_name,
-            telegram_username=payload.telegram_username, phone=payload.phone,
+            telegram_id=payload.telegram_id,
+            full_name=payload.full_name,
+            telegram_username=payload.telegram_username,
+            phone=payload.phone,
         )
         db.add(customer)
+        await db.flush()
     else:
         customer.full_name = payload.full_name
         customer.telegram_username = payload.telegram_username
         if payload.phone:
             customer.phone = payload.phone
+
+    if is_new_customer and payload.referral_code:
+        code_hash = hashlib.sha256(
+            payload.referral_code.encode()
+        ).hexdigest()
+
+        invite = await db.scalar(
+            select(ReferralInvite)
+            .where(
+                ReferralInvite.code_hash == code_hash,
+                ReferralInvite.is_active.is_(True),
+            )
+            .with_for_update()
+        )
+
+        if invite is not None:
+            campaign = await db.get(RewardCampaign, invite.campaign_id)
+            referrer = await db.get(Customer, invite.referrer_customer_id)
+            now = now_utc()
+
+            invite_valid = (
+                referrer is not None
+                and not referrer.is_blocked
+                and campaign is not None
+                and campaign.campaign_type == CampaignType.REFERRAL
+                and campaign.is_active
+                and campaign.starts_at <= now
+                and (
+                    campaign.ends_at is None
+                    or campaign.ends_at > now
+                )
+                and (
+                    invite.expires_at is None
+                    or invite.expires_at > now
+                )
+                and invite.referrer_customer_id != customer.id
+            )
+
+            if invite_valid:
+                db.add(
+                    Referral(
+                        campaign_id=campaign.id,
+                        referrer_customer_id=invite.referrer_customer_id,
+                        referred_customer_id=customer.id,
+                        status=ReferralStatus.PENDING,
+                    )
+                )
+
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, "Customer data conflicts with an existing record (phone or Telegram id)")
+        raise HTTPException(
+            409,
+            "Customer data conflicts with an existing record (phone or Telegram id).",
+        )
+
     await db.refresh(customer)
     return customer
 
@@ -123,6 +332,9 @@ async def place_order(payload: OrderCreate, db: DbSession):
     accounts = (await db.scalars(
         select(ReceivingAccount).where(ReceivingAccount.is_active.is_(True))
     )).all()
+
+    await db.commit()
+
     return OrderCreated(
         **OrderOut.model_validate(order).model_dump(),
         payment_accounts=[ReceivingAccountPublic.model_validate(a) for a in accounts],
@@ -217,6 +429,7 @@ async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     if order.status != OrderStatus.PENDING_PAYMENT:
         raise HTTPException(409, f"An order that is {order.status.value} cannot be cancelled here")
     order.status = OrderStatus.CANCELLED
+    await release_order_discount(db, order)
     await db.commit()
     return await load_order(db, order.id)
 

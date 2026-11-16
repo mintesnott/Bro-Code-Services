@@ -35,6 +35,12 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
         default=OrderStatus.PENDING_PAYMENT,
         index=True,
     )
+    subtotal_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), default=Decimal("0.00")
+    )
+    discount_amount: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), default=Decimal("0.00")
+    )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
 
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

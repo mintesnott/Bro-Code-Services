@@ -247,7 +247,11 @@ async def ingest_transaction(
     reference = normalize_reference(payload.reference)
     tx = BankTransaction(
         device_id=device.id,
-        receiving_account_id=device.receiving_account_id,
+        receiving_account_id=(
+            cbe_evidence.get("receiving_account_id")
+            if cbe_evidence is not None
+            else device.receiving_account_id
+        ),
         method=payload.method,
         reference=reference,
         amount=payload.amount,
@@ -294,6 +298,12 @@ async def ingest_transaction(
         )
 
         if incoming_receipt_id:
+            if "receiving_account_id" in cbe_evidence:
+                incoming_receiving_account_id = cbe_evidence["receiving_account_id"]
+                if existing.receiving_account_id != incoming_receiving_account_id:
+                    existing.receiving_account_id = incoming_receiving_account_id
+                    enriched = True
+
             if (
                 existing.source_receipt_id is not None
                 and existing.source_receipt_id != incoming_receipt_id

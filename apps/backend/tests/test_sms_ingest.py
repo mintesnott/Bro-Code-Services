@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 
 from app.core.config import settings
 from app.models import PaymentMethod, ReceivingAccount
@@ -259,6 +260,112 @@ async def test_claim_then_telebirr_sms_verifies(client, bot_h, device_h, catalog
     r = await sms(client, device_h, S.telebirr_received(amount="5.00", txn="DKX12ABC3D"), sender="127")
     assert r.json()["status"] == "payment" and r.json()["transaction_status"] == "matched"
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+
+async def test_cbe_bank_matches_receiving_account_independently_of_device_link(
+    client, device_h, db, super_h, monkeypatch
+):
+    account = ReceivingAccount(
+        method=PaymentMethod.BANK_TRANSFER,
+        label="Second CBE account",
+        account_name="Second Owner",
+        account_number="21234",
+        instructions="Test only",
+        is_active=True,
+    )
+    db.add(account)
+    await db.commit()
+    await db.refresh(account)
+
+    async def receipt_for_second_account(receipt_id):
+        return CBEReceipt(
+            receipt_id=receipt_id.rsplit("/", 1)[-1],
+            transaction_id="FTUNIQUE123456789",
+            status="COMPLETED",
+            amount_credited=Decimal("5.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="2**1234",
+            debit_account_holder="Abebe Kebede Tesfaye",
+            credit_account_holder="Second Owner",
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr(
+        "app.services.sms_ingest.fetch_cbe_receipt",
+        receipt_for_second_account,
+    )
+
+    response = await sms(
+        client, device_h,
+        S.cbe_bank(amount="5.00", token="secondAccount123456789"),
+    )
+    assert response.status_code == 200, response.text
+
+    transactions = (
+        await client.get(f"{API}/admin/bank-transactions", headers=super_h)
+    ).json()
+    assert len(transactions) == 1
+    assert transactions[0]["receiving_account_id"] == str(account.id)
+    assert transactions[0]["cbe_recipient_matches"] is True
+    assert transactions[0]["cbe_verified"] is True
+
+
+async def test_cbe_bank_with_no_matching_receiving_account_requires_review(
+    client, device_h, db, super_h
+):
+    account = await db.scalar(
+        select(ReceivingAccount).where(
+            ReceivingAccount.method == PaymentMethod.BANK_TRANSFER
+        )
+    )
+    account.account_number = "99999"
+    await db.commit()
+
+    response = await sms(
+        client, device_h,
+        S.cbe_bank(amount="5.00", token="noMatchingAccount123456"),
+    )
+    assert response.status_code == 200, response.text
+
+    transactions = (
+        await client.get(f"{API}/admin/bank-transactions", headers=super_h)
+    ).json()
+    assert len(transactions) == 1
+    assert transactions[0]["receiving_account_id"] is None
+    assert transactions[0]["cbe_recipient_matches"] is False
+    assert transactions[0]["cbe_verified"] is False
+    assert "does not match" in transactions[0]["admin_note"]
+
+
+async def test_cbe_bank_with_ambiguous_receiving_accounts_requires_review(
+    client, device_h, db, super_h
+):
+    second_account = ReceivingAccount(
+        method=PaymentMethod.BANK_TRANSFER,
+        label="Another matching CBE account",
+        account_name="Another Owner",
+        account_number="119029",
+        instructions="Test only",
+        is_active=True,
+    )
+    db.add(second_account)
+    await db.commit()
+
+    response = await sms(
+        client, device_h,
+        S.cbe_bank(amount="5.00", token="ambiguousAccount123456"),
+    )
+    assert response.status_code == 200, response.text
+
+    transactions = (
+        await client.get(f"{API}/admin/bank-transactions", headers=super_h)
+    ).json()
+    assert len(transactions) == 1
+    assert transactions[0]["receiving_account_id"] is None
+    assert transactions[0]["cbe_recipient_matches"] is None
+    assert transactions[0]["cbe_verified"] is False
+    assert "multiple accounts" in transactions[0]["admin_note"]
 
 
 # ------------------------------------------------------------- what is NOT a payment

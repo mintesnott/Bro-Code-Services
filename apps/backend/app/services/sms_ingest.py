@@ -128,25 +128,39 @@ async def _cbe_receipt_evidence(
     elif not names_overlap(parsed_payment.sender_name, receipt.debit_account_holder):
         problems.append("CBE sender name does not match the SMS sender name")
 
-    if device.receiving_account_id:
-        receiving_account = await db.get(ReceivingAccount, device.receiving_account_id)
-    else:
-        receiving_account = None
-
-    if receiving_account is None:
-        evidence["cbe_recipient_matches"] = None
-        problems.append("No receiving account is configured for this SMS device")
-    else:
-        recipient_match = match_cbe_account(
-            receipt.credit_account,
-            receiving_account.account_number,
+    receiving_accounts = list((await db.scalars(
+        select(ReceivingAccount).where(
+            ReceivingAccount.method == PaymentMethod.BANK_TRANSFER,
+            ReceivingAccount.is_active.is_(True),
         )
-        evidence["cbe_recipient_matches"] = recipient_match
+    )).all())
 
-        if recipient_match is False:
-            problems.append("CBE receipt confirms a different receiving account")
-        elif recipient_match is None:
-            problems.append("CBE recipient account is not sufficiently visible to confirm")
+    if not receiving_accounts:
+        evidence["cbe_recipient_matches"] = None
+        evidence["receiving_account_id"] = None
+        problems.append("No active CBE Bank receiving account is configured")
+    else:
+        matches = [
+            account
+            for account in receiving_accounts
+            if match_cbe_account(receipt.credit_account, account.account_number) is True
+        ]
+        uncertain = any(
+            match_cbe_account(receipt.credit_account, account.account_number) is None
+            for account in receiving_accounts
+        )
+
+        if len(matches) == 1 and not uncertain:
+            evidence["cbe_recipient_matches"] = True
+            evidence["receiving_account_id"] = matches[0].id
+        elif len(matches) > 1 or uncertain:
+            evidence["cbe_recipient_matches"] = None
+            evidence["receiving_account_id"] = None
+            problems.append("CBE recipient account matches multiple accounts or cannot be uniquely confirmed")
+        else:
+            evidence["cbe_recipient_matches"] = False
+            evidence["receiving_account_id"] = None
+            problems.append("CBE receipt recipient does not match any active receiving account")
 
     evidence["cbe_verified"] = not problems
     evidence["admin_note"] = "; ".join(problems) if problems else None

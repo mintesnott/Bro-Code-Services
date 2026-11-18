@@ -192,10 +192,18 @@ export default function PaymentsPage() {
 
     async function loadTransactions() {
       try {
-        const result = await apiRequest<BankTransaction[]>(
-          '/admin/bank-transactions?status=unmatched&limit=200',
-          {},
-          accessToken,
+        const [unmatched, review] = await Promise.all([
+          apiRequest<BankTransaction[]>('/admin/bank-transactions?status=unmatched&limit=200', {}, accessToken),
+          apiRequest<BankTransaction[]>('/admin/bank-transactions?status=review&limit=200', {}, accessToken),
+        ])
+
+        const uniqueTransactions = new Map<string, BankTransaction>()
+        for (const transaction of [...unmatched, ...review]) {
+          uniqueTransactions.set(transaction.id, transaction)
+        }
+
+        const result = [...uniqueTransactions.values()].sort(
+          (a, b) => new Date(b.received_at).getTime() - new Date(a.received_at).getTime(),
         )
 
         if (active) setTransactions(result)
@@ -516,7 +524,7 @@ export default function PaymentsPage() {
       {activeTab === 'transactions' && isSuperAdmin && (
         <div className="space-y-3">
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-            These transactions have not been matched to a payment. Select a transaction while reviewing a claim to use it as approval evidence.
+            This list includes unmatched transactions and transactions marked for review. Review transactions may already be linked to a payment and need an admin decision.
           </div>
 
           {transactionError && (
@@ -527,10 +535,10 @@ export default function PaymentsPage() {
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             {transactionsLoading ? (
-              <div className="p-10 text-center text-sm text-slate-500">Loading unmatched transactions...</div>
+              <div className="p-10 text-center text-sm text-slate-500">Loading bank transactions...</div>
             ) : transactions.length === 0 ? (
               <div className="p-10">
-                <EmptyState message="There are no unmatched bank transactions." />
+                <EmptyState message="There are no unmatched or review bank transactions." />
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -539,6 +547,7 @@ export default function PaymentsPage() {
                     <tr>
                       <th className="px-5 py-3 font-semibold">Reference</th>
                       <th className="px-5 py-3 font-semibold">Method</th>
+                      <th className="px-5 py-3 font-semibold">Status</th>
                       <th className="px-5 py-3 font-semibold">Amount</th>
                       <th className="px-5 py-3 font-semibold">Sender</th>
                       <th className="px-5 py-3 font-semibold">Received</th>
@@ -550,6 +559,15 @@ export default function PaymentsPage() {
                       <tr key={transaction.id} className="hover:bg-slate-50/70">
                         <td className="px-5 py-4 font-mono text-xs text-slate-700">{transaction.reference}</td>
                         <td className="px-5 py-4 text-slate-700">{label(transaction.method)}</td>
+                        <td className="px-5 py-4">
+                          <span className={
+                            transaction.status === 'review'
+                              ? 'rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800'
+                              : 'rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700'
+                          }>
+                            {transaction.status === 'review' ? 'Needs review' : 'Unmatched'}
+                          </span>
+                        </td>
                         <td className="px-5 py-4 font-semibold text-slate-800">
                           {money(transaction.amount, transaction.currency)}
                         </td>
@@ -561,17 +579,21 @@ export default function PaymentsPage() {
                           {dateTime(transaction.received_at)}
                         </td>
                         <td className="px-5 py-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIgnoreTarget(transaction)
-                              setIgnoreReason('')
-                              setActionError('')
-                            }}
-                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
-                          >
-                            Ignore
-                          </button>
+                          {transaction.status === 'unmatched' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIgnoreTarget(transaction)
+                                setIgnoreReason('')
+                                setActionError('')
+                              }}
+                              className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                            >
+                              Ignore
+                            </button>
+                          ) : (
+                            <span className="text-xs text-amber-700">Review required</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -686,7 +708,7 @@ export default function PaymentsPage() {
                       {isSuperAdmin && (
                         <Section title="Bank transaction evidence">
                           <p className="mb-3 text-xs text-slate-500">
-                            You may approve using an unmatched transaction, or approve without one by providing an explanation.
+                            You may approve using an unmatched transaction or an eligible review transaction. Transactions linked to another payment cannot be selected.
                           </p>
                           <select
                             value={selectedTransactionId}
@@ -694,11 +716,17 @@ export default function PaymentsPage() {
                             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand"
                           >
                             <option value="">No transaction selected</option>
-                            {transactions.map((transaction) => (
-                              <option key={transaction.id} value={transaction.id}>
-                                {transaction.reference} — {money(transaction.amount, transaction.currency)} — {label(transaction.method)}
-                              </option>
-                            ))}
+                            {transactions
+                              .filter(
+                                (transaction) =>
+                                  transaction.payment_id === null ||
+                                  transaction.payment_id === selected.id,
+                              )
+                              .map((transaction) => (
+                                <option key={transaction.id} value={transaction.id}>
+                                  {transaction.reference} — {money(transaction.amount, transaction.currency)} — {label(transaction.method)} — {transaction.status === 'review' ? 'Needs review' : 'Unmatched'}
+                                </option>
+                              ))}
                           </select>
                           {selectedTransactionId && (
                             <p className="mt-2 text-xs text-amber-700">

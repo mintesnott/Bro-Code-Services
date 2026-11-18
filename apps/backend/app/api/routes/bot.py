@@ -43,6 +43,12 @@ from app.services.rewards import (
 )
 from app.services.admin_assignments import configured_admin_ids
 from app.services.sms_parser import account_tail, extract_reference
+from app.services.cbe_receipts import (
+    CBEReceiptInvalid,
+    CBEReceiptUnavailable,
+    extract_cbe_receipt_id_from_text,
+    fetch_cbe_receipt,
+)
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -61,18 +67,123 @@ async def _customer(db, telegram_id: int) -> Customer:
     return customer
 
 
-def _resolve_reference(payload: PaymentClaimIn) -> PaymentClaimIn:
-    """Turn pasted text into a reference. Bank transfers may instead identify themselves by account + name."""
-    if payload.reference or not (payload.pasted_text or "").strip():
+async def _resolve_reference(
+    payload: PaymentClaimIn,
+    expected_amount,
+    expected_currency: str,
+) -> PaymentClaimIn:
+    """Resolve pasted CBE receipts to canonical references; never treat a link as proof."""
+    supplied = (payload.reference or payload.pasted_text or "").strip()
+
+    if payload.method == PaymentMethod.BANK_TRANSFER and supplied:
+        is_cbe_receipt = (
+            "mbreciept.cbe.com.et" in supplied.lower()
+            or supplied.startswith("v2-")
+        )
+
+        if is_cbe_receipt:
+            receipt_id = (
+                extract_cbe_receipt_id_from_text(supplied)
+                if "mbreciept.cbe.com.et" in supplied.lower()
+                else supplied
+            )
+            if not receipt_id:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "invalid_cbe_receipt",
+                        "message": "The CBE receipt link or ID is invalid",
+                    },
+                )
+
+            try:
+                receipt = await fetch_cbe_receipt(receipt_id)
+            except CBEReceiptUnavailable:
+                raise HTTPException(
+                    503,
+                    detail={
+                        "code": "cbe_receipt_unavailable",
+                        "message": "CBE receipt verification is temporarily unavailable. Please try again.",
+                    },
+                ) from None
+            except CBEReceiptInvalid:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "invalid_cbe_receipt",
+                        "message": "CBE could not validate this receipt",
+                    },
+                ) from None
+
+            if receipt.status != "COMPLETED":
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "cbe_receipt_not_completed",
+                        "message": "This CBE transaction is not completed",
+                    },
+                )
+
+            if receipt.currency.upper() != expected_currency.upper():
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "cbe_receipt_wrong_currency",
+                        "message": "The CBE receipt is not in ETB",
+                    },
+                )
+
+            if receipt.amount_credited != expected_amount:
+                raise HTTPException(
+                    422,
+                    detail={
+                        "code": "cbe_receipt_amount_mismatch",
+                        "message": "The credited amount on the CBE receipt does not match this order",
+                    },
+                )
+
+            return payload.model_copy(
+                update={
+                    "reference": receipt.transaction_id,
+                    "pasted_text": None,
+                }
+            )
+
+    if payload.reference:
         return payload
+
+    if not (payload.pasted_text or "").strip():
+        has_identity = (
+            bool(account_tail(payload.payer_account))
+            and bool((payload.payer_name or "").strip())
+        )
+        if payload.method == PaymentMethod.BANK_TRANSFER and has_identity:
+            return payload
+        raise HTTPException(
+            422,
+            detail={
+                "code": "reference_not_found",
+                "message": "A transaction reference is required",
+            },
+        )
+
     found = extract_reference(payload.pasted_text)
     if found:
         return payload.model_copy(update={"reference": found})
-    has_identity = bool(account_tail(payload.payer_account)) and bool((payload.payer_name or "").strip())
+
+    has_identity = (
+        bool(account_tail(payload.payer_account))
+        and bool((payload.payer_name or "").strip())
+    )
     if payload.method == PaymentMethod.BANK_TRANSFER and has_identity:
         return payload
+
     raise HTTPException(
-        422, detail={"code": "reference_not_found", "message": "No transaction number was found in that text"}
+        422,
+        detail={
+            "code": "reference_not_found",
+            "message": "No transaction number was found in that text",
+        },
     )
 
 
@@ -518,7 +629,9 @@ async def get_order(order_number: str, telegram_id: int, db: DbSession):
 async def submit_payment(order_number: str, payload: PaymentClaimIn, db: DbSession):
     await _customer(db, payload.telegram_id)
     order = await get_customer_order(db, order_number, payload.telegram_id)
-    payload = _resolve_reference(payload)
+    payload = await _resolve_reference(
+        payload, order.total_amount, order.currency
+    )
     payment = await submit_claim(db, order, payload)
     order = await load_order(db, order.id)
     return PaymentClaimResult(payment=PaymentPublic.model_validate(payment), order_status=order.status)

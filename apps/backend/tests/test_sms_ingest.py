@@ -1,9 +1,13 @@
+from datetime import datetime, timezone
 from decimal import Decimal
+import hashlib
 
 import pytest
 import pytest_asyncio
 
 from app.core.config import settings
+from app.models import PaymentMethod, ReceivingAccount
+from app.services.cbe_receipts import CBEReceipt
 from tests import sms_samples as S
 from tests.helpers import (
     API, claim, get_order, pending_review, place_order, register_customer, sms,
@@ -13,6 +17,49 @@ from tests.helpers import (
 @pytest_asyncio.fixture(autouse=True)
 async def _customer(client, bot_h):
     await register_customer(client, bot_h)
+
+
+@pytest_asyncio.fixture
+async def device_h(db, make_device):
+    account = ReceivingAccount(
+        method=PaymentMethod.BANK_TRANSFER,
+        label="Test CBE account",
+        account_name="Test Owner",
+        account_number="19029",
+        instructions="Test only",
+        is_active=True,
+    )
+    db.add(account)
+    await db.commit()
+    return await make_device(receiving_account_id=account.id)
+
+
+@pytest.fixture(autouse=True)
+def mock_cbe_receipt_lookup(monkeypatch):
+    async def fake_fetch(receipt_id):
+        token = receipt_id.rsplit("/", 1)[-1]
+        transaction_id = "FT" + hashlib.sha256(token.encode()).hexdigest()[:16].upper()
+        return CBEReceipt(
+            receipt_id=token,
+            transaction_id=transaction_id,
+            status="COMPLETED",
+            amount_credited=Decimal("5.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Abebe Kebede Tesfaye",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr(
+        "app.services.sms_ingest.fetch_cbe_receipt",
+        fake_fetch,
+    )
+    monkeypatch.setattr(
+        "app.api.routes.bot.fetch_cbe_receipt",
+        fake_fetch,
+    )
 
 
 # ------------------------------------------------------------- reference mode (wallets)
@@ -35,6 +82,175 @@ async def test_customer_can_paste_a_receipt_link_instead_of_the_id(client, bot_h
     assert c.json()["payment"]["status"] == "verified"
 
 
+async def test_customer_can_paste_a_cbe_bank_receipt_link(client, bot_h, device_h, catalog):
+    token = "aBcD1234eFgH5678iJkL"
+    receipt_id = f"v2-{token}"
+    transaction_id = "FT" + hashlib.sha256(receipt_id.encode()).hexdigest()[:16].upper()
+    link = f"https://mbreciept.cbe.com.et/{receipt_id}"
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    claim_response = await claim(
+        client, bot_h, order["order_number"], link, method="bank_transfer"
+    )
+
+    assert claim_response.status_code == 201, claim_response.text
+    assert claim_response.json()["payment"]["status"] == "pending"
+    assert claim_response.json()["payment"]["claimed_reference"] == transaction_id
+
+    sms_response = await sms(
+        client, device_h, S.cbe_bank(amount="5.00", token=token)
+    )
+    assert sms_response.status_code == 200, sms_response.text
+    assert sms_response.json()["transaction_status"] == "matched"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+
+async def test_customer_can_paste_cbe_bank_receipt_inside_text(client, bot_h, device_h, catalog):
+    token = "zYxW9876vU543210tSrQ"
+    receipt_id = f"v2-{token}"
+    transaction_id = "FT" + hashlib.sha256(receipt_id.encode()).hexdigest()[:16].upper()
+    link = f"https://mbreciept.cbe.com.et/{receipt_id}"
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await client.post(
+        f"{API}/bot/orders/{order['order_number']}/payment",
+        json={
+            "telegram_id": 1001,
+            "method": "bank_transfer",
+            "pasted_text": f"Here is my CBE receipt: {link}",
+        },
+        headers=bot_h,
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["payment"]["status"] == "pending"
+    assert response.json()["payment"]["claimed_reference"] == transaction_id
+
+    sms_response = await sms(
+        client, device_h, S.cbe_bank(amount="5.00", token=token)
+    )
+    assert sms_response.status_code == 200, sms_response.text
+    assert sms_response.json()["transaction_status"] == "matched"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+
+async def test_cbe_receipt_currency_mismatch_is_rejected(client, bot_h, catalog, monkeypatch):
+    from app.services.cbe_receipts import CBEReceipt
+
+    async def wrong_currency(_receipt_id):
+        return CBEReceipt(
+            receipt_id="v2-aBcD1234eFgH5678iJkL",
+            transaction_id="FT1234567890ABCD",
+            status="COMPLETED",
+            amount_credited=Decimal("5.00"),
+            currency="USD",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Test Sender",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", wrong_currency)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client, bot_h, order["order_number"],
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "cbe_receipt_wrong_currency"
+
+
+async def test_cbe_receipt_amount_mismatch_is_rejected(client, bot_h, catalog, monkeypatch):
+    from app.services.cbe_receipts import CBEReceipt
+
+    async def wrong_amount(_receipt_id):
+        return CBEReceipt(
+            receipt_id="v2-aBcD1234eFgH5678iJkL",
+            transaction_id="FT1234567890ABCD",
+            status="COMPLETED",
+            amount_credited=Decimal("7.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Test Sender",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", wrong_amount)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client, bot_h, order["order_number"],
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "cbe_receipt_amount_mismatch"
+
+
+async def test_incomplete_cbe_receipt_is_rejected(client, bot_h, catalog, monkeypatch):
+    from app.services.cbe_receipts import CBEReceipt
+
+    async def incomplete_receipt(_receipt_id):
+        return CBEReceipt(
+            receipt_id="v2-aBcD1234eFgH5678iJkL",
+            transaction_id="FT1234567890ABCD",
+            status="PENDING",
+            amount_credited=Decimal("5.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Test Sender",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+        )
+
+    monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", incomplete_receipt)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client, bot_h, order["order_number"],
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "cbe_receipt_not_completed"
+
+
+async def test_cbe_receipt_service_unavailable_is_retryable(client, bot_h, catalog, monkeypatch):
+    from app.services.cbe_receipts import CBEReceiptUnavailable
+
+    async def unavailable(_receipt_id):
+        raise CBEReceiptUnavailable("CBE unavailable")
+
+    monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", unavailable)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client, bot_h, order["order_number"],
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "cbe_receipt_unavailable"
+
+
+async def test_invalid_cbe_receipt_url_is_rejected(client, bot_h, catalog):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client, bot_h, order["order_number"],
+        "https://mbreciept.cbe.com.et/not-a-valid-receipt",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "invalid_cbe_receipt"
+
+
 async def test_claim_then_telebirr_sms_verifies(client, bot_h, device_h, catalog):
     order = await place_order(client, bot_h, catalog.p5.id)
     c = await claim(client, bot_h, order["order_number"], "DKX12ABC3D", method="telebirr")
@@ -47,14 +263,18 @@ async def test_claim_then_telebirr_sms_verifies(client, bot_h, device_h, catalog
 
 # ------------------------------------------------------------- what is NOT a payment
 async def test_airtime_recharge_is_ignored_and_not_stored(client, device_h, super_h):
-    r = await sms(client, device_h, S.telebirr_recharge(), sender="127")
-    assert r.status_code == 200 and r.json()["status"] == "not_payment"
-    assert r.json()["transaction_id"] is None
+    first = await sms(client, device_h, S.telebirr_recharge(), sender="127")
+    second = await sms(client, device_h, S.telebirr_recharge(), sender="127")
+
+    for response in (first, second):
+        assert response.status_code == 200
+        assert response.json()["status"] == "not_payment"
+        assert response.json()["message_id"] is None
+        assert response.json()["duplicate"] is False
+        assert response.json()["transaction_id"] is None
 
     assert (await client.get(f"{API}/admin/bank-transactions", headers=super_h)).json() == []
-    [msg] = (await client.get(f"{API}/admin/device-messages", headers=super_h)).json()
-    assert msg["status"] == "not_payment" and msg["body"] is None  # no text kept
-
+    assert (await client.get(f"{API}/admin/device-messages", headers=super_h)).json() == []
 
 async def test_unrecognized_messages_are_stored_with_numbers_redacted(client, device_h, super_h):
     r = await sms(client, device_h, S.OTP)
@@ -165,10 +385,12 @@ async def test_one_bank_transaction_cannot_pay_two_orders(client, bot_h, device_
 
 
 async def test_bank_transfer_can_also_use_a_reference(client, bot_h, device_h, catalog):
-    await sms(client, device_h, S.cbe_bank(amount="5.00", token="aBcD1234eFgH5678iJkL"))
+    token = "aBcD1234eFgH5678iJkL"
+    await sms(client, device_h, S.cbe_bank(amount="5.00", token=token))
+    receipt_id = f"v2-{token}"
+    transaction_id = "FT" + hashlib.sha256(receipt_id.encode()).hexdigest()[:16].upper()
     order = await place_order(client, bot_h, catalog.p5.id)
-    link = "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL"
-    c = await claim(client, bot_h, order["order_number"], link, method="bank_transfer")
+    c = await claim(client, bot_h, order["order_number"], transaction_id, method="bank_transfer")
     assert c.json()["payment"]["status"] == "verified"
 
 

@@ -3,8 +3,9 @@ import asyncio
 import pytest
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from app.models import Order
+from app.models.banking import BankTransaction
 
 from tests.helpers import (
     API, claim, get_order, ingest, now_iso, pending_review, place_order, register_customer,
@@ -223,6 +224,180 @@ async def test_duplicate_ingestion_is_idempotent(client, device_h):
     assert first["transaction_id"] == second["transaction_id"]
 
 
+async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
+    client, device_h, db
+):
+    from sqlalchemy import select
+    from app.models import Device
+    from app.services.payments import ingest_transaction
+    from app.schemas.payment import BankTransactionIn
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from app.core.security import hash_device_key
+
+    first = await ingest(client, device_h, "CBE-ENRICH-01", "5.00", method="bank_transfer")
+    assert first.status_code == 200
+    assert first.json()["duplicate"] is False
+
+    device = await db.scalar(
+        select(Device).where(
+            Device.key_hash == hash_device_key(device_h["X-Device-Key"])
+        )
+    )
+    payload = BankTransactionIn(
+        method="bank_transfer",
+        reference="CBE-ENRICH-01",
+        amount=Decimal("5.00"),
+        currency="ETB",
+        received_at=datetime.now(timezone.utc),
+        raw_message="retry with receipt evidence",
+    )
+    evidence = {
+        "source_receipt_id": "v2-ReceiptEnrich123",
+        "cbe_status": "COMPLETED",
+        "cbe_verified": True,
+        "cbe_credit_account_hint": "1**9029",
+        "cbe_recipient_matches": True,
+        "admin_note": None,
+    }
+
+    tx, duplicate = await ingest_transaction(
+        db, device, payload, cbe_evidence=evidence
+    )
+
+    assert duplicate is True
+    assert str(tx.id) == first.json()["transaction_id"]
+    await db.refresh(tx)
+    assert tx.source_receipt_id == evidence["source_receipt_id"]
+    assert tx.cbe_status == "COMPLETED"
+    assert tx.cbe_verified is True
+    assert tx.cbe_recipient_matches is True
+
+
+async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
+    client, device_h, db
+):
+    from sqlalchemy import select
+    from app.models import Device
+    from app.services.payments import ingest_transaction
+    from app.schemas.payment import BankTransactionIn
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from app.core.security import hash_device_key
+    from fastapi import HTTPException
+
+    first = await ingest(client, device_h, "CBE-CONFLICT-01", "5.00", method="bank_transfer")
+    assert first.status_code == 200
+
+    device = await db.scalar(
+        select(Device).where(
+            Device.key_hash == hash_device_key(device_h["X-Device-Key"])
+        )
+    )
+    payload = BankTransactionIn(
+        method="bank_transfer",
+        reference="CBE-CONFLICT-01",
+        amount=Decimal("5.00"),
+        currency="ETB",
+        received_at=datetime.now(timezone.utc),
+        raw_message="retry with receipt evidence",
+    )
+    first_evidence = {
+        "source_receipt_id": "v2-ReceiptOriginal123",
+        "cbe_status": "COMPLETED",
+        "cbe_verified": True,
+        "cbe_credit_account_hint": "1**9029",
+        "cbe_recipient_matches": True,
+        "admin_note": None,
+    }
+
+    tx, duplicate = await ingest_transaction(
+        db, device, payload, cbe_evidence=first_evidence
+    )
+    assert duplicate is True
+    await db.refresh(tx)
+    await db.refresh(device)
+    assert tx.source_receipt_id == "v2-ReceiptOriginal123"
+
+    conflicting_evidence = {
+        **first_evidence,
+        "source_receipt_id": "v2-DifferentReceipt456",
+    }
+
+    with pytest.raises(HTTPException) as exc:
+        await ingest_transaction(
+            db, device, payload, cbe_evidence=conflicting_evidence
+        )
+
+    assert exc.value.status_code == 409
+    await db.refresh(tx)
+    assert tx.source_receipt_id == "v2-ReceiptOriginal123"
+    assert tx.cbe_verified is True
+    assert tx.cbe_recipient_matches is True
+
+
+async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified(
+    client, device_h, db
+):
+    from sqlalchemy import select
+    from app.models import Device
+    from app.services.payments import ingest_transaction
+    from app.schemas.payment import BankTransactionIn
+    from datetime import datetime, timezone
+    from decimal import Decimal
+    from app.core.security import hash_device_key
+
+    first = await ingest(client, device_h, "CBE-UPGRADE-01", "5.00", method="bank_transfer")
+    assert first.status_code == 200
+
+    device = await db.scalar(
+        select(Device).where(
+            Device.key_hash == hash_device_key(device_h["X-Device-Key"])
+        )
+    )
+    payload = BankTransactionIn(
+        method="bank_transfer",
+        reference="CBE-UPGRADE-01",
+        amount=Decimal("5.00"),
+        currency="ETB",
+        received_at=datetime.now(timezone.utc),
+        raw_message="CBE receipt retry",
+    )
+
+    pending_evidence = {
+        "source_receipt_id": "v2-ReceiptUpgrade123",
+        "cbe_status": "PENDING",
+        "cbe_verified": False,
+        "cbe_credit_account_hint": "1**9029",
+        "cbe_recipient_matches": True,
+        "admin_note": "CBE transaction status is PENDING",
+    }
+    tx, duplicate = await ingest_transaction(
+        db, device, payload, cbe_evidence=pending_evidence
+    )
+    assert duplicate is True
+    await db.refresh(tx)
+    await db.refresh(device)
+
+    completed_evidence = {
+        **pending_evidence,
+        "cbe_status": "COMPLETED",
+        "cbe_verified": True,
+        "admin_note": None,
+    }
+    tx, duplicate = await ingest_transaction(
+        db, device, payload, cbe_evidence=completed_evidence
+    )
+
+    assert duplicate is True
+    await db.refresh(tx)
+    assert tx.source_receipt_id == "v2-ReceiptUpgrade123"
+    assert tx.cbe_status == "COMPLETED"
+    assert tx.cbe_verified is True
+    assert tx.cbe_recipient_matches is True
+    assert tx.admin_note is None
+
+
 async def test_same_reference_with_different_amount_or_currency_conflicts(client, device_h):
     await ingest(client, device_h, "CONFLICT01", "5.00")
     assert (await ingest(client, device_h, "CONFLICT01", "6.00")).status_code == 409
@@ -362,3 +537,133 @@ async def test_late_payment_approval_is_blocked_when_stock_is_exhausted(
 
     [still_pending] = await pending_review(client, super_h, status="pending")
     assert still_pending["id"] == payment["id"]
+
+
+# ------------------------------------------------------------- CBE receipt safeguards
+async def test_unverified_cbe_bank_transfer_needs_review_not_auto_verification(
+    client, bot_h, device_h, super_h, catalog
+):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order["order_number"], "CBE-UNVERIFIED-1", method="bank_transfer")
+
+    response = await ingest(
+        client, device_h, "CBE-UNVERIFIED-1", "5.00", method="bank_transfer"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "review"
+    [payment] = await pending_review(client, super_h)
+    assert payment["status"] == "needs_review"
+    assert "CBE receipt verification has not passed" in payment["review_reason"]
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "payment_submitted"
+
+
+async def test_cbe_with_incomplete_recipient_evidence_requires_note_for_admin_approval(
+    client, bot_h, device_h, admin_h, super_h, db, catalog
+):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order["order_number"], "CBE-UNKNOWN-1", method="bank_transfer")
+    await ingest(client, device_h, "CBE-UNKNOWN-1", "5.00", method="bank_transfer")
+
+    [payment] = await pending_review(client, super_h)
+    tx = await db.scalar(
+        select(BankTransaction).where(BankTransaction.reference == "CBE-UNKNOWN-1")
+    )
+    assert tx is not None
+    tx.cbe_verified = False
+    tx.cbe_recipient_matches = None
+    await db.commit()
+
+    url = f"{API}/admin/payments/{payment['id']}/approve"
+    assert (await client.post(url, json={}, headers=admin_h)).status_code == 400
+
+    response = await client.post(
+        url,
+        json={"note": "Receipt recipient could not be confirmed"},
+        headers=admin_h,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "verified"
+    assert response.json()["verification_method"] == "manual"
+
+
+async def test_confirmed_cbe_recipient_mismatch_requires_super_admin_override(
+    client, bot_h, device_h, admin_h, super_h, db, catalog
+):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order["order_number"], "CBE-WRONG-1", method="bank_transfer")
+    await ingest(client, device_h, "CBE-WRONG-1", "5.00", method="bank_transfer")
+
+    [payment] = await pending_review(client, super_h)
+    tx = await db.scalar(
+        select(BankTransaction).where(BankTransaction.reference == "CBE-WRONG-1")
+    )
+    assert tx is not None
+    tx.cbe_verified = False
+    tx.cbe_recipient_matches = False
+    await db.commit()
+
+    url = f"{API}/admin/payments/{payment['id']}/approve"
+    note = "Confirmed alternate recipient; exceptional approval"
+    assert (
+        await client.post(url, json={"note": note}, headers=admin_h)
+    ).status_code == 403
+    assert (await client.post(url, json={}, headers=super_h)).status_code == 400
+
+    response = await client.post(url, json={"note": note}, headers=super_h)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "verified"
+    assert response.json()["verification_method"] == "manual"
+
+
+async def test_fully_verified_cbe_transfer_can_auto_verify(
+    client, bot_h, device_h, db, catalog
+):
+    response = await ingest(
+        client, device_h, "CBE-VERIFIED-1", "5.00", method="bank_transfer"
+    )
+    assert response.status_code == 200
+
+    tx = await db.scalar(
+        select(BankTransaction).where(BankTransaction.reference == "CBE-VERIFIED-1")
+    )
+    assert tx is not None
+    tx.cbe_status = "COMPLETED"
+    tx.cbe_verified = True
+    tx.cbe_recipient_matches = True
+    await db.commit()
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    claim_response = await claim(
+        client, bot_h, order["order_number"], "CBE-VERIFIED-1", method="bank_transfer"
+    )
+
+    assert claim_response.status_code == 201
+    assert claim_response.json()["payment"]["status"] == "verified"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+async def test_cross_method_transaction_approval_requires_super_admin_override(
+    client, bot_h, device_h, admin_h, super_h, catalog
+):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    await ingest(client, device_h, "CROSS-METHOD-01", "5.00", method="telebirr")
+    claim_response = await claim(
+        client, bot_h, order["order_number"], "CROSS-METHOD-01", method="bank_transfer"
+    )
+    assert claim_response.status_code == 201
+    assert claim_response.json()["payment"]["status"] == "needs_review"
+
+    [payment] = await pending_review(client, super_h)
+    url = f"{API}/admin/payments/{payment['id']}/approve"
+    note = "Verified externally; cross-method exception"
+
+    response = await client.post(url, json={"note": note}, headers=admin_h)
+    assert response.status_code == 403
+
+    response = await client.post(url, json={}, headers=super_h)
+    assert response.status_code == 400
+
+    response = await client.post(url, json={"note": note}, headers=super_h)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "verified"
+    assert response.json()["verification_method"] == "override"

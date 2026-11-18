@@ -75,6 +75,13 @@ async def submit_claim(db: AsyncSession, order: Order, payload: PaymentClaimIn) 
 def _problems(payment: Payment, tx: BankTransaction, order: Order) -> list[str]:
     """Reasons a candidate pair must NOT be auto-verified. Empty list = safe to verify."""
     problems: list[str] = []
+    if getattr(tx.method, "value", tx.method) == "bank_transfer":
+        if tx.cbe_verified is not True:
+            problems.append("CBE receipt verification has not passed")
+        if tx.cbe_recipient_matches is False:
+            problems.append("CBE receipt confirms a different receiving account")
+        elif tx.cbe_recipient_matches is not True:
+            problems.append("CBE receiving account has not been confirmed")
     if tx.status == BankTransactionStatus.IGNORED:
         problems.append("The matching bank transaction was dismissed by an admin")
     elif tx.payment_id is not None and tx.payment_id != payment.id:
@@ -231,7 +238,11 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
 
 # ------------------------------------------------------------------ device ingestion
 async def ingest_transaction(
-    db: AsyncSession, device: Device, payload: BankTransactionIn
+    db: AsyncSession,
+    device: Device,
+    payload: BankTransactionIn,
+    *,
+    cbe_evidence: dict | None = None,
 ) -> tuple[BankTransaction, bool]:
     reference = normalize_reference(payload.reference)
     tx = BankTransaction(
@@ -247,6 +258,16 @@ async def ingest_transaction(
         received_at=payload.received_at,
         occurred_at=payload.occurred_at,
         raw_message=payload.raw_message,
+        source_receipt_id=cbe_evidence.get("source_receipt_id") if cbe_evidence else None,
+        cbe_status=cbe_evidence.get("cbe_status") if cbe_evidence else None,
+        cbe_verified=cbe_evidence.get("cbe_verified") if cbe_evidence else None,
+        cbe_credit_account_hint=(
+            cbe_evidence.get("cbe_credit_account_hint") if cbe_evidence else None
+        ),
+        cbe_recipient_matches=(
+            cbe_evidence.get("cbe_recipient_matches") if cbe_evidence else None
+        ),
+        admin_note=cbe_evidence.get("admin_note") if cbe_evidence else None,
     )
     db.add(tx)
     try:
@@ -254,15 +275,113 @@ async def ingest_transaction(
     except IntegrityError:
         await db.rollback()
         existing = await db.scalar(
-            select(BankTransaction).where(
-                BankTransaction.method == payload.method, BankTransaction.reference == reference
+            select(BankTransaction)
+            .where(
+                BankTransaction.method == payload.method,
+                BankTransaction.reference == reference,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if existing is None:
             raise
         if existing.amount != payload.amount or existing.currency != payload.currency.upper():
             raise HTTPException(409, "A transaction with this reference exists with a different amount or currency")
-        return existing, True  # device retry / duplicate SMS: idempotent
+
+        enriched = False
+        incoming_receipt_id = (
+            cbe_evidence.get("source_receipt_id") if cbe_evidence else None
+        )
+
+        if incoming_receipt_id:
+            if (
+                existing.source_receipt_id is not None
+                and existing.source_receipt_id != incoming_receipt_id
+            ):
+                raise HTTPException(
+                    409,
+                    "Conflicting CBE receipt evidence for this transaction reference",
+                )
+
+            evidence_fields = (
+                "cbe_status",
+                "cbe_verified",
+                "cbe_credit_account_hint",
+                "cbe_recipient_matches",
+            )
+
+            can_upgrade_verification = (
+                cbe_evidence.get("cbe_status") == "COMPLETED"
+                and cbe_evidence.get("cbe_verified") is True
+                and cbe_evidence.get("cbe_recipient_matches") is True
+                and existing.cbe_recipient_matches is not False
+                and existing.cbe_status in (None, "PENDING")
+                and existing.cbe_verified in (None, False)
+            )
+
+            for field in evidence_fields:
+                old_value = getattr(existing, field)
+                new_value = cbe_evidence.get(field)
+                if old_value is not None and new_value is not None and old_value != new_value:
+                    allowed_upgrade = (
+                        can_upgrade_verification
+                        and (
+                            (field == "cbe_status" and old_value == "PENDING" and new_value == "COMPLETED")
+                            or (field == "cbe_verified" and old_value is False and new_value is True)
+                        )
+                    )
+                    if not allowed_upgrade:
+                        raise HTTPException(
+                            409,
+                            f"Conflicting CBE receipt evidence: {field}",
+                        )
+
+            if existing.source_receipt_id is None:
+                existing.source_receipt_id = incoming_receipt_id
+                enriched = True
+
+            for field in evidence_fields:
+                old_value = getattr(existing, field)
+                new_value = cbe_evidence.get(field)
+                if old_value is None and new_value is not None:
+                    setattr(existing, field, new_value)
+                    enriched = True
+                elif can_upgrade_verification and (
+                    (field == "cbe_status" and old_value == "PENDING" and new_value == "COMPLETED")
+                    or (field == "cbe_verified" and old_value is False and new_value is True)
+                ):
+                    setattr(existing, field, new_value)
+                    enriched = True
+
+            incoming_admin_note = cbe_evidence.get("admin_note")
+            if can_upgrade_verification and incoming_admin_note is None:
+                if existing.admin_note is not None:
+                    existing.admin_note = None
+                    enriched = True
+            elif incoming_admin_note and existing.admin_note != incoming_admin_note:
+                existing.admin_note = incoming_admin_note
+                enriched = True
+
+        if enriched:
+            await db.commit()
+
+            waiting = (await db.scalars(
+                select(Payment.id)
+                .where(
+                    Payment.status == PaymentStatus.PENDING,
+                    Payment.claimed_reference == reference,
+                    Payment.method == existing.method,
+                )
+                .order_by(Payment.created_at)
+            )).all()
+
+            for payment_id in waiting:
+                await match_payment(db, payment_id)
+                await db.commit()
+
+            await db.refresh(existing)
+
+        return existing, True  # duplicate delivery; receipt evidence may have been enriched
 
     # Claims that could be waiting for this evidence.
     waiting = (await db.scalars(
@@ -336,9 +455,46 @@ async def approve_payment(
             raise HTTPException(400, "A note (min 5 characters) is required when approving without bank evidence")
         payment.verification_method = VerificationMethod.OVERRIDE
     else:
+        method_mismatch = (
+            getattr(tx.method, "value", tx.method)
+            != getattr(payment.method, "value", payment.method)
+        )
+        if method_mismatch:
+            if not can_override:
+                raise HTTPException(
+                    403,
+                    "Approving a transaction from a different payment method requires payments:override permission",
+                )
+            if not note or len(note.strip()) < 5:
+                raise HTTPException(
+                    400,
+                    "A note (min 5 characters) is required to override a payment-method mismatch",
+                )
+
+        if getattr(tx.method, "value", tx.method) == "bank_transfer":
+            if tx.cbe_recipient_matches is False:
+                if not can_override:
+                    raise HTTPException(
+                        403,
+                        "A confirmed CBE receiving-account mismatch requires payments:override permission",
+                    )
+                if not note or len(note.strip()) < 5:
+                    raise HTTPException(
+                        400,
+                        "A note (min 5 characters) is required to override a CBE receiving-account mismatch",
+                    )
+            elif tx.cbe_verified is not True or tx.cbe_recipient_matches is not True:
+                if not note or len(note.strip()) < 5:
+                    raise HTTPException(
+                        400,
+                        "A note (min 5 characters) is required when CBE receipt evidence is incomplete or unverified",
+                    )
+
         if (tx.amount != payment.amount or tx.currency != payment.currency) and not (note and note.strip()):
             raise HTTPException(400, "A note is required when approving an amount mismatch")
-        payment.verification_method = VerificationMethod.MANUAL
+        payment.verification_method = (
+            VerificationMethod.OVERRIDE if method_mismatch else VerificationMethod.MANUAL
+        )
         tx.status = BankTransactionStatus.MATCHED
         tx.payment_id = payment.id
         tx.matched_at = now

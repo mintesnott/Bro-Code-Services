@@ -1,0 +1,205 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import httpx
+import pytest
+
+from app.services.cbe_receipts import (
+    CBEReceiptInvalid,
+    CBEReceiptUnavailable,
+    _parse_receipt,
+    extract_cbe_receipt_id,
+    fetch_cbe_receipt,
+)
+
+
+RECEIPT_ID = "v2-AbCdEf1234567890"
+
+VALID_RESPONSE = {
+    "id": "FT26320Q4HBD",
+    "status": "COMPLETED",
+    "amountCredited": "700.00",
+    "creditCurrency": "ETB",
+    "debitAccountNo": "1********8017",
+    "creditAccountNo": "1********9029",
+    "debitAccountHolder": "Sender Name",
+    "creditAccountHolder": "Receiver Name",
+    "dateTimes": ["2026-11-16T14:29:00Z"],
+}
+
+
+def test_extract_cbe_receipt_id_from_token():
+    assert extract_cbe_receipt_id(RECEIPT_ID) == RECEIPT_ID
+
+
+def test_extract_cbe_receipt_id_from_official_receipt_url():
+    url = f"https://mbreciept.cbe.com.et/{RECEIPT_ID}"
+    assert extract_cbe_receipt_id(url) == RECEIPT_ID
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.com/v2-AbCdEf1234567890",
+        "http://mbreciept.cbe.com.et/v2-AbCdEf1234567890",
+        "https://mbreciept.cbe.com.et.evil.example/v2-AbCdEf1234567890",
+        "https://user@mbreciept.cbe.com.et/v2-AbCdEf1234567890",
+        "https://mbreciept.cbe.com.et:8443/v2-AbCdEf1234567890",
+        "https://mbreciept.cbe.com.et/path/extra",
+        "https://mbreciept.cbe.com.et/v2-AbCdEf1234567890?redirect=evil",
+        "not-a-receipt",
+    ],
+)
+def test_rejects_invalid_receipt_identifiers_and_urls(value):
+    with pytest.raises(CBEReceiptInvalid):
+        extract_cbe_receipt_id(value)
+
+
+def test_parse_valid_receipt():
+    receipt = _parse_receipt(VALID_RESPONSE, RECEIPT_ID)
+
+    assert receipt.receipt_id == RECEIPT_ID
+    assert receipt.transaction_id == "FT26320Q4HBD"
+    assert receipt.status == "COMPLETED"
+    assert receipt.amount_credited == Decimal("700.00")
+    assert receipt.currency == "ETB"
+    assert receipt.debit_account == "1********8017"
+    assert receipt.credit_account == "1********9029"
+    assert receipt.occurred_at == datetime(
+        2026, 11, 16, 14, 29, tzinfo=timezone.utc
+    )
+
+
+def test_parse_preserves_non_completed_status_for_service_decision():
+    data = {**VALID_RESPONSE, "status": "PENDING"}
+    receipt = _parse_receipt(data, RECEIPT_ID)
+
+    assert receipt.status == "PENDING"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "invalid"},
+        {"amountCredited": "not-a-number"},
+        {"amountCredited": "0"},
+        {"amountCredited": "-10.00"},
+        {"creditCurrency": None},
+        {"debitAccountNo": None},
+        {"creditAccountNo": None},
+        {"status": None},
+    ],
+)
+def test_rejects_malformed_receipt_fields(changes):
+    data = {**VALID_RESPONSE, **changes}
+
+    with pytest.raises(CBEReceiptInvalid):
+        _parse_receipt(data, RECEIPT_ID)
+
+
+def test_rejects_naive_receipt_timestamp():
+    data = {
+        **VALID_RESPONSE,
+        "dateTimes": ["2026-11-16T14:29:00"],
+    }
+
+    with pytest.raises(CBEReceiptInvalid):
+        _parse_receipt(data, RECEIPT_ID)
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_uses_fixed_endpoint_and_parses_response(monkeypatch):
+    calls = {}
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            calls["client_kwargs"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, headers):
+            calls["url"] = url
+            calls["headers"] = headers
+            request = httpx.Request("GET", url)
+            return httpx.Response(200, json=VALID_RESPONSE, request=request)
+
+    monkeypatch.setattr(
+        "app.services.cbe_receipts.httpx.AsyncClient",
+        MockClient,
+    )
+
+    receipt = await fetch_cbe_receipt(RECEIPT_ID)
+
+    assert receipt.transaction_id == "FT26320Q4HBD"
+    assert calls["url"].endswith(RECEIPT_ID)
+    assert calls["client_kwargs"]["follow_redirects"] is False
+    assert calls["client_kwargs"]["timeout"] == 8.0
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_reports_unavailable_service(monkeypatch):
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, *args, **kwargs):
+            raise httpx.ConnectError("connection failed")
+
+    monkeypatch.setattr(
+        "app.services.cbe_receipts.httpx.AsyncClient",
+        MockClient,
+    )
+
+    with pytest.raises(CBEReceiptUnavailable):
+        await fetch_cbe_receipt(RECEIPT_ID)
+
+
+def test_extract_receipt_id_from_sms_with_extra_text():
+    from app.services.cbe_receipts import extract_cbe_receipt_id_from_text
+
+    text = (
+        "You received ETB 5.00. "
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL "
+        "for feedback: https://forms.gle/example"
+    )
+    assert extract_cbe_receipt_id_from_text(text) == "v2-aBcD1234eFgH5678iJkL"
+
+
+def test_extract_receipt_id_from_sms_rejects_other_hosts():
+    from app.services.cbe_receipts import extract_cbe_receipt_id_from_text
+
+    assert extract_cbe_receipt_id_from_text(
+        "https://example.com/v2-aBcD1234eFgH5678iJkL"
+    ) is None
+
+
+def test_match_cbe_account_with_prefix_and_last_four_digits():
+    from app.services.cbe_receipts import match_cbe_account
+
+    assert match_cbe_account("1**9029", "1000000009029") is True
+    assert match_cbe_account("1**9029", "2000000009029") is False
+    assert match_cbe_account("1**9029", "1000000001234") is False
+
+
+def test_match_cbe_account_with_only_last_four_digits_is_unconfirmed():
+    from app.services.cbe_receipts import match_cbe_account
+
+    assert match_cbe_account("********9029", "1000000009029") is None
+    assert match_cbe_account("********9029", "1000000001234") is False
+
+
+def test_match_cbe_account_with_full_number():
+    from app.services.cbe_receipts import match_cbe_account
+
+    assert match_cbe_account("1000000009029", "1000000009029") is True
+    assert match_cbe_account("1000000009029", "1000000001234") is False

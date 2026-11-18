@@ -94,6 +94,11 @@ class BankTransactionOut(BaseModel):
     received_at: datetime
     occurred_at: datetime | None
     raw_message: str
+    source_receipt_id: str | None
+    cbe_status: str | None
+    cbe_verified: bool | None
+    cbe_recipient_matches: bool | None
+    cbe_credit_account_hint: str | None
     status: BankTransactionStatus
     payment_id: uuid.UUID | None
     matched_at: datetime | None
@@ -109,7 +114,7 @@ class SmsIn(BaseModel):
 
 
 class SmsResult(BaseModel):
-    message_id: uuid.UUID
+    message_id: uuid.UUID | None = None
     status: MessageStatus
     duplicate: bool
     transaction_id: uuid.UUID | None = None

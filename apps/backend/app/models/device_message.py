@@ -11,17 +11,17 @@ from app.models.mixins import TimestampMixin, UUIDPKMixin
 
 class MessageStatus(str, enum.Enum):
     PAYMENT = "payment"            # recognised incoming credit -> became a bank transaction
-    NOT_PAYMENT = "not_payment"    # known provider, but not an incoming credit (recharge, debit...)
+    NOT_PAYMENT = "not_payment"    # retained for historical records; new non-payments are not stored
     UNRECOGNIZED = "unrecognized"  # sender/format unknown
     FAILED = "failed"              # looked like a credit but could not be read safely: needs a human
 
 
 class DeviceMessage(UUIDPKMixin, TimestampMixin, Base):
-    """Audit log of every SMS a device forwarded, whatever the parser decided.
+    """Audit log of payment-related, failed, and unrecognized SMS messages.
 
     Privacy: the body is stored only when an admin may need it (payments and failures); for
-    unrecognized messages long digit runs (OTP codes, numbers) are redacted; for known
-    non-payment messages no body is kept at all.
+    unrecognized messages long digit runs (OTP codes, numbers) are redacted. Clearly
+    identified non-payment messages are not stored.
     """
     __tablename__ = "device_messages"
 

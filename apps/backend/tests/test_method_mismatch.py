@@ -25,9 +25,19 @@ async def test_wrong_method_claim_goes_to_review_when_the_sms_arrives(client, bo
     [payment] = await pending_review(client, super_h)
     assert "method mismatch" in payment["review_reason"].lower()
 
-    # The admin confirms it really is the same payment.
-    a = await client.post(f"{API}/admin/payments/{payment['id']}/approve", json={}, headers=admin_h)
-    assert a.status_code == 200 and a.json()["verification_method"] == "manual"
+    # Cross-method approval requires Super Admin override and an audit note.
+    url = f"{API}/admin/payments/{payment['id']}/approve"
+    note = "Verified externally; cross-method exception"
+
+    ordinary_admin = await client.post(url, json={"note": note}, headers=admin_h)
+    assert ordinary_admin.status_code == 403
+
+    missing_note = await client.post(url, json={}, headers=super_h)
+    assert missing_note.status_code == 400
+
+    approved = await client.post(url, json={"note": note}, headers=super_h)
+    assert approved.status_code == 200
+    assert approved.json()["verification_method"] == "override"
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
 
 

@@ -103,6 +103,7 @@ async def test_admin_list_expires_stale_orders(client, bot_h, db, super_h, catal
     order = await place_order(client, bot_h, catalog.p5.id)
     await _expire(db, order["order_number"])
     r = await client.get(f"{API}/admin/orders", params={"status": "expired"}, headers=super_h)
+    assert r.status_code == 200, r.text
     assert [o["order_number"] for o in r.json()["items"]] == [order["order_number"]]
     await db.refresh(catalog.p5)
     assert catalog.p5.reserved_quantity == 0

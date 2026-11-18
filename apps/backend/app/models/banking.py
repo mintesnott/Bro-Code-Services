@@ -65,6 +65,13 @@ class BankTransaction(UUIDPKMixin, TimestampMixin, Base):
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # time printed in the SMS
     raw_message: Mapped[str] = mapped_column(Text)
 
+    # Server-side evidence obtained from the CBE receipt service.
+    source_receipt_id: Mapped[str | None] = mapped_column(String(100))
+    cbe_status: Mapped[str | None] = mapped_column(String(30))
+    cbe_verified: Mapped[bool | None] = mapped_column(Boolean)
+    cbe_recipient_matches: Mapped[bool | None] = mapped_column(Boolean)
+    cbe_credit_account_hint: Mapped[str | None] = mapped_column(String(50))
+
     status: Mapped[BankTransactionStatus] = mapped_column(
         Enum(BankTransactionStatus, native_enum=False, length=20),
         default=BankTransactionStatus.UNMATCHED,

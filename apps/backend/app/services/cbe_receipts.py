@@ -1,0 +1,201 @@
+"""CBE public receipt lookup and strict response validation."""
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlparse
+
+import httpx
+
+
+CBE_RECEIPT_ENDPOINT = (
+    "https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/"
+)
+CBE_RECEIPT_HOST = "mbreciept.cbe.com.et"
+
+RECEIPT_ID_PATTERN = re.compile(r"^v2-[A-Za-z0-9]{10,100}$")
+TRANSACTION_ID_PATTERN = re.compile(r"^FT[0-9A-Z]{8,30}$")
+
+
+class CBEReceiptError(Exception):
+    """Base error for an unusable CBE receipt."""
+
+
+@dataclass(frozen=True)
+class CBEReceiptEvidence:
+    source_receipt_id: str | None
+    status: str | None
+    verified: bool
+    recipient_matches: bool | None
+    credit_account_hint: str | None
+    admin_note: str | None
+
+
+class CBEReceiptUnavailable(CBEReceiptError):
+    """CBE could not be reached or returned an unsuccessful response."""
+
+
+class CBEReceiptInvalid(CBEReceiptError):
+    """The receipt is malformed or does not contain valid transaction data."""
+
+
+@dataclass(frozen=True)
+class CBEReceipt:
+    receipt_id: str
+    transaction_id: str
+    status: str
+    amount_credited: Decimal
+    currency: str
+    debit_account: str
+    credit_account: str
+    debit_account_holder: str | None
+    credit_account_holder: str | None
+    occurred_at: datetime | None
+
+
+def extract_cbe_receipt_id(value: str) -> str:
+    """Accept a CBE receipt URL or its v2 token, never an arbitrary URL."""
+    value = value.strip()
+
+    if value.startswith(("https://", "http://")):
+        parsed = urlparse(value)
+
+        if parsed.scheme != "https" or parsed.netloc.lower() != CBE_RECEIPT_HOST:
+            raise CBEReceiptInvalid("This is not a valid CBE receipt URL")
+
+        if parsed.query or parsed.fragment:
+            raise CBEReceiptInvalid("Unexpected data in the CBE receipt URL")
+
+        parts = [part for part in parsed.path.split("/") if part]
+        if len(parts) != 1:
+            raise CBEReceiptInvalid("Invalid CBE receipt URL path")
+
+        value = parts[0]
+
+    if not RECEIPT_ID_PATTERN.fullmatch(value):
+        raise CBEReceiptInvalid("Invalid CBE receipt identifier")
+
+    return value
+
+
+def _parse_receipt(data: object, receipt_id: str) -> CBEReceipt:
+    if not isinstance(data, dict):
+        raise CBEReceiptInvalid("CBE returned an invalid receipt response")
+
+    transaction_id = data.get("id")
+    status = data.get("status")
+    currency = data.get("creditCurrency")
+    debit_account = data.get("debitAccountNo")
+    credit_account = data.get("creditAccountNo")
+
+    if not isinstance(transaction_id, str) or not TRANSACTION_ID_PATTERN.fullmatch(transaction_id):
+        raise CBEReceiptInvalid("CBE receipt has an invalid transaction reference")
+
+    if not isinstance(status, str) or not status.strip():
+        raise CBEReceiptInvalid("CBE receipt has no transaction status")
+
+    if not isinstance(currency, str) or not isinstance(debit_account, str) or not isinstance(credit_account, str):
+        raise CBEReceiptInvalid("CBE receipt is missing account or currency information")
+
+    try:
+        amount = Decimal(str(data.get("amountCredited")))
+    except (InvalidOperation, TypeError, ValueError):
+        raise CBEReceiptInvalid("CBE receipt has an invalid credited amount") from None
+
+    if not amount.is_finite() or amount <= 0:
+        raise CBEReceiptInvalid("CBE receipt has an invalid credited amount")
+
+    occurred_at = None
+    date_times = data.get("dateTimes")
+
+    if isinstance(date_times, list) and date_times and isinstance(date_times[0], str):
+        try:
+            occurred_at = datetime.fromisoformat(date_times[0].replace("Z", "+00:00"))
+        except ValueError:
+            raise CBEReceiptInvalid("CBE receipt has an invalid transaction timestamp") from None
+
+        if occurred_at.tzinfo is None:
+            raise CBEReceiptInvalid("CBE receipt timestamp has no timezone")
+
+    return CBEReceipt(
+        receipt_id=receipt_id,
+        transaction_id=transaction_id,
+        status=status.strip().upper(),
+        amount_credited=amount,
+        currency=currency.strip().upper(),
+        debit_account=debit_account,
+        credit_account=credit_account,
+        debit_account_holder=data.get("debitAccountHolder"),
+        credit_account_holder=data.get("creditAccountHolder"),
+        occurred_at=occurred_at,
+    )
+
+
+async def fetch_cbe_receipt(value: str) -> CBEReceipt:
+    """Fetch and validate a receipt using a fixed CBE endpoint."""
+    receipt_id = extract_cbe_receipt_id(value)
+
+    headers = {
+        "X-App-ID": "d1292e42-7400-49de-a2d3-9731caa4c819",
+        "X-App-Version": "0a01980b-9859-1369-8198-59f403820000",
+        "Accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            response = await client.get(
+                f"{CBE_RECEIPT_ENDPOINT}{receipt_id}",
+                headers=headers,
+            )
+            response.raise_for_status()
+            data = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise CBEReceiptUnavailable("CBE receipt service is temporarily unavailable") from None
+
+    return _parse_receipt(data, receipt_id)
+
+
+def extract_cbe_receipt_id_from_text(text: str) -> str | None:
+    """Extract a receipt ID only from CBE's known receipt-link host."""
+    match = re.search(
+        r"https://mbreciept\.cbe\.com\.et/(v2-[A-Za-z0-9]{10,100})(?![A-Za-z0-9])",
+        text or "",
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+
+    try:
+        return extract_cbe_receipt_id(match.group(0))
+    except ValueError:
+        return None
+
+
+def match_cbe_account(masked_account: str, configured_account: str) -> bool | None:
+    """
+    Compare CBE's displayed recipient account with our configured account.
+
+    True: enough visible digits match.
+    False: visible digits prove it is a different account.
+    None: the receipt does not expose enough information to confirm.
+    """
+    configured = re.sub(r"\D", "", configured_account or "")
+    displayed = (masked_account or "").strip()
+
+    if not configured or not displayed:
+        return None
+
+    if re.fullmatch(r"\d+", displayed):
+        return configured == displayed
+
+    prefix_tail = re.fullmatch(r"(\d+)[*xX•\s-]+(\d{4})", displayed)
+    if prefix_tail:
+        prefix, tail = prefix_tail.groups()
+        return configured.startswith(prefix) and configured.endswith(tail)
+
+    tail_only = re.fullmatch(r"[*xX•\s-]+(\d{4})", displayed)
+    if tail_only:
+        return False if not configured.endswith(tail_only.group(1)) else None
+
+    return None

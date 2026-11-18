@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.api.deps import DbSession
 from app.models import Category, Product
-from app.schemas.catalog import CategoryDetail, CategoryOut, ProductOut
+from app.schemas.catalog import CategoryDetail, CategoryOut, ProductPublicOut
 from app.services.catalog import category_chain_active
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
@@ -25,7 +25,7 @@ async def _detail(db, category: Category) -> CategoryDetail:
     return CategoryDetail(
         **CategoryOut.model_validate(category).model_dump(),
         children=[CategoryOut.model_validate(c) for c in children],
-        products=[ProductOut.model_validate(p) for p in products],
+        products=[ProductPublicOut.model_validate(p) for p in products],
     )
 
 
@@ -58,7 +58,7 @@ async def category_by_id(category_id: uuid.UUID, db: DbSession):
     return await _detail(db, category)
 
 
-@router.get("/products/{product_id}", response_model=ProductOut)
+@router.get("/products/{product_id}", response_model=ProductPublicOut)
 async def product_detail(product_id: uuid.UUID, db: DbSession):
     product = await db.get(Product, product_id)
     if not product or not product.is_active or not await category_chain_active(db, product.category_id):

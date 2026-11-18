@@ -27,6 +27,9 @@ interface Product {
   description: string | null
   price: string
   currency: string
+  stock_quantity: number
+  reserved_quantity: number
+  available_quantity: number
   details: Record<string, unknown> | null
   input_fields: InputField[] | null
   sort_order: number
@@ -117,6 +120,7 @@ export default function CatalogPage() {
     description: '',
     price: '',
     currency: 'ETB',
+    stock_quantity: '0',
     details: '{}',
     sort_order: '0',
     is_active: true,
@@ -225,6 +229,7 @@ export default function CatalogPage() {
       description: '',
       price: '',
       currency: 'ETB',
+      stock_quantity: '0',
       details: '{}',
       sort_order: '0',
       is_active: true,
@@ -241,6 +246,7 @@ export default function CatalogPage() {
       description: product.description ?? '',
       price: product.price,
       currency: product.currency,
+      stock_quantity: String(product.stock_quantity),
       details: JSON.stringify(product.details ?? {}, null, 2),
       sort_order: String(product.sort_order),
       is_active: product.is_active,
@@ -327,6 +333,7 @@ export default function CatalogPage() {
       description: productForm.description.trim() || null,
       price: productForm.price,
       currency: productForm.currency.toUpperCase(),
+      stock_quantity: Number(productForm.stock_quantity),
       details,
       input_fields: inputFields,
       sort_order: Number(productForm.sort_order),
@@ -566,6 +573,7 @@ export default function CatalogPage() {
                     <th className="px-5 py-3">Product</th>
                     <th className="px-5 py-3">Category</th>
                     <th className="px-5 py-3">Price</th>
+                    <th className="px-5 py-3">Inventory</th>
                     <th className="px-5 py-3">Customer fields</th>
                     <th className="px-5 py-3">Status</th>
                     <th className="px-5 py-3 text-right">Actions</th>
@@ -585,6 +593,13 @@ export default function CatalogPage() {
                       </td>
                       <td className="px-5 py-4 font-semibold text-slate-700">
                         {Number(product.price).toLocaleString('en')} {product.currency}
+                      </td>
+                      <td className="px-5 py-4 text-xs text-slate-600">
+                        <p>Physical: <strong>{product.stock_quantity}</strong></p>
+                        <p>Reserved: <strong>{product.reserved_quantity}</strong></p>
+                        <p className={product.available_quantity > 0 ? 'text-green-700' : 'text-red-600'}>
+                          Available: <strong>{product.available_quantity}</strong>
+                        </p>
                       </td>
                       <td className="px-5 py-4 text-slate-600">
                         {product.input_fields?.length ?? 0}
@@ -853,14 +868,33 @@ export default function CatalogPage() {
               </div>
             </div>
 
-            <div>
-              <label className={labelClass}>Sort order</label>
-              <input
-                type="number"
-                value={productForm.sort_order}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass}>Physical stock quantity *</label>
+                <input
+                  required
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={productForm.stock_quantity}
+                  onChange={(event) => setProductForm({ ...productForm, stock_quantity: event.target.value })}
+                  className={inputClass}
+                />
+                {editingProduct && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Reserved: {editingProduct.reserved_quantity}. Stock cannot be reduced below this amount.
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className={labelClass}>Sort order</label>
+                <input
+                  type="number"
+                  value={productForm.sort_order}
                 onChange={(event) => setProductForm({ ...productForm, sort_order: event.target.value })}
-                className={inputClass}
-              />
+                  className={inputClass}
+                />
+              </div>
             </div>
 
             <section className="space-y-3 rounded-xl border border-slate-200 p-4">

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -48,21 +48,48 @@ async def lock_row(db: AsyncSession, model, row_id: uuid.UUID):
     )
 
 
-def expire_if_due(order: Order) -> None:
-    """Lazy expiry: evaluated whenever a single order is touched."""
-    if order.status == OrderStatus.PENDING_PAYMENT and order.expires_at <= now_utc():
+async def expire_if_due(db: AsyncSession, order: Order) -> None:
+    """Expire an unpaid order and release its inventory reservation."""
+    if (
+        order.status in (
+            OrderStatus.PENDING_PAYMENT,
+            OrderStatus.PAYMENT_SUBMITTED,
+        )
+        and order.expires_at <= now_utc()
+    ):
+        from app.services.inventory import release_order_inventory
+
         order.status = OrderStatus.EXPIRED
+        await release_order_inventory(db, order)
 
 
 async def expire_stale_orders(db: AsyncSession) -> int:
-    """Bulk expiry, so lists never show long-expired orders as still awaiting payment."""
-    result = await db.execute(
-        update(Order)
-        .where(Order.status == OrderStatus.PENDING_PAYMENT, Order.expires_at <= now_utc())
-        .values(status=OrderStatus.EXPIRED)
+    """Expire stale unpaid orders individually so reservations are released."""
+    result = await db.scalars(
+        select(Order)
+        .where(
+            Order.status.in_(
+                (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED)
+            ),
+            Order.expires_at <= now_utc(),
+        )
+        .order_by(Order.id)
+        .with_for_update(skip_locked=True)
     )
+    orders = list(result)
+
+    if not orders:
+        await db.commit()
+        return 0
+
+    from app.services.inventory import release_order_inventory
+
+    for order in orders:
+        order.status = OrderStatus.EXPIRED
+        await release_order_inventory(db, order)
+
     await db.commit()
-    return result.rowcount
+    return len(orders)
 
 
 async def load_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
@@ -89,7 +116,15 @@ async def get_customer_order(db: AsyncSession, order_number: str, telegram_id: i
 async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreate) -> Order:
     ids = {line.product_id for line in payload.items}
     products = {
-        p.id: p for p in (await db.scalars(select(Product).where(Product.id.in_(ids)))).all()
+        p.id: p
+        for p in (
+            await db.scalars(
+                select(Product)
+                .where(Product.id.in_(ids))
+                .order_by(Product.id)
+                .with_for_update()
+            )
+        ).all()
     }
 
     items: list[OrderItem] = []
@@ -260,6 +295,10 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
     )
     db.add(order)
     await db.flush()
+
+    from app.services.inventory import reserve_order_inventory
+
+    await reserve_order_inventory(db, order)
 
     if reward_claim is not None:
         reward_claim.order_id = order.id

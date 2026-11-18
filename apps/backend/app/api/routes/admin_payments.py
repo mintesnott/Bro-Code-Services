@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
@@ -42,18 +42,26 @@ async def _ensure_payment_access(
     if admin.role == "super_admin":
         return
 
-    if admin.role != "admin" or admin.telegram_id is None:
+    if admin.role != "admin":
         raise HTTPException(404, "Payment not found")
 
-    assignment = await db.scalar(
-        select(OrderAssignment.id)
-        .join(Payment, Payment.order_id == OrderAssignment.order_id)
-        .where(
-            Payment.id == payment_id,
-            OrderAssignment.assigned_admin_telegram_id == admin.telegram_id,
+    payment_order_id = await db.scalar(
+        select(Payment.order_id).where(Payment.id == payment_id)
+    )
+    if payment_order_id is None:
+        raise HTTPException(404, "Payment not found")
+
+    assigned_admin_id = await db.scalar(
+        select(OrderAssignment.assigned_admin_telegram_id).where(
+            OrderAssignment.order_id == payment_order_id
         )
     )
-    if assignment is None:
+
+    # Unassigned payments can be reviewed by any Admin with this route's permission.
+    if assigned_admin_id is None:
+        return
+
+    if assigned_admin_id != admin.telegram_id:
         raise HTTPException(404, "Payment not found")
 
 
@@ -72,12 +80,13 @@ async def list_payments(
     )
 
     if admin.role == "admin":
-        if admin.telegram_id is None:
-            return []
-
-        stmt = (
-            stmt.join(OrderAssignment, OrderAssignment.order_id == Payment.order_id)
-            .where(OrderAssignment.assigned_admin_telegram_id == admin.telegram_id)
+        stmt = stmt.outerjoin(
+            OrderAssignment, OrderAssignment.order_id == Payment.order_id
+        ).where(
+            or_(
+                OrderAssignment.order_id.is_(None),
+                OrderAssignment.assigned_admin_telegram_id == admin.telegram_id,
+            )
         )
 
     if status:
@@ -108,13 +117,18 @@ async def list_bank_transactions(
     stmt = select(BankTransaction).order_by(BankTransaction.received_at.desc())
 
     if admin.role == "admin":
-        if admin.telegram_id is None:
-            return []
-
         stmt = (
-            stmt.join(Payment, BankTransaction.payment_id == Payment.id)
-            .join(OrderAssignment, OrderAssignment.order_id == Payment.order_id)
-            .where(OrderAssignment.assigned_admin_telegram_id == admin.telegram_id)
+            stmt.outerjoin(Payment, BankTransaction.payment_id == Payment.id)
+            .outerjoin(
+                OrderAssignment, OrderAssignment.order_id == Payment.order_id
+            )
+            .where(
+                or_(
+                    BankTransaction.payment_id.is_(None),
+                    OrderAssignment.order_id.is_(None),
+                    OrderAssignment.assigned_admin_telegram_id == admin.telegram_id,
+                )
+            )
         )
 
     if status:
@@ -154,6 +168,8 @@ async def rematch(
     await db.commit()
 
     payment = await db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(404, "Payment not found")
     await db.refresh(payment)
     return payment
 
@@ -166,19 +182,6 @@ async def approve(
     db: DbSession,
 ):
     await _ensure_payment_access(db, admin, payment_id)
-
-    if admin.role == "admin" and payload.bank_transaction_id is not None:
-        linked_transaction = await db.scalar(
-            select(BankTransaction.id).where(
-                BankTransaction.id == payload.bank_transaction_id,
-                BankTransaction.payment_id == payment_id,
-            )
-        )
-        if linked_transaction is None:
-            raise HTTPException(
-                404,
-                "Bank transaction not found for this payment",
-            )
 
     return await approve_payment(
         db,

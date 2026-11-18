@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, Column, DateTime, ForeignKey, Numeric, String, Table, Text, Uuid
+    Boolean, Column, DateTime, ForeignKey, Numeric, String, Table, Text, UniqueConstraint, Uuid
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -55,6 +55,10 @@ class ReferralInvite(UUIDPKMixin, TimestampMixin, Base):
     """Hashed, revocable Telegram referral start parameter."""
 
     __tablename__ = "referral_invites"
+
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="referral_invites_code_hash_key"),
+    )
 
     campaign_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("reward_campaigns.id", ondelete="RESTRICT"), index=True

@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import Boolean, ForeignKey, Integer, Numeric, String, Text, Uuid
+from sqlalchemy import CheckConstraint, Boolean, ForeignKey, Integer, Numeric, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +30,12 @@ class Category(UUIDPKMixin, TimestampMixin, Base):
 class Product(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "products"
 
+    __table_args__ = (
+        CheckConstraint("stock_quantity >= 0", name="ck_products_stock_quantity_nonnegative"),
+        CheckConstraint("reserved_quantity >= 0", name="ck_products_reserved_quantity_nonnegative"),
+        CheckConstraint("reserved_quantity <= stock_quantity", name="ck_products_reserved_not_above_stock"),
+    )
+
     category_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("categories.id", ondelete="RESTRICT"), index=True
     )
@@ -41,5 +47,11 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
     input_fields: Mapped[list | None] = mapped_column(JSONB)  # what the customer must provide
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    stock_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    @property
+    def available_quantity(self) -> int:
+        return self.stock_quantity - self.reserved_quantity
 
     category = relationship("Category", back_populates="products")

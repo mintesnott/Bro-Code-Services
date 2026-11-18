@@ -1,0 +1,136 @@
+from collections import defaultdict
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Order, OrderItem, Product
+from app.models.order import InventoryStatus
+
+
+async def _order_quantities(db: AsyncSession, order: Order) -> dict:
+    """Read and aggregate persisted order quantities without lazy-loading relationships."""
+    result = await db.execute(
+        select(OrderItem.product_id, func.sum(OrderItem.quantity))
+        .where(
+            OrderItem.order_id == order.id,
+            OrderItem.product_id.is_not(None),
+        )
+        .group_by(OrderItem.product_id)
+    )
+    return {product_id: int(quantity) for product_id, quantity in result.all()}
+
+
+async def _lock_products(db: AsyncSession, quantities: dict) -> dict:
+    """Lock affected products in a stable order to prevent overselling and deadlocks."""
+    if not quantities:
+        return {}
+
+    product_ids = sorted(quantities, key=str)
+    result = await db.scalars(
+        select(Product)
+        .where(Product.id.in_(product_ids))
+        .order_by(Product.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    products = {product.id: product for product in result}
+
+    if set(product_ids) - set(products):
+        raise HTTPException(409, "One or more products in this order are no longer available")
+
+    return products
+
+
+async def reserve_order_inventory(db: AsyncSession, order: Order) -> None:
+    """Reserve stock for a newly created order. Safe to call more than once."""
+    if order.inventory_status == InventoryStatus.RESERVED:
+        return
+    if order.inventory_status != InventoryStatus.NOT_APPLICABLE:
+        raise HTTPException(409, "This order is not eligible for an inventory reservation")
+
+    quantities = await _order_quantities(db, order)
+    products = await _lock_products(db, quantities)
+
+    for product_id, quantity in quantities.items():
+        product = products[product_id]
+        if product.available_quantity < quantity:
+            raise HTTPException(
+                409,
+                f"Insufficient stock for {product.name}. "
+                f"Available: {product.available_quantity}; requested: {quantity}.",
+            )
+
+    for product_id, quantity in quantities.items():
+        products[product_id].reserved_quantity += quantity
+
+    order.inventory_status = InventoryStatus.RESERVED
+
+
+async def commit_order_inventory(db: AsyncSession, order: Order) -> None:
+    """Convert a live reservation into a permanent stock deduction exactly once."""
+    if order.inventory_status in (InventoryStatus.NOT_APPLICABLE, InventoryStatus.COMMITTED):
+        return
+    if order.inventory_status != InventoryStatus.RESERVED:
+        raise HTTPException(409, "This order has no active stock reservation")
+
+    quantities = await _order_quantities(db, order)
+    products = await _lock_products(db, quantities)
+
+    for product_id, quantity in quantities.items():
+        product = products[product_id]
+        if product.reserved_quantity < quantity or product.stock_quantity < quantity:
+            raise HTTPException(409, f"Inventory reservation is inconsistent for {product.name}")
+
+    for product_id, quantity in quantities.items():
+        product = products[product_id]
+        product.reserved_quantity -= quantity
+        product.stock_quantity -= quantity
+
+    order.inventory_status = InventoryStatus.COMMITTED
+
+
+async def commit_late_order_inventory(db: AsyncSession, order: Order) -> None:
+    """Settle an expired order only if its stock can be acquired again now."""
+    if order.inventory_status == InventoryStatus.RELEASED:
+        quantities = await _order_quantities(db, order)
+        products = await _lock_products(db, quantities)
+
+        for product_id, quantity in quantities.items():
+            product = products[product_id]
+            if product.available_quantity < quantity:
+                raise HTTPException(
+                    409,
+                    f"Cannot approve this late payment: insufficient remaining stock for {product.name}.",
+                )
+
+        # Product rows are locked; deduct directly in this transaction.
+        for product_id, quantity in quantities.items():
+            products[product_id].stock_quantity -= quantity
+
+        order.inventory_status = InventoryStatus.COMMITTED
+        return
+
+    # If expiry has not released the reservation, settle that reservation.
+    await commit_order_inventory(db, order)
+
+
+async def release_order_inventory(db: AsyncSession, order: Order) -> None:
+    """Release an unpaid order's reservation exactly once."""
+    if order.inventory_status in (InventoryStatus.NOT_APPLICABLE, InventoryStatus.RELEASED):
+        return
+    if order.inventory_status == InventoryStatus.COMMITTED:
+        return
+
+    quantities = await _order_quantities(db, order)
+    products = await _lock_products(db, quantities)
+
+    for product_id, quantity in quantities.items():
+        product = products[product_id]
+        if product.reserved_quantity < quantity:
+            raise HTTPException(409, f"Inventory reservation is inconsistent for {product.name}")
+
+    for product_id, quantity in quantities.items():
+        products[product_id].reserved_quantity -= quantity
+
+    order.inventory_status = InventoryStatus.RELEASED

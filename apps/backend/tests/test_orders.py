@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import update
@@ -12,13 +13,17 @@ async def _expire(db, order_number: str):
     await db.commit()
 
 
-async def test_order_snapshots_price_and_total(client, bot_h, catalog):
+async def test_order_snapshots_price_and_total(client, bot_h, db, catalog):
     await register_customer(client, bot_h)
     order = await place_order(client, bot_h, catalog.p5.id, quantity=3)
     assert order["status"] == "pending_payment"
     assert float(order["total_amount"]) == 15.0
     assert order["items"][0]["product_name"] == "5 Birr Daily"
     assert order["order_number"].startswith("BC-")
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1000
+    assert catalog.p5.reserved_quantity == 3
+    assert catalog.p5.available_quantity == 997
 
 
 async def test_required_input_and_inactive_products_are_rejected(client, bot_h, super_h, catalog):
@@ -60,7 +65,7 @@ async def test_bot_endpoints_require_the_bot_key(client, catalog):
     assert r.status_code == 401
 
 
-async def test_customer_can_cancel_pending_order_once(client, bot_h, catalog):
+async def test_customer_can_cancel_pending_order_once(client, bot_h, db, catalog):
     await register_customer(client, bot_h)
     order = await place_order(client, bot_h, catalog.p5.id)
     url = f"{API}/bot/orders/{order['order_number']}/cancel"
@@ -68,6 +73,10 @@ async def test_customer_can_cancel_pending_order_once(client, bot_h, catalog):
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     assert (await client.post(url, params={"telegram_id": 1001}, headers=bot_h)).status_code == 409
     assert (await claim(client, bot_h, order["order_number"], "AFTERCANCEL")).status_code == 409
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1000
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 1000
 
 
 async def test_paid_order_cannot_be_cancelled_by_customer(client, bot_h, device_h, catalog):
@@ -84,6 +93,9 @@ async def test_pending_order_expires_when_read(client, bot_h, db, catalog):
     order = await place_order(client, bot_h, catalog.p5.id)
     await _expire(db, order["order_number"])
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "expired"
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.stock_quantity == 1000
 
 
 async def test_admin_list_expires_stale_orders(client, bot_h, db, super_h, catalog):
@@ -91,7 +103,10 @@ async def test_admin_list_expires_stale_orders(client, bot_h, db, super_h, catal
     order = await place_order(client, bot_h, catalog.p5.id)
     await _expire(db, order["order_number"])
     r = await client.get(f"{API}/admin/orders", params={"status": "expired"}, headers=super_h)
-    assert [o["order_number"] for o in r.json()] == [order["order_number"]]
+    assert [o["order_number"] for o in r.json()["items"]] == [order["order_number"]]
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.stock_quantity == 1000
 
 
 async def test_payment_after_expiry_goes_to_review_not_auto_verify(client, bot_h, device_h, db, super_h, catalog):
@@ -103,6 +118,9 @@ async def test_payment_after_expiry_goes_to_review_not_auto_verify(client, bot_h
     await ingest(client, device_h, "LATEPAY001", "5.00")
     review = await pending_review(client, super_h)
     assert len(review) == 1 and "expired" in review[0]["review_reason"]
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.stock_quantity == 1000
 
 
 async def test_inactive_receiving_account_is_not_offered_to_customers(client, bot_h, super_h, catalog):
@@ -120,3 +138,112 @@ async def test_inactive_receiving_account_is_not_offered_to_customers(client, bo
     # historical records stay readable for admins
     all_accounts = (await client.get(f"{API}/admin/receiving-accounts", headers=super_h)).json()
     assert ids[1] in [a["id"] for a in all_accounts]
+
+async def test_order_rejects_quantity_above_available_stock(client, bot_h, super_h, db, catalog):
+    await register_customer(client, bot_h)
+
+    r = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        json={"stock_quantity": 2},
+        headers=super_h,
+    )
+    assert r.status_code == 200
+
+    r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+        "telegram_id": 1001,
+        "items": [{
+            "product_id": str(catalog.p5.id),
+            "quantity": 3,
+            "customer_input": {"phone_number": "0911000000"},
+        }],
+    })
+    assert r.status_code == 409
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 2
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 2
+
+
+async def test_duplicate_product_lines_reserve_their_combined_quantity(client, bot_h, db, catalog):
+    await register_customer(client, bot_h)
+
+    r = await client.post(f"{API}/bot/orders", headers=bot_h, json={
+        "telegram_id": 1001,
+        "items": [
+            {
+                "product_id": str(catalog.p5.id),
+                "quantity": 2,
+                "customer_input": {"phone_number": "0911000000"},
+            },
+            {
+                "product_id": str(catalog.p5.id),
+                "quantity": 3,
+                "customer_input": {"phone_number": "0911000000"},
+            },
+        ],
+    })
+    assert r.status_code == 201
+    assert len(r.json()["items"]) == 2
+    assert sum(item["quantity"] for item in r.json()["items"]) == 5
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1000
+    assert catalog.p5.reserved_quantity == 5
+    assert catalog.p5.available_quantity == 995
+
+
+async def test_admin_cannot_reduce_stock_below_reserved_quantity(client, bot_h, super_h, db, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id, quantity=5)
+
+    r = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        json={"stock_quantity": 4},
+        headers=super_h,
+    )
+    assert r.status_code == 409
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1000
+    assert catalog.p5.reserved_quantity == 5
+    assert catalog.p5.available_quantity == 995
+
+
+async def test_concurrent_orders_cannot_oversell_stock(
+    client, bot_h, super_h, db, catalog
+):
+    await register_customer(client, bot_h, telegram_id=2001)
+    await register_customer(client, bot_h, telegram_id=2002)
+
+    stock_response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        json={"stock_quantity": 1},
+        headers=super_h,
+    )
+    assert stock_response.status_code == 200
+
+    async def submit_order(telegram_id):
+        return await client.post(
+            f"{API}/bot/orders",
+            headers=bot_h,
+            json={
+                "telegram_id": telegram_id,
+                "items": [{
+                    "product_id": str(catalog.p5.id),
+                    "quantity": 1,
+                    "customer_input": {"phone_number": "0911000000"},
+                }],
+            },
+        )
+
+    responses = await asyncio.gather(
+        submit_order(2001),
+        submit_order(2002),
+    )
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1
+    assert catalog.p5.reserved_quantity == 1
+    assert catalog.p5.available_quantity == 0

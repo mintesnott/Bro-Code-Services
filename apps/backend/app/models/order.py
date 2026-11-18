@@ -23,6 +23,13 @@ class OrderStatus(str, enum.Enum):
     REFUNDED = "refunded"
 
 
+class InventoryStatus(str, enum.Enum):
+    NOT_APPLICABLE = "not_applicable"
+    RESERVED = "reserved"
+    COMMITTED = "committed"
+    RELEASED = "released"
+
+
 class Order(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "orders"
 
@@ -44,6 +51,11 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
 
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    inventory_status: Mapped[InventoryStatus] = mapped_column(
+        Enum(InventoryStatus, native_enum=False, length=20),
+        default=InventoryStatus.NOT_APPLICABLE,
+        nullable=False,
+    )
 
     currency: Mapped[str] = mapped_column(String(3), default="ETB")
     notes: Mapped[str | None] = mapped_column(Text)

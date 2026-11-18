@@ -27,15 +27,19 @@ class OrderStatusUpdate(BaseModel):
 
 
 def _order_scope_filters(admin: CurrentAdmin):
-    """Return the order visibility restrictions for the current admin."""
+    """Show unassigned orders and orders assigned to this Admin."""
     if admin.role == "admin":
-        if admin.telegram_id is None:
-            return [Order.id.is_(None)]
+        unassigned_order_ids = select(OrderAssignment.order_id)
+        filters = [Order.id.not_in(unassigned_order_ids)]
 
-        assigned_order_ids = select(OrderAssignment.order_id).where(
-            OrderAssignment.assigned_admin_telegram_id == admin.telegram_id
-        )
-        return [Order.id.in_(assigned_order_ids)]
+        if admin.telegram_id is not None:
+            assigned_order_ids = select(OrderAssignment.order_id).where(
+                OrderAssignment.assigned_admin_telegram_id == admin.telegram_id
+            )
+            filters.append(Order.id.in_(assigned_order_ids))
+            return [or_(*filters)]
+
+        return filters
 
     if admin.role in ("super_admin", "support"):
         return []
@@ -47,16 +51,20 @@ async def _ensure_order_access(db: DbSession, admin: CurrentAdmin, order_id):
     if admin.role in ("super_admin", "support"):
         return
 
-    if admin.role != "admin" or admin.telegram_id is None:
+    if admin.role != "admin":
         raise HTTPException(404, "Order not found")
 
-    assignment = await db.scalar(
-        select(OrderAssignment.id).where(
-            OrderAssignment.order_id == order_id,
-            OrderAssignment.assigned_admin_telegram_id == admin.telegram_id,
+    assigned_admin_id = await db.scalar(
+        select(OrderAssignment.assigned_admin_telegram_id).where(
+            OrderAssignment.order_id == order_id
         )
     )
-    if assignment is None:
+
+    # Unassigned orders are available to all Admins.
+    if assigned_admin_id is None:
+        return
+
+    if assigned_admin_id != admin.telegram_id:
         raise HTTPException(404, "Order not found")
 
 
@@ -260,7 +268,7 @@ async def change_status(
 
     order = await lock_row(db, Order, order_id)
     await _ensure_order_access(db, admin, order.id)
-    expire_if_due(order)
+    await expire_if_due(db, order)
 
     if payload.status not in ALLOWED_TRANSITIONS[order.status]:
         raise HTTPException(
@@ -285,6 +293,8 @@ async def change_status(
 
     order.status = payload.status
     if payload.status == OrderStatus.CANCELLED:
+        from app.services.inventory import release_order_inventory
+        await release_order_inventory(db, order)
         await release_order_discount(db, order)
     await db.commit()
     return await load_order(db, order.id)

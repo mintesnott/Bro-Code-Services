@@ -91,7 +91,12 @@ def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
         [_btn(f"{category_icon(c['name'], '📁')} {c['name']}", f"cat:{c['id']}") for c in detail["children"]], 2
     )
     for product in detail["products"]:
-        label = f"{category_icon(product['name'], '📦')} {product['name']} · {money(product['price'])} ETB"
+        available = int(product.get("available_quantity", 0))
+        stock_label = (
+            t(lang, "stock_available", quantity=available)
+            if available > 0 else t(lang, "stock_unavailable")
+        )
+        label = f"{category_icon(product['name'], '📦')} {product['name']} · {money(product['price'])} ETB · {stock_label}"
         rows.append([_btn(label, f"prod:{product['id']}")])
     parent = detail.get("parent_id")
     rows.append([_btn(t(lang, "btn_back"), f"cat:{parent}" if parent else "menu:shop")])
@@ -99,10 +104,11 @@ def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
 
 
 def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
-    return _markup([
-        [_btn(t(lang, "btn_order_now"), f"buy:{product['id']}")],
-        [_btn(t(lang, "btn_back"), f"cat:{product['category_id']}")],
-    ])
+    rows = []
+    if int(product.get("available_quantity", 0)) > 0:
+        rows.append([_btn(t(lang, "btn_order_now"), f"buy:{product['id']}")])
+    rows.append([_btn(t(lang, "btn_back"), f"cat:{product['category_id']}")])
+    return _markup(rows)
 
 
 def confirm_kb(lang: str) -> InlineKeyboardMarkup:

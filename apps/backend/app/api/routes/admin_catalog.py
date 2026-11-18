@@ -225,12 +225,30 @@ async def update_product(
     db: DbSession,
 ):
 
-    product = await db.get(Product, product_id)
+    product = await db.scalar(
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
 
     if not product:
         raise HTTPException(404, "Product not found")
 
     data = payload.model_dump(exclude_unset=True)
+
+    if "stock_quantity" in data and data["stock_quantity"] is None:
+        raise HTTPException(422, "stock_quantity cannot be null")
+
+    if (
+        "stock_quantity" in data
+        and data["stock_quantity"] < product.reserved_quantity
+    ):
+        raise HTTPException(
+            409,
+            f"Stock cannot be lower than currently reserved quantity "
+            f"({product.reserved_quantity}).",
+        )
 
     if data.get("category_id") and not await db.get(
         Category,

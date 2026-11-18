@@ -57,6 +57,7 @@ class ProductCreate(BaseModel):
     input_fields: list[InputField] | None = None
     sort_order: int = 0
     is_active: bool = True
+    stock_quantity: int = Field(default=0, ge=0)
 
 
 class ProductUpdate(BaseModel):
@@ -69,6 +70,7 @@ class ProductUpdate(BaseModel):
     input_fields: list[InputField] | None = None
     sort_order: int | None = None
     is_active: bool | None = None
+    stock_quantity: int | None = Field(default=None, ge=0)
 
 
 class ProductOut(BaseModel):
@@ -84,8 +86,27 @@ class ProductOut(BaseModel):
     input_fields: list[dict] | None
     sort_order: int
     is_active: bool
+    stock_quantity: int
+    reserved_quantity: int
+    available_quantity: int
+
+
+class ProductPublicOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    category_id: uuid.UUID
+    name: str
+    description: str | None
+    price: Decimal
+    currency: str
+    details: dict | None
+    input_fields: list[dict] | None
+    sort_order: int
+    is_active: bool
+    available_quantity: int
 
 
 class CategoryDetail(CategoryOut):
     children: list[CategoryOut]
-    products: list[ProductOut]
+    products: list[ProductPublicOut]

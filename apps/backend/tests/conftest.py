@@ -137,8 +137,20 @@ async def device_h(make_device):
 async def catalog(db):
     root = Category(name="Ethio Telecom", slug="ethio-telecom")
     child = Category(name="Daily", slug="ethio-telecom-daily", parent=root)
-    p5 = Product(category=child, name="5 Birr Daily", price=Decimal("5"), input_fields=PHONE_FIELD)
-    p10 = Product(category=child, name="10 Birr Daily", price=Decimal("10"), input_fields=PHONE_FIELD)
+    p5 = Product(
+        category=child,
+        name="5 Birr Daily",
+        price=Decimal("5"),
+        input_fields=PHONE_FIELD,
+        stock_quantity=1000,
+    )
+    p10 = Product(
+        category=child,
+        name="10 Birr Daily",
+        price=Decimal("10"),
+        input_fields=PHONE_FIELD,
+        stock_quantity=1000,
+    )
     db.add_all([root, child, p5, p10])
     await db.commit()
     return SimpleNamespace(root=root, child=child, p5=p5, p10=p10)

@@ -611,6 +611,11 @@ async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> N
         lang, "product_card",
         icon=category_icon(product["name"], "📦"), name=esc(product["name"]),
         description=esc(product.get("description")), price=money(product["price"]),
+        availability=(
+            t(lang, "stock_available", quantity=product["available_quantity"])
+            if int(product.get("available_quantity", 0)) > 0
+            else t(lang, "stock_unavailable")
+        ),
     ))
     await _send(call, text, kb.product_kb(lang, product))
 
@@ -643,6 +648,9 @@ async def buy(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
         product = await backend.product(call.data[4:])
     except BackendError as exc:
         await _error(call, lang, exc)
+        return
+    if int(product.get("available_quantity", 0)) <= 0:
+        await _send(call, t(lang, "stock_unavailable"), kb.back_menu_kb(lang))
         return
     fields = product.get("input_fields") or []
     await state.clear()
@@ -696,7 +704,11 @@ async def confirm(
         await _ensure_customer(backend, call.from_user)
         order = await backend.create_order(call.from_user.id, data["product_id"], data.get("answers", {}))
     except BackendError as exc:
-        await _error(call, lang, exc)
+        if exc.status == 409:
+            await state.clear()
+            await _send(call, t(lang, "stock_changed"), kb.back_menu_kb(lang))
+        else:
+            await _error(call, lang, exc)
         return
     await state.clear()
     await store.watch(order["order_number"], call.from_user.id, state_key(order["status"], None))

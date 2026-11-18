@@ -27,7 +27,7 @@ ADMIN_APPROVABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYM
 # ------------------------------------------------------------------ customer claim
 async def submit_claim(db: AsyncSession, order: Order, payload: PaymentClaimIn) -> Payment:
     order = await lock_row(db, Order, order.id)  # serialize concurrent claims on one order
-    expire_if_due(order)
+    await expire_if_due(db, order)
 
     if order.status not in CLAIMABLE_ORDER_STATUSES:
         raise HTTPException(409, f"This order is {order.status.value} and cannot accept a payment")
@@ -121,6 +121,9 @@ async def _apply_and_assign(
     problems: list[str],
 ) -> None:
     _apply(payment, tx, order, problems)
+    if payment.status == PaymentStatus.VERIFIED:
+        from app.services.inventory import commit_order_inventory
+        await commit_order_inventory(db, order)
     if payment.status == PaymentStatus.VERIFIED and order.status == OrderStatus.PAID:
         await settle_order_discount(db, order)
         await assign_paid_order(db, order)
@@ -340,6 +343,12 @@ async def approve_payment(
         tx.payment_id = payment.id
         tx.matched_at = now
 
+    if order.status == OrderStatus.EXPIRED:
+        from app.services.inventory import commit_late_order_inventory
+        await commit_late_order_inventory(db, order)
+    else:
+        from app.services.inventory import commit_order_inventory
+        await commit_order_inventory(db, order)
     payment.status = PaymentStatus.VERIFIED
     payment.admin_note = note
     payment.reviewed_by = admin.id
@@ -377,6 +386,6 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
 
     if order.status == OrderStatus.PAYMENT_SUBMITTED:  # customer may try again
         order.status = OrderStatus.PENDING_PAYMENT
-        expire_if_due(order)
+        await expire_if_due(db, order)
     await db.commit()
     return payment

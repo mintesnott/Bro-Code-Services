@@ -40,7 +40,42 @@ async def test_public_listing_shows_products_and_hides_inactive_ones(client, sup
     r = await client.get(f"{API}/catalog/categories/{catalog.child.slug}")
     assert r.status_code == 200 and len(r.json()["products"]) == 2
 
+    public_product = r.json()["products"][0]
+    assert "available_quantity" in public_product
+    assert "stock_quantity" not in public_product
+    assert "reserved_quantity" not in public_product
+
+    detail = await client.get(f"{API}/catalog/products/{catalog.p5.id}")
+    assert detail.status_code == 200
+    assert "available_quantity" in detail.json()
+    assert "stock_quantity" not in detail.json()
+    assert "reserved_quantity" not in detail.json()
+
+    admin_list = await client.get(
+        f"{API}/admin/products",
+        headers=super_h,
+    )
+    assert admin_list.status_code == 200
+    admin_product = next(
+        p for p in admin_list.json()
+        if p["id"] == str(catalog.p5.id)
+    )
+    assert admin_product["stock_quantity"] == 1000
+    assert admin_product["reserved_quantity"] == 0
+    assert admin_product["available_quantity"] == 1000
+
     await client.patch(f"{API}/admin/products/{catalog.p5.id}", json={"is_active": False}, headers=super_h)
     r = await client.get(f"{API}/catalog/categories/{catalog.child.slug}")
     assert [p["name"] for p in r.json()["products"]] == ["10 Birr Daily"]
     assert (await client.get(f"{API}/catalog/products/{catalog.p5.id}")).status_code == 404
+
+
+async def test_admin_cannot_set_stock_quantity_to_null(client, super_h, catalog):
+    response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        json={"stock_quantity": None},
+        headers=super_h,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "stock_quantity cannot be null"

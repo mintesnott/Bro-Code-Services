@@ -508,9 +508,10 @@ async def active_orders(db: DbSession, limit: int = 500):
 @router.get("/orders/{order_number}", response_model=OrderOut)
 async def get_order(order_number: str, telegram_id: int, db: DbSession):
     order = await get_customer_order(db, order_number, telegram_id)
-    expire_if_due(order)
+    order = await lock_row(db, Order, order.id)
+    await expire_if_due(db, order)
     await db.commit()
-    return order
+    return await load_order(db, order.id)
 
 
 @router.post("/orders/{order_number}/payment", response_model=PaymentClaimResult, status_code=201)
@@ -538,10 +539,12 @@ async def latest_payment(order_number: str, telegram_id: int, db: DbSession):
 async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     order = await get_customer_order(db, order_number, telegram_id)
     order = await lock_row(db, Order, order.id)
-    expire_if_due(order)
+    await expire_if_due(db, order)
     if order.status != OrderStatus.PENDING_PAYMENT:
         raise HTTPException(409, f"An order that is {order.status.value} cannot be cancelled here")
     order.status = OrderStatus.CANCELLED
+    from app.services.inventory import release_order_inventory
+    await release_order_inventory(db, order)
     await release_order_discount(db, order)
     await db.commit()
     return await load_order(db, order.id)

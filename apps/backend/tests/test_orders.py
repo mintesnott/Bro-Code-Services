@@ -98,6 +98,30 @@ async def test_pending_order_expires_when_read(client, bot_h, db, catalog):
     assert catalog.p5.stock_quantity == 1000
 
 
+async def test_overdue_order_with_pending_payment_does_not_expire(client, bot_h, db, catalog):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+
+    claim_response = await claim(client, bot_h, order["order_number"], "EXPIRYPENDING1")
+    assert claim_response.status_code == 201
+
+    await _expire(db, order["order_number"])
+
+    # Reading the order must not expire an order with a submitted claim.
+    current = await get_order(client, bot_h, order["order_number"])
+    assert current["status"] == "payment_submitted"
+
+    # The scheduled expiration pass must protect it too.
+    from app.services.orders import expire_stale_orders
+    await expire_stale_orders(db)
+
+    current = await get_order(client, bot_h, order["order_number"])
+    assert current["status"] == "payment_submitted"
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 1
+
+
 async def test_admin_list_expires_stale_orders(client, bot_h, db, super_h, catalog):
     await register_customer(client, bot_h)
     order = await place_order(client, bot_h, catalog.p5.id)

@@ -409,7 +409,107 @@ async def create_customer_claim(
     return claim, raw_code
 
 
-async def settle_order_discount(db: AsyncSession, order) -> None:
+async def restore_expired_order_discount(
+    db: AsyncSession,
+    order,
+    payment_id: uuid.UUID,
+) -> None:
+    """Restore an expired order's discount reservation for late payment approval."""
+    claim_preview = await db.scalar(
+        select(RewardClaim).where(RewardClaim.order_id == order.id)
+    )
+    if claim_preview is None or order.discount_amount <= 0:
+        return
+
+    campaign = await _lock_campaign(db, claim_preview.campaign_id)
+    claim = await db.scalar(
+        select(RewardClaim)
+        .where(RewardClaim.id == claim_preview.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+    if claim is None or claim.order_id != order.id:
+        raise HTTPException(409, "The expired order reward claim could not be verified.")
+
+    if claim.status == RewardClaimStatus.LATE_RESERVED:
+        reserve_transaction = await db.scalar(
+            select(RewardTransaction).where(
+                RewardTransaction.idempotency_key
+                == f"claim:{claim.id}:late:{payment_id}:reserve"
+            )
+        )
+        if (
+            reserve_transaction is None
+            or reserve_transaction.campaign_id != campaign.id
+            or reserve_transaction.claim_id != claim.id
+            or reserve_transaction.customer_id != claim.customer_id
+            or reserve_transaction.order_id != order.id
+            or reserve_transaction.transaction_type != RewardTransactionType.RESERVE
+            or reserve_transaction.amount != claim.reserved_cost
+            or reserve_transaction.currency != campaign.currency
+        ):
+            raise HTTPException(
+                409,
+                "The restored reward reservation could not be verified.",
+            )
+        return
+
+    # Compatibility for orders expired before automatic reward release existed.
+    if claim.status in (RewardClaimStatus.RESERVED, RewardClaimStatus.APPROVED):
+        return
+
+    if claim.status != RewardClaimStatus.CANCELLED:
+        raise HTTPException(
+            409,
+            "The expired order's reward reservation cannot be restored.",
+        )
+
+    if claim.reserved_cost <= 0 or claim.reserved_cost < order.discount_amount:
+        raise HTTPException(
+            409,
+            "The original reward reservation cannot cover the order discount.",
+        )
+
+    original_release = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key == f"claim:{claim.id}:release"
+        )
+    )
+
+    if (
+        original_release is None
+        or original_release.campaign_id != campaign.id
+        or original_release.claim_id != claim.id
+        or original_release.customer_id != claim.customer_id
+        or original_release.order_id != order.id
+        or original_release.transaction_type != RewardTransactionType.RELEASE
+        or original_release.amount != claim.reserved_cost
+        or original_release.currency != campaign.currency
+    ):
+        raise HTTPException(
+            409,
+            "The original reward-release ledger entry could not be verified.",
+        )
+
+    await reserve_budget(
+        db,
+        campaign.id,
+        claim.reserved_cost,
+        claim_id=claim.id,
+        customer_id=claim.customer_id,
+        order_id=order.id,
+        idempotency_key=f"claim:{claim.id}:late:{payment_id}:reserve",
+        note="Discount reservation restored for late payment approval",
+    )
+    claim.status = RewardClaimStatus.LATE_RESERVED
+
+
+async def settle_order_discount(
+    db: AsyncSession,
+    order,
+    payment_id: uuid.UUID | None = None,
+) -> None:
     """Spend a bound discount reservation after the order is paid."""
     claim_preview = await db.scalar(
         select(RewardClaim).where(RewardClaim.order_id == order.id)
@@ -418,7 +518,6 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
         return
 
     campaign = await _lock_campaign(db, claim_preview.campaign_id)
-
     claim = await db.scalar(
         select(RewardClaim)
         .where(RewardClaim.id == claim_preview.id)
@@ -428,7 +527,26 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
     if claim is None or claim.order_id != order.id:
         raise HTTPException(409, "The order reward claim could not be verified.")
 
-    if claim.status == RewardClaimStatus.REDEEMED:
+    late_ledger = claim.status in (
+        RewardClaimStatus.LATE_RESERVED,
+        RewardClaimStatus.LATE_REDEEMED,
+    )
+    if late_ledger and payment_id is None:
+        raise HTTPException(
+            409,
+            "Payment identification is required to settle a restored discount.",
+        )
+
+    ledger_prefix = (
+        f"claim:{claim.id}:late:{payment_id}"
+        if late_ledger
+        else f"claim:{claim.id}"
+    )
+
+    if claim.status in (
+        RewardClaimStatus.REDEEMED,
+        RewardClaimStatus.LATE_REDEEMED,
+    ):
         if claim.actual_cost is None or claim.actual_cost != order.discount_amount:
             raise HTTPException(
                 409,
@@ -437,10 +555,9 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
 
         spend_transaction = await db.scalar(
             select(RewardTransaction).where(
-                RewardTransaction.idempotency_key == f"claim:{claim.id}:spend"
+                RewardTransaction.idempotency_key == f"{ledger_prefix}:spend"
             )
         )
-
         if (
             spend_transaction is None
             or spend_transaction.campaign_id != campaign.id
@@ -466,10 +583,9 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
         if unused_reservation > 0:
             release_transaction = await db.scalar(
                 select(RewardTransaction).where(
-                    RewardTransaction.idempotency_key == f"claim:{claim.id}:release"
+                    RewardTransaction.idempotency_key == f"{ledger_prefix}:release"
                 )
             )
-
             if (
                 release_transaction is None
                 or release_transaction.campaign_id != campaign.id
@@ -484,12 +600,12 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
                     409,
                     "The redeemed reward is missing a valid reservation-release ledger entry.",
                 )
-
         return
 
     if claim.status not in (
         RewardClaimStatus.RESERVED,
         RewardClaimStatus.APPROVED,
+        RewardClaimStatus.LATE_RESERVED,
     ):
         raise HTTPException(409, "The order reward claim is no longer redeemable.")
 
@@ -504,7 +620,7 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
         claim_id=claim.id,
         customer_id=claim.customer_id,
         order_id=order.id,
-        idempotency_key=f"claim:{claim.id}:spend",
+        idempotency_key=f"{ledger_prefix}:spend",
         note="Discount redeemed on verified paid order",
     )
 
@@ -517,20 +633,24 @@ async def settle_order_discount(db: AsyncSession, order) -> None:
             claim_id=claim.id,
             customer_id=claim.customer_id,
             order_id=order.id,
-            idempotency_key=f"claim:{claim.id}:release",
+            idempotency_key=f"{ledger_prefix}:release",
             note="Unused discount reservation released after redemption",
         )
 
     claim.actual_cost = actual_cost
-    claim.status = RewardClaimStatus.REDEEMED
+    claim.status = (
+        RewardClaimStatus.LATE_REDEEMED
+        if late_ledger
+        else RewardClaimStatus.REDEEMED
+    )
     claim.redeemed_at = datetime.now(UTC)
-
 
 async def release_order_discount(
     db: AsyncSession,
     order,
     *,
     status: RewardClaimStatus = RewardClaimStatus.CANCELLED,
+    payment_id: uuid.UUID | None = None,
 ) -> None:
     """Release a discount reservation when its bound order is cancelled."""
     claim_preview = await db.scalar(
@@ -540,7 +660,6 @@ async def release_order_discount(
         return
 
     campaign = await _lock_campaign(db, claim_preview.campaign_id)
-
     claim = await db.scalar(
         select(RewardClaim)
         .where(RewardClaim.id == claim_preview.id)
@@ -553,8 +672,19 @@ async def release_order_discount(
     if claim.status not in (
         RewardClaimStatus.RESERVED,
         RewardClaimStatus.APPROVED,
+        RewardClaimStatus.LATE_RESERVED,
     ):
         return
+
+    if claim.status == RewardClaimStatus.LATE_RESERVED:
+        if payment_id is None:
+            raise HTTPException(
+                409,
+                "Payment identification is required to release a restored discount.",
+            )
+        release_key = f"claim:{claim.id}:late:{payment_id}:release"
+    else:
+        release_key = f"claim:{claim.id}:release"
 
     if claim.reserved_cost > 0:
         await release_budget(
@@ -564,7 +694,7 @@ async def release_order_discount(
             claim_id=claim.id,
             customer_id=claim.customer_id,
             order_id=order.id,
-            idempotency_key=f"claim:{claim.id}:release",
+            idempotency_key=release_key,
             note="Discount reservation released because the order was cancelled",
         )
 

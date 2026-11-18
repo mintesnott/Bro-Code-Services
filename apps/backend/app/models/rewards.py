@@ -43,6 +43,8 @@ class RewardType(str, enum.Enum):
 
 class RewardClaimStatus(str, enum.Enum):
     RESERVED = "reserved"
+    LATE_RESERVED = "late_reserved"
+    LATE_REDEEMED = "late_redeemed"
     APPROVED = "approved"
     REDEEMED = "redeemed"
     FULFILLED = "fulfilled"

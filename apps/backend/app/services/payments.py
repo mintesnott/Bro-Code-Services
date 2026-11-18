@@ -15,7 +15,11 @@ from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
 from app.services.admin_assignments import assign_paid_order
 from app.services.orders import expire_if_due, lock_row, now_utc
-from app.services.rewards import settle_order_discount
+from app.services.rewards import (
+    release_order_discount,
+    restore_expired_order_discount,
+    settle_order_discount,
+)
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
@@ -509,7 +513,9 @@ async def approve_payment(
         tx.payment_id = payment.id
         tx.matched_at = now
 
-    if order.status == OrderStatus.EXPIRED:
+    is_late_order = order.status == OrderStatus.EXPIRED
+    if is_late_order:
+        await restore_expired_order_discount(db, order, payment.id)
         from app.services.inventory import commit_late_order_inventory
         await commit_late_order_inventory(db, order)
     else:
@@ -521,7 +527,11 @@ async def approve_payment(
     payment.reviewed_at = now
     payment.verified_at = now
     order.status = OrderStatus.PAID
-    await settle_order_discount(db, order)
+    await settle_order_discount(
+        db,
+        order,
+        payment.id if is_late_order else None,
+    )
     await assign_paid_order(db, order)
     await db.commit()
     return payment
@@ -550,8 +560,16 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
     payment.reviewed_by = admin.id
     payment.reviewed_at = now_utc()
 
-    if order.status == OrderStatus.PAYMENT_SUBMITTED:  # customer may try again
-        order.status = OrderStatus.PENDING_PAYMENT
-        await expire_if_due(db, order)
+    if order.status in (
+        OrderStatus.PENDING_PAYMENT,
+        OrderStatus.PAYMENT_SUBMITTED,
+        OrderStatus.EXPIRED,
+    ):
+        from app.services.inventory import release_order_inventory
+
+        order.status = OrderStatus.CANCELLED
+        await release_order_inventory(db, order)
+        await release_order_discount(db, order, payment_id=payment.id)
+
     await db.commit()
     return payment

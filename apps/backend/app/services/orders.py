@@ -23,7 +23,7 @@ _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I confusion
 
 # PAID is deliberately absent as a target: an order only becomes PAID through payment verification.
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
-    OrderStatus.PENDING_PAYMENT: {OrderStatus.CANCELLED, OrderStatus.EXPIRED},
+    OrderStatus.PENDING_PAYMENT: {OrderStatus.CANCELLED},
     OrderStatus.PAYMENT_SUBMITTED: {OrderStatus.CANCELLED},
     OrderStatus.PAID: {OrderStatus.PROCESSING, OrderStatus.COMPLETED, OrderStatus.REFUNDED},
     OrderStatus.PROCESSING: {OrderStatus.COMPLETED, OrderStatus.REFUNDED},
@@ -49,22 +49,34 @@ async def lock_row(db: AsyncSession, model, row_id: uuid.UUID):
 
 
 async def expire_if_due(db: AsyncSession, order: Order) -> None:
-    """Expire an unpaid order and release its inventory reservation."""
+    """Expire only overdue orders that have never received a payment claim."""
     if (
-        order.status in (
+        order.status not in (
             OrderStatus.PENDING_PAYMENT,
             OrderStatus.PAYMENT_SUBMITTED,
         )
-        and order.expires_at <= now_utc()
+        or order.expires_at > now_utc()
     ):
-        from app.services.inventory import release_order_inventory
+        return
 
-        order.status = OrderStatus.EXPIRED
-        await release_order_inventory(db, order)
+    payment_exists = await db.scalar(
+        select(Payment.id)
+        .where(Payment.order_id == order.id)
+        .limit(1)
+    )
+    if payment_exists is not None:
+        return
+
+    from app.services.inventory import release_order_inventory
+    from app.services.rewards import release_order_discount
+
+    order.status = OrderStatus.EXPIRED
+    await release_order_inventory(db, order)
+    await release_order_discount(db, order)
 
 
 async def expire_stale_orders(db: AsyncSession) -> int:
-    """Expire stale unpaid orders individually so reservations are released."""
+    """Expire overdue orders only when no payment claim has been submitted."""
     result = await db.scalars(
         select(Order)
         .where(
@@ -72,24 +84,23 @@ async def expire_stale_orders(db: AsyncSession) -> int:
                 (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED)
             ),
             Order.expires_at <= now_utc(),
+            ~select(Payment.id)
+            .where(Payment.order_id == Order.id)
+            .exists(),
         )
         .order_by(Order.id)
         .with_for_update(skip_locked=True)
     )
     orders = list(result)
-
-    if not orders:
-        await db.commit()
-        return 0
-
-    from app.services.inventory import release_order_inventory
+    expired_count = 0
 
     for order in orders:
-        order.status = OrderStatus.EXPIRED
-        await release_order_inventory(db, order)
+        await expire_if_due(db, order)
+        if order.status == OrderStatus.EXPIRED:
+            expired_count += 1
 
     await db.commit()
-    return len(orders)
+    return expired_count
 
 
 async def load_order(db: AsyncSession, order_id: uuid.UUID) -> Order:

@@ -26,6 +26,10 @@ def change_message_key(old_key: str | None, status: str, payment_status: str | N
     """Text key to send for a change from old_key to (status, payment_status); None = say nothing."""
     old_status, old_payment = _split(old_key)
     new_payment = payment_status or ""
+
+    if new_payment == "rejected" and old_payment != "rejected":
+        return "n_rejected"
+
     if status != old_status and status in _STATUS_MESSAGES:
         return _STATUS_MESSAGES[status]
     if new_payment != old_payment:

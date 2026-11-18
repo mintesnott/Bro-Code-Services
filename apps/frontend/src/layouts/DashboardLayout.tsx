@@ -1,4 +1,5 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import type { AdminRole } from '../types/auth'
 
@@ -6,116 +7,287 @@ interface NavigationItem {
   label: string
   path: string
   roles: AdminRole[]
+  icon: string
+}
+
+interface NavigationGroup {
+  label: string
+  items: NavigationItem[]
 }
 
 const allRoles: AdminRole[] = ['super_admin', 'admin', 'support']
 
-const navigation: NavigationItem[] = [
-  { label: 'Overview', path: '/dashboard', roles: allRoles },
-  { label: 'My Account', path: '/account', roles: allRoles },
-  { label: 'Telegram', path: '/telegram', roles: allRoles },
-  { label: 'Reports', path: '/reports', roles: allRoles },
-  { label: 'Orders', path: '/orders', roles: allRoles },
-  { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'] },
-  { label: 'Catalog', path: '/catalog', roles: ['super_admin', 'admin'] },
-  { label: 'Rewards', path: '/rewards', roles: ['super_admin', 'admin'] },
-  { label: 'Admin management', path: '/admins', roles: ['super_admin'] },
-  { label: 'System settings', path: '/settings', roles: ['super_admin'] },
+const navigation: NavigationGroup[] = [
+  {
+    label: 'WORKSPACE',
+    items: [
+      { label: 'Overview', path: '/dashboard', roles: allRoles, icon: 'grid' },
+      { label: 'Orders', path: '/orders', roles: allRoles, icon: 'package' },
+      { label: 'Reports', path: '/reports', roles: allRoles, icon: 'chart' },
+    ],
+  },
+  {
+    label: 'OPERATIONS',
+    items: [
+      { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'], icon: 'wallet' },
+      { label: 'Catalog', path: '/catalog', roles: ['super_admin', 'admin'], icon: 'layers' },
+      { label: 'Rewards', path: '/rewards', roles: ['super_admin', 'admin'], icon: 'gift' },
+      { label: 'Telegram', path: '/telegram', roles: allRoles, icon: 'send' },
+    ],
+  },
+  {
+    label: 'ADMINISTRATION',
+    items: [
+      { label: 'Admin management', path: '/admins', roles: ['super_admin'], icon: 'users' },
+      { label: 'System settings', path: '/settings', roles: ['super_admin'], icon: 'settings' },
+      { label: 'My account', path: '/account', roles: allRoles, icon: 'user' },
+    ],
+  },
 ]
 
 const roleLabels: Record<AdminRole, string> = {
   super_admin: 'Super Admin',
-  admin: 'Admin',
+  admin: 'Administrator',
   support: 'Support',
+}
+
+const pageTitles: Record<string, string> = {
+  '/dashboard': 'Overview',
+  '/orders': 'Orders',
+  '/reports': 'Reports & Analytics',
+  '/payments': 'Payment management',
+  '/catalog': 'Product catalog',
+  '/rewards': 'Rewards & campaigns',
+  '/telegram': 'Telegram connection',
+  '/admins': 'Admin management',
+  '/settings': 'System settings',
+  '/account': 'My account',
+}
+
+function NavIcon({ name }: { name: string }) {
+  const paths: Record<string, string> = {
+    grid: 'M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z',
+    package: 'm12 3 9 5-9 5-9-5 9-5z M3 8v9l9 5 9-5V8 M12 13v9',
+    chart: 'M3 3v18h18 M8 15l4-4 4 3 5-7',
+    wallet: 'M3 6.5A2.5 2.5 0 0 1 5.5 4H20v16H5.5A2.5 2.5 0 0 1 3 17.5z M3 7h17 M16 13h4',
+    layers: 'm12 3 9 5-9 5-9-5 9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+    gift: 'M20 12v9H4v-9 M2 7h20v5H2z M12 7v14 M12 7H7.5a2.5 2.5 0 1 1 2.5-2.5V7z M12 7h4.5A2.5 2.5 0 1 0 14 4.5V7z',
+    send: 'm22 2-7 20-4-9-9-4 20-7z M22 2 11 13',
+    users: 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M20 8v6 M23 11h-6',
+    settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 1.7-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.4v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1L8 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H6.7v-2.4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9L8 8.6l1.7-1.7.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5v-.2h2.4v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.7 1.7-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.2V14h-.2a1.7 1.7 0 0 0-1.5 1z',
+    user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  }
+
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-[18px] shrink-0"
+    >
+      <path d={paths[name] ?? paths.grid} />
+    </svg>
+  )
 }
 
 export default function DashboardLayout() {
   const { admin, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [logoutConfirmationOpen, setLogoutConfirmationOpen] = useState(false)
 
   if (!admin) return null
 
   function handleLogout() {
+    setLogoutConfirmationOpen(true)
+  }
+
+  function confirmLogout() {
+    setLogoutConfirmationOpen(false)
     logout()
     navigate('/login', { replace: true })
   }
 
+  const pageTitle = pageTitles[location.pathname] ?? 'Workspace'
+  const visibleGroups = navigation
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => item.roles.includes(admin.role)),
+    }))
+    .filter((group) => group.items.length > 0)
+
   return (
-    <div className="min-h-screen bg-surface md:flex">
-      <aside className="flex min-h-0 w-full flex-col bg-brand-dark p-4 text-white md:min-h-screen md:w-64 md:p-5">
-        <div className="flex items-center gap-3 border-b border-white/10 px-2 pb-5">
-          <div className="grid size-10 place-items-center rounded-xl border border-white/15 bg-blue-900 text-sm font-extrabold">
-            BC
-          </div>
-          <div>
-            <strong className="block text-sm">Bro Code 5G</strong>
-            <span className="mt-1 block text-xs text-slate-400">Administration</span>
+    <div className="app-shell">
+      <aside className="app-sidebar">
+        <div className="sidebar-brand">
+          <div className="brand-mark">BC</div>
+          <div className="min-w-0">
+            <strong className="block text-[15px] font-bold tracking-tight text-white">
+              Bro Code <span className="text-teal-300">5G</span>
+            </strong>
+            <span className="mt-0.5 block text-[11px] text-slate-400">
+              Management workspace
+            </span>
           </div>
         </div>
 
-        <p className="px-2 pb-2 pt-6 text-[10px] font-extrabold tracking-widest text-slate-400">
-          WORKSPACE
-        </p>
-
-        <nav className="flex gap-1 overflow-x-auto md:grid md:overflow-visible">
-          {navigation
-            .filter((item) => item.roles.includes(admin.role))
-            .map((item) => (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                end={item.path === '/dashboard'}
-                className={({ isActive }) =>
-                  `shrink-0 rounded-lg px-3 py-3 text-sm transition ${
-                    isActive
-                      ? 'bg-blue-900 text-white'
-                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                  }`
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
+        <nav className="sidebar-navigation" aria-label="Main navigation">
+          {visibleGroups.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p className="nav-group-label">{group.label}</p>
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  end={item.path === '/dashboard'}
+                  className={({ isActive }) =>
+                    `nav-item${isActive ? ' nav-item-active' : ''}`
+                  }
+                >
+                  <NavIcon name={item.icon} />
+                  <span>{item.label}</span>
+                </NavLink>
+              ))}
+            </div>
+          ))}
         </nav>
 
-        <div className="mt-4 flex items-center gap-3 border-t border-white/10 pt-4 md:mt-auto">
-          <div className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-100 font-bold text-brand">
-            {admin.full_name.charAt(0).toUpperCase()}
+        <div className="sidebar-account">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="avatar-mark">
+              {admin.full_name.charAt(0).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <strong className="block truncate text-xs font-semibold text-white">
+                {admin.full_name}
+              </strong>
+              <span className="mt-1 block text-[11px] text-slate-400">
+                {roleLabels[admin.role] ?? admin.role}
+              </span>
+            </div>
           </div>
-          <div className="min-w-0 flex-1">
-            <strong className="block truncate text-xs">{admin.full_name}</strong>
-            <span className="mt-1 block text-[11px] text-slate-400">
-              {roleLabels[admin.role] ?? admin.role}
-            </span>
-          </div>
-          <button
-            className="text-xs text-slate-300 hover:text-white"
-            onClick={handleLogout}
-          >
-            Log out
+          <button className="logout-button" onClick={handleLogout}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="size-4">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10 17l5-5-5-5 M15 12H3 M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6" />
+            </svg>
+            Sign out
           </button>
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1">
-        <header className="flex min-h-24 items-center justify-between border-b border-slate-200 bg-white px-5 py-5 sm:px-9">
-          <div>
-            <span className="text-[10px] font-bold tracking-widest text-slate-400">
-              BRO CODE 5G / WORKSPACE
-            </span>
-            <h1 className="mt-1.5 text-xl font-bold text-brand-dark">
-              Administration
-            </h1>
+      <main className="app-main">
+        <header className="app-topbar">
+          <div className="min-w-0">
+            <p className="topbar-eyebrow">BRO CODE 5G / WORKSPACE</p>
+            <h1 className="topbar-title">{pageTitle}</h1>
           </div>
-          <span className="rounded-full bg-green-50 px-3 py-2 text-[11px] font-semibold text-green-700">
-            ● Account active
-          </span>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="mobile-logout-button"
+              onClick={handleLogout}
+              aria-label="Sign out"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                className="size-4"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M10 17l5-5-5-5 M15 12H3 M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"
+                />
+              </svg>
+              <span>Sign out</span>
+            </button>
+            <div className="topbar-status">
+              <span className="status-dot" />
+              <span className="topbar-status-label">System active</span>
+            </div>
+          </div>
         </header>
 
-        <section className="p-5 sm:p-9">
+        <section className="page-content">
           <Outlet />
         </section>
+
+        <footer className="app-footer">
+          <span>© {new Date().getFullYear()} Bro Code 5G. All rights reserved.</span>
+          <span className="footer-developer">
+            Developed by <strong>Melos K.</strong>
+            <span className="footer-separator">·</span>
+            <a href="mailto:mintemelos@gmail.com">mintemelos@gmail.com</a>
+          </span>
+        </footer>
       </main>
+
+      {logoutConfirmationOpen && (
+        <div
+          className="logout-dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setLogoutConfirmationOpen(false)
+            }
+          }}
+        >
+          <section
+            className="logout-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="logout-dialog-title"
+            aria-describedby="logout-dialog-description"
+          >
+            <div className="logout-dialog-icon">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M10 17l5-5-5-5 M15 12H3 M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"
+                />
+              </svg>
+            </div>
+
+            <p className="logout-dialog-eyebrow">BRO CODE 5G</p>
+            <h2 id="logout-dialog-title">Sign out of your workspace?</h2>
+            <p id="logout-dialog-description">
+              Are you sure you want to end your current session? You will need
+              to sign in again to access your business workspace.
+            </p>
+
+            <div className="logout-dialog-actions">
+              <button
+                type="button"
+                className="logout-cancel-button"
+                onClick={() => setLogoutConfirmationOpen(false)}
+                autoFocus
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="logout-confirm-button"
+                onClick={confirmLogout}
+              >
+                Yes, sign out
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

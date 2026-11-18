@@ -9,7 +9,15 @@ def test_payment_verified_sends_the_paid_message_once():
 
 def test_review_and_rejection_messages():
     assert change_message_key(state_key("payment_submitted", "pending"), "payment_submitted", "needs_review") == "n_review"
-    assert change_message_key(state_key("payment_submitted", "needs_review"), "pending_payment", "rejected") == "n_rejected"
+    assert change_message_key(state_key("payment_submitted", "needs_review"), "cancelled", "rejected") == "n_rejected"
+
+
+def test_ordinary_cancellation_sends_cancelled_message():
+    assert change_message_key(
+        state_key("pending_payment", None),
+        "cancelled",
+        None,
+    ) == "n_cancelled"
 
 
 def test_fulfilment_steps():

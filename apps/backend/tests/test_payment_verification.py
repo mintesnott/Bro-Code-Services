@@ -2,9 +2,15 @@ import asyncio
 
 import pytest
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from sqlalchemy import select, update
-from app.models import Order
+from app.models import Customer, Order
+from app.models.rewards import (
+    CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus,
+    RewardTransaction, RewardTransactionType, RewardType,
+)
+from app.services.rewards import create_customer_claim
 from app.models.banking import BankTransaction
 
 from tests.helpers import (
@@ -141,7 +147,7 @@ async def test_admin_cannot_cancel_order_with_open_claim(client, bot_h, admin_h,
 
 
 # ------------------------------------------------------------- admin decisions
-async def test_reject_releases_evidence_and_lets_customer_retry(client, bot_h, device_h, admin_h, super_h, db, catalog):
+async def test_reject_cancels_order_and_releases_inventory(client, bot_h, device_h, admin_h, super_h, db, catalog):
     order = await place_order(client, bot_h, catalog.p5.id)
     await claim(client, bot_h, order["order_number"], "REJECTME01")
     await ingest(client, device_h, "REJECTME01", "4.00")
@@ -149,16 +155,19 @@ async def test_reject_releases_evidence_and_lets_customer_retry(client, bot_h, d
 
     r = await client.post(f"{API}/admin/payments/{payment['id']}/reject", json={"reason": "Wrong amount"}, headers=admin_h)
     assert r.status_code == 200 and r.json()["status"] == "rejected"
-    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "pending_payment"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "cancelled"
 
     txs = (await client.get(f"{API}/admin/bank-transactions", params={"status": "unmatched"}, headers=admin_h)).json()
     assert [t["reference"] for t in txs] == ["REJECTME01"]  # evidence freed
     assert (await client.post(f"{API}/admin/payments/{payment['id']}/reject", json={"reason": "again"}, headers=admin_h)).status_code == 409
-    assert (await claim(client, bot_h, order["order_number"], "SECONDTRY1")).status_code == 201
+
+    # The rejected order cannot accept another claim.
+    assert (await claim(client, bot_h, order["order_number"], "SECONDTRY1")).status_code == 409
+
     await db.refresh(catalog.p5)
     assert catalog.p5.stock_quantity == 1000
-    assert catalog.p5.reserved_quantity == 1
-    assert catalog.p5.available_quantity == 999
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 1000
 
 
 async def test_deleted_unmatched_transaction_cannot_auto_verify_a_claim(
@@ -484,7 +493,6 @@ async def test_late_payment_approval_commits_inventory_when_stock_is_available(
     client, bot_h, super_h, db, catalog
 ):
     order = await place_order(client, bot_h, catalog.p5.id)
-    await claim(client, bot_h, order["order_number"], "LATEPAY0001")
 
     await db.execute(
         update(Order)
@@ -495,6 +503,9 @@ async def test_late_payment_approval_commits_inventory_when_stock_is_available(
 
     expired = await get_order(client, bot_h, order["order_number"])
     assert expired["status"] == "expired"
+
+    # A customer may still submit a late claim, but it requires admin review.
+    await claim(client, bot_h, order["order_number"], "LATEPAY0001")
 
     [payment] = await pending_review(client, super_h, status="pending")
     r = await client.post(
@@ -525,7 +536,6 @@ async def test_late_payment_approval_is_blocked_when_stock_is_exhausted(
     assert r.status_code == 200
 
     late_order = await place_order(client, bot_h, catalog.p5.id)
-    await claim(client, bot_h, late_order["order_number"], "LATEPAY0002")
 
     await db.execute(
         update(Order)
@@ -536,6 +546,9 @@ async def test_late_payment_approval_is_blocked_when_stock_is_exhausted(
 
     expired = await get_order(client, bot_h, late_order["order_number"])
     assert expired["status"] == "expired"
+
+    # Submit the claim after expiration so it enters the late-payment review path.
+    await claim(client, bot_h, late_order["order_number"], "LATEPAY0002")
 
     [payment] = await pending_review(client, super_h, status="pending")
 
@@ -559,6 +572,260 @@ async def test_late_payment_approval_is_blocked_when_stock_is_exhausted(
 
     [still_pending] = await pending_review(client, super_h, status="pending")
     assert still_pending["id"] == payment["id"]
+
+
+
+
+async def _create_discounted_order_for_late_payment(
+    client, bot_h, db, catalog, campaign_name
+):
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    assert customer is not None
+
+    now = datetime.now(timezone.utc)
+    campaign = RewardCampaign(
+        name=campaign_name,
+        campaign_type=CampaignType.DISCOUNT,
+        reward_type=RewardType.FIXED_AMOUNT,
+        reward_value=Decimal("2.00"),
+        reward_cost=Decimal("2.00"),
+        currency="ETB",
+        minimum_paid_orders=0,
+        referrals_required=3,
+        budget_limit=Decimal("2.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=30),
+        is_active=True,
+    )
+    db.add(campaign)
+    await db.flush()
+
+    reward_claim, reward_code = await create_customer_claim(
+        db, campaign.id, customer.id
+    )
+    await db.commit()
+
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(catalog.p5.id),
+                "quantity": 1,
+                "customer_input": {"phone_number": "0911000000"},
+            }],
+            "reward_code": reward_code,
+        },
+    )
+    assert response.status_code == 201, response.text
+    order = response.json()
+    assert Decimal(str(order["discount_amount"])) == Decimal("2.00")
+    assert Decimal(str(order["total_amount"])) == Decimal("3.00")
+
+    await db.refresh(reward_claim)
+    assert reward_claim.order_id is not None
+    assert reward_claim.status == RewardClaimStatus.RESERVED
+    return campaign, reward_claim, order
+
+
+async def _expire_discounted_order(client, bot_h, db, order):
+    await db.execute(
+        update(Order)
+        .where(Order.order_number == order["order_number"])
+        .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+    )
+    await db.commit()
+
+    expired = await get_order(client, bot_h, order["order_number"])
+    assert expired["status"] == "expired"
+    return expired
+
+
+async def test_expiring_discounted_order_releases_reward_budget(
+    client, bot_h, db, catalog
+):
+    campaign, reward_claim, order = await _create_discounted_order_for_late_payment(
+        client, bot_h, db, catalog, "Late expiry release test"
+    )
+
+    await _expire_discounted_order(client, bot_h, db, order)
+
+    await db.refresh(campaign)
+    await db.refresh(reward_claim)
+    assert reward_claim.status == RewardClaimStatus.CANCELLED
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("0.00")
+
+    release = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key
+            == f"claim:{reward_claim.id}:release"
+        )
+    )
+    assert release is not None
+    assert release.transaction_type == RewardTransactionType.RELEASE
+    assert release.amount == Decimal("2.00")
+    assert str(release.order_id) == order["id"]
+
+
+async def test_late_payment_approval_restores_and_spends_discount_reservation(
+    client, bot_h, super_h, db, catalog
+):
+    campaign, reward_claim, order = await _create_discounted_order_for_late_payment(
+        client, bot_h, db, catalog, "Late approval discount test"
+    )
+
+    await _expire_discounted_order(client, bot_h, db, order)
+    await db.refresh(campaign)
+    await db.refresh(reward_claim)
+    assert reward_claim.status == RewardClaimStatus.CANCELLED
+    assert campaign.reserved_budget == Decimal("0.00")
+
+    await claim(client, bot_h, order["order_number"], "LATE-DISCOUNT-01")
+    [payment] = await pending_review(client, super_h, status="pending")
+
+    response = await client.post(
+        f"{API}/admin/payments/{payment['id']}/approve",
+        json={"note": "Confirmed late payment"},
+        headers=super_h,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "verified"
+
+    await db.refresh(campaign)
+    await db.refresh(reward_claim)
+    assert reward_claim.status == RewardClaimStatus.LATE_REDEEMED
+    assert reward_claim.actual_cost == Decimal("2.00")
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("2.00")
+
+    late_prefix = f"claim:{reward_claim.id}:late:{payment['id']}"
+    late_reserve = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key == f"{late_prefix}:reserve"
+        )
+    )
+    late_spend = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key == f"{late_prefix}:spend"
+        )
+    )
+    original_release = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key
+            == f"claim:{reward_claim.id}:release"
+        )
+    )
+
+    assert original_release is not None
+    assert late_reserve is not None
+    assert late_spend is not None
+    assert late_reserve.transaction_type == RewardTransactionType.RESERVE
+    assert late_spend.transaction_type == RewardTransactionType.SPEND
+    assert late_reserve.amount == Decimal("2.00")
+    assert late_spend.amount == Decimal("2.00")
+
+    # The normal-order ledger key must not be used for a late redemption.
+    normal_spend = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key
+            == f"claim:{reward_claim.id}:spend"
+        )
+    )
+    assert normal_spend is None
+
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 999
+    assert catalog.p5.reserved_quantity == 0
+
+
+async def test_late_payment_approval_rolls_back_when_reward_budget_is_unavailable(
+    client, bot_h, super_h, db, catalog
+):
+    campaign, reward_claim, order = await _create_discounted_order_for_late_payment(
+        client, bot_h, db, catalog, "Late approval exhausted budget test"
+    )
+
+    await _expire_discounted_order(client, bot_h, db, order)
+
+    # Another campaign expense consumes the budget released at expiry.
+    campaign.budget_limit = Decimal("0.00")
+    await db.commit()
+
+    await claim(client, bot_h, order["order_number"], "LATE-DISCOUNT-02")
+    [payment] = await pending_review(client, super_h, status="pending")
+
+    response = await client.post(
+        f"{API}/admin/payments/{payment['id']}/approve",
+        json={"note": "Confirmed late payment"},
+        headers=super_h,
+    )
+    assert response.status_code == 409, response.text
+
+    await db.refresh(campaign)
+    await db.refresh(reward_claim)
+    assert campaign.budget_limit == Decimal("0.00")
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("0.00")
+    assert reward_claim.status == RewardClaimStatus.CANCELLED
+
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "expired"
+    [still_pending] = await pending_review(client, super_h, status="pending")
+    assert still_pending["id"] == payment["id"]
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 1000
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 1000
+
+    late_reserve = await db.scalar(
+        select(RewardTransaction).where(
+            RewardTransaction.idempotency_key
+            == f"claim:{reward_claim.id}:late:{payment['id']}:reserve"
+        )
+    )
+    assert late_reserve is None
+
+
+async def test_rejecting_late_discounted_payment_does_not_release_budget_twice(
+    client, bot_h, admin_h, super_h, db, catalog
+):
+    campaign, reward_claim, order = await _create_discounted_order_for_late_payment(
+        client, bot_h, db, catalog, "Late rejection discount test"
+    )
+
+    await _expire_discounted_order(client, bot_h, db, order)
+    await claim(client, bot_h, order["order_number"], "LATE-DISCOUNT-03")
+    [payment] = await pending_review(client, super_h, status="pending")
+
+    response = await client.post(
+        f"{API}/admin/payments/{payment['id']}/reject",
+        json={"reason": "Late payment could not be confirmed"},
+        headers=admin_h,
+    )
+    assert response.status_code == 200, response.text
+
+    await db.refresh(campaign)
+    await db.refresh(reward_claim)
+    assert reward_claim.status == RewardClaimStatus.CANCELLED
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("0.00")
+
+    releases = list((await db.scalars(
+        select(RewardTransaction).where(
+            RewardTransaction.claim_id == reward_claim.id,
+            RewardTransaction.transaction_type == RewardTransactionType.RELEASE,
+        )
+    )).all())
+    assert len(releases) == 1
+    assert releases[0].idempotency_key == f"claim:{reward_claim.id}:release"
+    assert releases[0].amount == Decimal("2.00")
 
 
 # ------------------------------------------------------------- CBE receipt safeguards
@@ -689,3 +956,88 @@ async def test_cross_method_transaction_approval_requires_super_admin_override(
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "verified"
     assert response.json()["verification_method"] == "override"
+
+async def test_rejecting_discounted_order_releases_reward_reservation(
+    client, bot_h, device_h, admin_h, super_h, db, catalog
+):
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    assert customer is not None
+
+    now = datetime.now(timezone.utc)
+    campaign = RewardCampaign(
+        name="Payment rejection discount test",
+        campaign_type=CampaignType.DISCOUNT,
+        reward_type=RewardType.FIXED_AMOUNT,
+        reward_value=Decimal("2.00"),
+        reward_cost=Decimal("2.00"),
+        currency="ETB",
+        minimum_paid_orders=0,
+        referrals_required=3,
+        budget_limit=Decimal("100.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=30),
+        is_active=True,
+    )
+    db.add(campaign)
+    await db.flush()
+
+    reward_claim, reward_code = await create_customer_claim(
+        db, campaign.id, customer.id
+    )
+    await db.commit()
+    await db.refresh(campaign)
+    assert campaign.reserved_budget == Decimal("2.00")
+
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(catalog.p5.id),
+                "quantity": 1,
+                "customer_input": {"phone_number": "0911000000"},
+            }],
+            "reward_code": reward_code,
+        },
+    )
+    assert response.status_code == 201, response.text
+    order = response.json()
+    assert Decimal(str(order["discount_amount"])) == Decimal("2.00")
+    assert Decimal(str(order["total_amount"])) == Decimal("3.00")
+
+    await db.refresh(reward_claim)
+    assert reward_claim.order_id is not None
+    assert reward_claim.status == RewardClaimStatus.RESERVED
+
+    claim_response = await claim(
+        client, bot_h, order["order_number"], "DISCOUNTREJECT1"
+    )
+    assert claim_response.status_code == 201, claim_response.text
+
+    await ingest(client, device_h, "DISCOUNTREJECT1", "1.00")
+    [payment] = await pending_review(client, super_h)
+
+    rejection = await client.post(
+        f"{API}/admin/payments/{payment['id']}/reject",
+        json={"reason": "Incorrect payment amount"},
+        headers=admin_h,
+    )
+    assert rejection.status_code == 200, rejection.text
+    assert rejection.json()["status"] == "rejected"
+
+    await db.refresh(reward_claim)
+    await db.refresh(campaign)
+
+    assert reward_claim.status == RewardClaimStatus.CANCELLED
+    assert str(reward_claim.order_id) == order["id"]
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("0.00")
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == catalog.p5.stock_quantity

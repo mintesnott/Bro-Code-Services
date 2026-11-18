@@ -34,7 +34,14 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
                 order = await backend.order(number, entry.chat_id)
             except BackendError:
                 continue
-            status, payment_status = order["status"], None
+            status = order["status"]
+            payment_status = None
+            try:
+                payment = await backend.latest_payment(number, entry.chat_id)
+                payment_status = payment.get("status")
+            except BackendError as exc:
+                if exc.status != 404:
+                    continue
 
         # Payment-review alerts remain a separate broadcast to all configured admins.
         if payment_status == "needs_review":

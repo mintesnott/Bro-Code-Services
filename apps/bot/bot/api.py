@@ -131,6 +131,13 @@ class Backend:
     async def order(self, order_number: str, telegram_id: int) -> dict:
         return await self._request("GET", f"/bot/orders/{order_number}", params={"telegram_id": telegram_id})
 
+    async def latest_payment(self, order_number: str, telegram_id: int) -> dict:
+        return await self._request(
+            "GET",
+            f"/bot/orders/{order_number}/payment",
+            params={"telegram_id": telegram_id},
+        )
+
     async def my_orders(self, telegram_id: int) -> list[dict]:
         return await self._request("GET", "/bot/orders", params={"telegram_id": telegram_id})
 

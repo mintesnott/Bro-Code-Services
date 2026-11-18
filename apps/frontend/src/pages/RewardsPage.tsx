@@ -272,24 +272,20 @@ export default function RewardsPage() {
   }, [token, tab, claimStatus, isSuperAdmin])
 
   useEffect(() => {
-    void loadData()
+    const timer = window.setTimeout(() => {
+      void loadData()
+    }, 0)
+
+    return () => window.clearTimeout(timer)
   }, [loadData, reload])
 
   useEffect(() => {
     if (tab !== 'transactions' || !token) return
     const term = customerSearch.trim()
 
-    if (term.length < 2) {
-      setCustomers([])
-      setCustomerSearchLoading(false)
-      setCustomerSearchError('')
-      return
-    }
+    if (term.length < 2) return
 
     let active = true
-    setCustomers([])
-    setCustomerSearchLoading(true)
-    setCustomerSearchError('')
 
     const timer = window.setTimeout(async () => {
       try {
@@ -765,7 +761,19 @@ export default function RewardsPage() {
           <section className="rounded-xl border border-slate-200 bg-white p-5">
             <h3 className="font-bold text-brand-dark">Find customer</h3>
             <p className="mt-1 text-xs text-slate-500">Search by customer name, Telegram ID, username or phone number.</p>
-            <input value={customerSearch} onChange={(event) => { setCustomerSearch(event.target.value); setSelectedCustomer(null) }} placeholder="Enter at least 2 characters..." className={inputClass} />
+            <input
+              value={customerSearch}
+              onChange={(event) => {
+                const value = event.target.value
+                setCustomerSearch(value)
+                setSelectedCustomer(null)
+                setCustomers([])
+                setCustomerSearchError('')
+                setCustomerSearchLoading(value.trim().length >= 2)
+              }}
+              placeholder="Enter at least 2 characters..."
+              className={inputClass}
+            />
             <div className="mt-3 space-y-2">
               {customerSearchLoading && (
                 <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700">

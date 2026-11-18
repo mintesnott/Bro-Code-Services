@@ -211,3 +211,48 @@ def test_run_once_delivers_outbox_when_customer_watchlist_is_empty():
 
     asyncio.run(scenario())
 
+
+
+def test_notifier_recovers_rejected_payment_after_active_window():
+    async def scenario():
+        from bot.events import state_key
+
+        class RecoveryBackend(FakeBackend):
+            def __init__(self):
+                super().__init__()
+                self.payment_lookups = []
+
+            async def active_orders(self):
+                return []
+
+            async def order(self, order_number, telegram_id):
+                return {"order_number": order_number, "status": "cancelled"}
+
+            async def latest_payment(self, order_number, telegram_id):
+                self.payment_lookups.append((order_number, telegram_id))
+                return {"status": "rejected"}
+
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(str(Path(folder) / "state.db"))
+            bot = FakeBot()
+            backend = RecoveryBackend()
+            settings = SimpleNamespace(ADMIN_IDS="9001")
+
+            await store.watch(
+                "BC-7K2M9XQ4",
+                455017456,
+                state_key("payment_submitted", "needs_review"),
+            )
+
+            await run_once(bot, backend, store, settings)
+
+            assert backend.payment_lookups == [
+                ("BC-7K2M9XQ4", 455017456)
+            ]
+            assert len(bot.messages) == 1
+            assert "payment" in bot.messages[0]["text"].lower()
+            assert "rejected" in bot.messages[0]["text"].lower()
+            assert "cancelled" in bot.messages[0]["text"].lower()
+            assert await store.watched() == {}
+
+    asyncio.run(scenario())

@@ -24,6 +24,7 @@ from app.services.payments import ingest_transaction
 from app.services.sms_parser import (
     KIND_FAILED, KIND_NOT_PAYMENT, KIND_PAYMENT, KIND_UNRECOGNIZED,
     account_tail, names_overlap, parse_sms,
+    KIND_OUTGOING_REVIEW,
 )
 
 _KIND_TO_STATUS = {
@@ -31,6 +32,7 @@ _KIND_TO_STATUS = {
     KIND_NOT_PAYMENT: MessageStatus.NOT_PAYMENT,
     KIND_UNRECOGNIZED: MessageStatus.UNRECOGNIZED,
     KIND_FAILED: MessageStatus.FAILED,
+    KIND_OUTGOING_REVIEW: MessageStatus.OUTGOING_REVIEW,
 }
 
 
@@ -49,7 +51,11 @@ def _allowed_senders() -> set[str]:
 
 def _stored_body(status: MessageStatus, body: str) -> str | None:
     """Keep only what an admin may need, and as little personal data as possible."""
-    if status in (MessageStatus.PAYMENT, MessageStatus.FAILED):
+    if status in (
+        MessageStatus.PAYMENT,
+        MessageStatus.FAILED,
+        MessageStatus.OUTGOING_REVIEW,
+    ):
         return body
     if status == MessageStatus.UNRECOGNIZED:
         return re.sub(r"\d{4,}", "[#]", body)  # redact OTP codes and long numbers

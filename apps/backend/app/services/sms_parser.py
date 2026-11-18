@@ -19,7 +19,8 @@ EAT = timezone(timedelta(hours=3))  # Ethiopia: UTC+3, no daylight saving
 KIND_PAYMENT = "payment"            # a clearly recognised incoming credit
 KIND_NOT_PAYMENT = "not_payment"    # a known provider's message that is not an incoming credit
 KIND_UNRECOGNIZED = "unrecognized"  # not from a provider we know
-KIND_FAILED = "failed"              # looks like an incoming credit but could not be read safely
+KIND_FAILED = "failed"
+KIND_OUTGOING_REVIEW = "outgoing_review"  # recognized outgoing debit; requires human review
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,13 @@ def _synthetic_reference(text: str) -> str:
 
 
 # ---------------------------------------------------------------- CBE (bank transfer)
+_CBE_BANK_OUTGOING_DEBIT = re.compile(
+    r"\bA\s+debit\s+transaction\s+of\s+ETB\s*"
+    r"(?P<amount>[\d,]+(?:\.\d+)?)\s+"
+    r"has\s+occurred\s+on\s+your\s+account\b",
+    re.IGNORECASE,
+)
+
 _CBE_BANK_RECEIVED = re.compile(
     r"received\s+ETB\s*(?P<amount>[\d,]+(?:\.\d+)?)\s+from\s+account\s+(?P<account>\S+)\s*"
     r"\((?P<name>.+?)\)\s*to\s+your\s+account",
@@ -122,6 +130,19 @@ _CBE_RECEIPT_LINK = re.compile(r"https?://[\w.-]*cbe\.com\.et/[^\s]+", re.IGNORE
 
 
 def _parse_cbe_bank(text: str) -> ParseResult:
+    outgoing = _CBE_BANK_OUTGOING_DEBIT.search(text)
+    if outgoing:
+        return ParseResult(
+            KIND_OUTGOING_REVIEW,
+            "cbe_bank",
+            detail=(
+                "CBE Mobile Banking debit notification. "
+                "The sender's debit alone does not confirm that the "
+                "CBE Birr recipient was credited. Verify the receiver's "
+                "CBE Birr credit notification and the customer's payment claim."
+            ),
+        )
+
     match = _CBE_BANK_RECEIVED.search(text)
     if not match:
         if _looks_like_credit(text):

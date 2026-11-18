@@ -14,6 +14,7 @@ class MessageStatus(str, enum.Enum):
     NOT_PAYMENT = "not_payment"    # retained for historical records; new non-payments are not stored
     UNRECOGNIZED = "unrecognized"  # sender/format unknown
     FAILED = "failed"              # looked like a credit but could not be read safely: needs a human
+    OUTGOING_REVIEW = "outgoing_review"
 
 
 class DeviceMessage(UUIDPKMixin, TimestampMixin, Base):

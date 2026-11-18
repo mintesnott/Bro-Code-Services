@@ -368,6 +368,49 @@ async def test_cbe_bank_with_ambiguous_receiving_accounts_requires_review(
     assert "multiple accounts" in transactions[0]["admin_note"]
 
 
+
+async def test_cbe_mobile_banking_debit_is_stored_for_review_without_transaction(
+    client, device_h, super_h
+):
+    message = (
+        "Dear Test Sender A debit transaction of ETB 5.00 has occurred "
+        "on your account 1**8219. Service charge of ETB 0.00 and VAT(15%) "
+        "of ETB 0.00 and Disaster Recovery(5%) of 0.00 with total of "
+        "ETB 5.00. Your current balance is ETB 125,816.54. "
+        "Thanks for Banking with CBE. "
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL"
+    )
+
+    response = await sms(client, device_h, message, sender="CBE")
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "outgoing_review"
+    assert result["message_id"] is not None
+    assert result["transaction_id"] is None
+
+    messages = (
+        await client.get(
+            f"{API}/admin/device-messages",
+            params={"status": "outgoing_review"},
+            headers=super_h,
+        )
+    ).json()
+
+    assert len(messages) == 1
+    assert messages[0]["status"] == "outgoing_review"
+    assert messages[0]["body"] == message
+    assert messages[0]["bank_transaction_id"] is None
+    assert "does not confirm" in messages[0]["detail"]
+
+    transactions = (
+        await client.get(
+            f"{API}/admin/bank-transactions",
+            headers=super_h,
+        )
+    ).json()
+    assert transactions == []
+
 # ------------------------------------------------------------- what is NOT a payment
 async def test_airtime_recharge_is_ignored_and_not_stored(client, device_h, super_h):
     first = await sms(client, device_h, S.telebirr_recharge(), sender="127")
@@ -513,3 +556,57 @@ async def test_claim_identification_rules(client, bot_h, catalog):
     assert (await claim(client, bot_h, n, method="bank_transfer", payer_account="7537")).status_code == 422
     assert (await claim(client, bot_h, n, method="bank_transfer", payer_name="Abebe Tesfaye")).status_code == 422
     assert (await claim(client, bot_h, n, method="bank_transfer", payer_account="12", payer_name="Abebe")).status_code == 422
+
+async def test_deleting_unmatched_transaction_preserves_original_sms(
+    client, device_h, super_h
+):
+    body = S.cbe_birr(amount="5.00", txn="DELETE-SMS-TEST-01")
+
+    # Ingest the SMS and confirm it creates an unmatched transaction.
+    response = await sms(client, device_h, body, sender="CBEBirr")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "payment"
+    assert result["transaction_status"] == "unmatched"
+
+    transaction_id = result["transaction_id"]
+    message_id = result["message_id"]
+
+    # Confirm the original SMS is stored and linked to the transaction.
+    messages = (
+        await client.get(
+            f"{API}/admin/device-messages",
+            headers=super_h,
+        )
+    ).json()
+    message = next(item for item in messages if item["id"] == message_id)
+    assert message["body"] == body
+    assert message["bank_transaction_id"] == transaction_id
+
+    # Permanently delete the unmatched transaction.
+    deleted = await client.post(
+        f"{API}/admin/bank-transactions/{transaction_id}/ignore",
+        json={"reason": "Test permanent deletion"},
+        headers=super_h,
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    # The original SMS must survive, with its transaction link cleared.
+    messages = (
+        await client.get(
+            f"{API}/admin/device-messages",
+            headers=super_h,
+        )
+    ).json()
+    message = next(item for item in messages if item["id"] == message_id)
+    assert message["body"] == body
+    assert message["bank_transaction_id"] is None
+
+    # The transaction itself must no longer exist.
+    transactions = (
+        await client.get(
+            f"{API}/admin/bank-transactions",
+            headers=super_h,
+        )
+    ).json()
+    assert all(item["id"] != transaction_id for item in transactions)

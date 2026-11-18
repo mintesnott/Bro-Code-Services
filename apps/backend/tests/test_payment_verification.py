@@ -161,19 +161,41 @@ async def test_reject_releases_evidence_and_lets_customer_retry(client, bot_h, d
     assert catalog.p5.available_quantity == 999
 
 
-async def test_ignored_transaction_cannot_auto_verify_a_claim(client, bot_h, device_h, admin_h, super_h, catalog):
+async def test_deleted_unmatched_transaction_cannot_auto_verify_a_claim(
+    client, bot_h, device_h, admin_h, super_h, catalog, db
+):
     r = await ingest(client, device_h, "IGNOREME01", "5.00")
     tx_id = r.json()["transaction_id"]
     url = f"{API}/admin/bank-transactions/{tx_id}/ignore"
-    r = await client.post(url, json={"reason": "Unrelated deposit"}, headers=super_h)
-    assert r.status_code == 200 and r.json()["status"] == "ignored"
-    assert (await client.post(url, json={"reason": "again"}, headers=super_h)).status_code == 409
 
+    # Only Super Admin may permanently delete an unmatched transaction.
+    assert (
+        await client.post(
+            url, json={"reason": "Unrelated deposit"}, headers=admin_h
+        )
+    ).status_code == 403
+
+    r = await client.post(
+        url, json={"reason": "Unrelated deposit"}, headers=super_h
+    )
+    assert r.status_code == 200
+    assert r.json()["message"] == "Bank transaction permanently deleted"
+
+    # The transaction row is gone; repeating the deletion returns 404.
+    assert await db.scalar(
+        select(BankTransaction.id).where(
+            BankTransaction.reference == "IGNOREME01"
+        )
+    ) is None
+    assert (
+        await client.post(url, json={"reason": "again"}, headers=super_h)
+    ).status_code == 404
+
+    # Without the transaction, a later claim remains pending for verification.
     order = await place_order(client, bot_h, catalog.p5.id)
     r = await claim(client, bot_h, order["order_number"], "IGNOREME01")
-    assert r.json()["payment"]["status"] == "needs_review"
-    [payment] = await pending_review(client, super_h)
-    assert "dismissed" in payment["review_reason"]
+    assert r.json()["payment"]["status"] == "pending"
+    assert r.json()["payment"]["status"] != "verified"
 
 
 async def test_override_without_evidence_is_super_admin_only_and_needs_a_note(client, bot_h, admin_h, super_h, db, catalog):

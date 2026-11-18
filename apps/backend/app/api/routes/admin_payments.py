@@ -204,7 +204,7 @@ async def reject(
     return await reject_payment(db, payment_id, admin, payload.reason)
 
 
-@router.post("/bank-transactions/{tx_id}/ignore", response_model=BankTransactionOut)
+@router.post("/bank-transactions/{tx_id}/ignore")
 async def ignore_transaction(
     tx_id: uuid.UUID,
     payload: ReasonIn,
@@ -212,7 +212,7 @@ async def ignore_transaction(
     db: DbSession,
 ):
     if admin.role != "super_admin":
-        raise HTTPException(403, "Only Super Admins can dismiss global bank transactions")
+        raise HTTPException(403, "Only Super Admins can delete unmatched bank transactions")
 
     tx = await lock_row(db, BankTransaction, tx_id)
     if tx is None:
@@ -221,11 +221,15 @@ async def ignore_transaction(
     if tx.status != BankTransactionStatus.UNMATCHED:
         raise HTTPException(
             409,
-            f"Only unmatched transactions can be dismissed (this one is {tx.status.value})",
+            f"Only unmatched transactions can be deleted (this one is {tx.status.value})",
         )
 
-    tx.status = BankTransactionStatus.IGNORED
-    tx.admin_note = payload.reason
+    if tx.payment_id is not None:
+        raise HTTPException(
+            409,
+            "A transaction linked to a payment cannot be deleted",
+        )
+
+    await db.delete(tx)
     await db.commit()
-    await db.refresh(tx)
-    return tx
+    return {"message": "Bank transaction permanently deleted"}

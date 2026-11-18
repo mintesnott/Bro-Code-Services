@@ -28,6 +28,34 @@ def test_cbe_bank_without_receipt_link_gets_a_stable_synthetic_reference():
     assert a.payment.reference.startswith("MSG-") and a.payment.reference == b.payment.reference
 
 
+
+def test_cbe_mobile_banking_outgoing_debit_requires_admin_review():
+    from app.services.sms_parser import KIND_OUTGOING_REVIEW
+
+    message = (
+        "Dear Test Sender A debit transaction of ETB 5.00 has occurred "
+        "on your account 1**8219. Service charge of ETB 0.00 and VAT(15%) "
+        "of ETB 0.00 and Disaster Recovery(5%) of 0.00 with total of "
+        "ETB 5.00. Your current balance is ETB 125,816.54. "
+        "Thanks for Banking with CBE. "
+        "https://mbreciept.cbe.com.et/v2-aBcD1234eFgH5678iJkL"
+    )
+
+    result = parse_sms("CBE", message)
+
+    assert result.kind == KIND_OUTGOING_REVIEW
+    assert result.provider == "cbe_bank"
+    assert result.payment is None
+    assert "does not confirm" in result.detail
+
+
+def test_unrelated_cbe_transfer_notification_remains_not_payment():
+    message = (
+        "Dear Test Owner You have transfered ETB 100.00 "
+        "to account 1**1111. Thanks for Banking with CBE."
+    )
+    assert parse_sms("CBE", message).kind == KIND_NOT_PAYMENT
+
 def test_cbe_bank_message_that_is_not_a_credit():
     r = parse_sms("CBE", "Dear Test Owner You have transfered ETB 100.00 to account 1**1111. Thanks for Banking with CBE.")
     assert r.kind == KIND_NOT_PAYMENT

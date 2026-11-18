@@ -60,6 +60,19 @@ interface BankTransaction {
   created_at: string
 }
 
+interface DeviceMessage {
+  id: string
+  device_id: string
+  sender: string | null
+  body: string | null
+  received_at: string
+  status: string
+  provider: string | null
+  detail: string | null
+  bank_transaction_id: string | null
+  created_at: string
+}
+
 const paymentStatuses: PaymentStatus[] = [
   'pending',
   'needs_review',
@@ -133,7 +146,8 @@ export default function PaymentsPage() {
 
   const [payments, setPayments] = useState<Payment[]>([])
   const [transactions, setTransactions] = useState<BankTransaction[]>([])
-  const [activeTab, setActiveTab] = useState<'payments' | 'transactions'>('payments')
+  const [deviceMessages, setDeviceMessages] = useState<DeviceMessage[]>([])
+  const [activeTab, setActiveTab] = useState<'payments' | 'transactions' | 'sms-review'>('payments')
 
   const [status, setStatus] = useState<'all' | PaymentStatus>('all')
   const [method, setMethod] = useState<'all' | PaymentMethod>('all')
@@ -141,8 +155,10 @@ export default function PaymentsPage() {
 
   const [loading, setLoading] = useState(true)
   const [transactionsLoading, setTransactionsLoading] = useState(false)
+  const [deviceMessagesLoading, setDeviceMessagesLoading] = useState(false)
   const [error, setError] = useState('')
   const [transactionError, setTransactionError] = useState('')
+  const [deviceMessagesError, setDeviceMessagesError] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
 
   const [selected, setSelected] = useState<Payment | null>(null)
@@ -219,6 +235,41 @@ export default function PaymentsPage() {
     }
 
     void loadTransactions()
+
+    return () => {
+      active = false
+    }
+  }, [token, isSuperAdmin, reloadKey])
+
+  useEffect(() => {
+    if (!token || !isSuperAdmin) return
+
+    const accessToken = token
+    let active = true
+
+    async function loadDeviceMessages() {
+      setDeviceMessagesLoading(true)
+      setDeviceMessagesError('')
+
+      try {
+        const result = await apiRequest<DeviceMessage[]>(
+          '/admin/device-messages?status=outgoing_review&limit=200',
+          {},
+          accessToken,
+        )
+        if (active) setDeviceMessages(result)
+      } catch (err) {
+        if (active) {
+          setDeviceMessagesError(
+            err instanceof Error ? err.message : 'Unable to load SMS review messages.',
+          )
+        }
+      } finally {
+        if (active) setDeviceMessagesLoading(false)
+      }
+    }
+
+    void loadDeviceMessages()
 
     return () => {
       active = false
@@ -416,6 +467,18 @@ export default function PaymentsPage() {
               </span>
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('sms-review')}
+            className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeTab === 'sms-review' ? 'border-brand text-brand-dark' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+          >
+            SMS review
+            {deviceMessages.length > 0 && (
+              <span className="ml-2 rounded-full bg-orange-100 px-2 py-0.5 text-[10px] text-orange-800">
+                {deviceMessages.length}
+              </span>
+            )}
+          </button>
         </div>
       )}
 
@@ -602,6 +665,71 @@ export default function PaymentsPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {activeTab === 'sms-review' && isSuperAdmin && (
+        <div className="space-y-3">
+          <div className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900">
+            These are CBE Mobile Banking debit notifications. A sender's debit does not prove
+            that the intended CBE Birr account received the money. Do not approve a payment
+            based on this SMS alone. Verify the receiver's CBE Birr credit notification and
+            the customer's payment claim before making a decision.
+          </div>
+
+          {deviceMessagesError && (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              {deviceMessagesError}
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {deviceMessagesLoading ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                Loading SMS review messages...
+              </div>
+            ) : deviceMessages.length === 0 ? (
+              <div className="p-10">
+                <EmptyState message="There are no CBE Mobile Banking debit messages awaiting review." />
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {deviceMessages.map((message) => (
+                  <article key={message.id} className="space-y-3 p-5">
+                    <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                      <div>
+                        <p className="font-semibold text-brand-dark">
+                          {message.provider ? label(message.provider) : 'Unknown provider'}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Sender: {message.sender || 'Unknown'} · Received: {dateTime(message.received_at)}
+                        </p>
+                      </div>
+                      <span className="inline-flex w-fit rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-800">
+                        Admin review required
+                      </span>
+                    </div>
+
+                    {message.detail && (
+                      <p className="text-sm text-slate-700">{message.detail}</p>
+                    )}
+
+                    <details className="rounded-lg border border-slate-200 bg-slate-50">
+                      <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-brand-dark">
+                        View original SMS
+                      </summary>
+                      <pre className="whitespace-pre-wrap break-words border-t border-slate-200 p-3 text-xs leading-relaxed text-slate-700">
+                        {message.body || 'Original SMS body is unavailable.'}
+                      </pre>
+                    </details>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+          <p className="text-xs text-slate-500">
+            Showing up to 200 outgoing debit messages. Use the page refresh button to reload this list.
+          </p>
         </div>
       )}
 

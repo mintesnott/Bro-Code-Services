@@ -205,7 +205,9 @@ async def get_admin_report(
 
     # Customers are counted uniquely, not once per order.
     total_customers = await db.scalar(
-        select(func.count(func.distinct(Order.customer_id))).where(scoped_order)
+        select(func.count(func.distinct(Order.customer_id))).where(
+            *period_order_filters
+        )
     ) or 0
 
     new_customers = await db.scalar(

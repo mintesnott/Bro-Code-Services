@@ -181,7 +181,7 @@ export default function ReportsPage() {
     {data && !loading && !error && <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <Metric label="Orders" value={number(data.summary.orders)} detail="Created during this period" accent="bg-blue-600" />
-        <Metric label="Customers with orders" value={number(data.summary.total_customers)} detail="Unique customers across all time" accent="bg-indigo-500" />
+        <Metric label="Customers with orders" value={number(data.summary.total_customers)} detail="Unique customers who ordered during this period" accent="bg-indigo-500" />
         <Metric label="New customers" value={number(data.summary.new_customers)} detail="Joined during this period and have orders" accent="bg-emerald-500" />
       </div>
 

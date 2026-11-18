@@ -67,6 +67,29 @@ def test_cbe_bank_credit_in_an_unknown_layout_is_failed_not_guessed():
 
 
 # ---------------------------------------------------------------- CBE Birr
+def test_cbe_birr_credited_notification_without_sender_phone():
+    message = (
+        "Dear MINTESNOT, your CBE Birr account has been credited with "
+        "5.00Br. from Bezawit Sebsbe Wolde on 18/11/26 23:54,"
+        "Txn ID DKI91VSM7O1. Your balance is 3,513.24Br. Thank you!"
+    )
+
+    result = parse_sms("CBE Birr", message)
+
+    assert result.kind == KIND_PAYMENT
+    assert result.provider == "cbe_birr"
+
+    payment = result.payment
+    assert payment is not None
+    assert payment.method == "cbe_birr"
+    assert payment.amount == Decimal("5.00")
+    assert payment.currency == "ETB"
+    assert payment.reference == "DKI91VSM7O1"
+    assert payment.sender_name == "Bezawit Sebsbe Wolde"
+    assert payment.sender_phone is None
+    assert payment.occurred_at == datetime(2026, 11, 18, 23, 54, tzinfo=EAT)
+
+
 def test_cbe_birr_received():
     r = parse_sms("CBEBirr", S.cbe_birr(amount="1,600.00", txn="DJK12AB345C", name="abebe kebede tesfaye", phone="0911000001"))
     assert r.kind == KIND_PAYMENT and r.provider == "cbe_birr"

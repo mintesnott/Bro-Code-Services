@@ -180,16 +180,58 @@ _CBE_BIRR_RECEIVED = re.compile(
 )
 
 
+
+
+# Newer CBE Birr notification:
+# "Your CBE Birr account has been credited with 5.00Br.
+#  from Sender Name on 18/11/26 23:54,Txn ID ABC123"
+# This format does not include the sender's phone number.
+_CBE_BIRR_CREDITED = re.compile(
+    r"\byour\s+CBE\s+Birr\s+account\s+has\s+been\s+credited\s+with\s+"
+    r"(?P<amount>[\d,]+(?:\.\d+)?)\s*Br\.?\s+from\s+"
+    r"(?P<name>.+?)\s+on\s+"
+    r"(?P<date>\d{2}/\d{2}/\d{2,4})\s+"
+    r"(?P<time>\d{2}:\d{2}(?::\d{2})?)\s*,?\s*"
+    r"Txn\s*ID\s+(?P<txn>[A-Za-z0-9]+)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
 def _parse_cbe_birr(text: str) -> ParseResult:
+    # Existing format: "You received ... from PHONE - NAME ..."
     match = _CBE_BIRR_RECEIVED.search(text)
+    sender_phone = None
+
+    # Newer format: "account has been credited with ... from NAME ..."
     if not match:
-        if _looks_like_credit(text):
-            return ParseResult(KIND_FAILED, "cbe_birr", detail="Looks like an incoming CBE Birr credit but the format was not recognised")
-        return ParseResult(KIND_NOT_PAYMENT, "cbe_birr", detail="CBE Birr message that is not an incoming credit")
+        match = _CBE_BIRR_CREDITED.search(text)
+
+    if not match:
+        if _looks_like_credit(text) or re.search(
+            r"\bcredited\s+with\b", text, re.IGNORECASE
+        ):
+            return ParseResult(
+                KIND_FAILED,
+                "cbe_birr",
+                detail="Looks like an incoming CBE Birr credit but the format was not recognised",
+            )
+
+        return ParseResult(
+            KIND_NOT_PAYMENT,
+            "cbe_birr",
+            detail="CBE Birr message that is not an incoming credit",
+        )
 
     amount = _money(match["amount"])
+
     if amount is None or amount <= 0:
-        return ParseResult(KIND_FAILED, "cbe_birr", detail="Could not read the amount")
+        return ParseResult(
+            KIND_FAILED,
+            "cbe_birr",
+            detail="Could not read the amount",
+        )
+
+    if "phone" in match.groupdict():
+        sender_phone = re.sub(r"\s+", "", match["phone"])
 
     return ParseResult(
         KIND_PAYMENT,
@@ -200,7 +242,7 @@ def _parse_cbe_birr(text: str) -> ParseResult:
             currency="ETB",
             reference=normalize_reference(match["txn"]),
             sender_name=_clean(match["name"]),
-            sender_phone=re.sub(r"\s+", "", match["phone"]),
+            sender_phone=sender_phone,
             occurred_at=_eat_datetime(match["date"], match["time"]),
         ),
     )

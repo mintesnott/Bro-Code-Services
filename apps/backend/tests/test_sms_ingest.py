@@ -369,6 +369,96 @@ async def test_cbe_bank_with_ambiguous_receiving_accounts_requires_review(
 
 
 
+async def test_actual_cbe_birr_credit_sms_creates_one_transaction(
+    client, device_h, super_h
+):
+    message = (
+        "Dear MINTESNOT, your CBE Birr account has been credited with "
+        "5.00Br. from Bezawit Sebsbe Wolde on 18/11/26 23:54,"
+        "Txn ID DKI91VSM7O1. Your balance is 3,513.24Br. Thank you!"
+    )
+    received_at = "2026-11-19T00:10:00+03:00"
+
+    # First delivery must create a payment and transaction.
+    first_response = await sms(
+        client,
+        device_h,
+        message,
+        sender="CBE Birr",
+        received_at=received_at,
+    )
+
+    assert first_response.status_code == 200, first_response.text
+    first = first_response.json()
+
+    assert first["status"] == "payment"
+    assert first["duplicate"] is False
+    assert first["message_id"] is not None
+    assert first["transaction_id"] is not None
+
+    transaction_id = first["transaction_id"]
+
+    # Re-delivering the exact same SMS must not create another transaction.
+    second_response = await sms(
+        client,
+        device_h,
+        message,
+        sender="CBE Birr",
+        received_at=received_at,
+    )
+
+    assert second_response.status_code == 200, second_response.text
+    second = second_response.json()
+
+    assert second["status"] == "payment"
+    assert second["duplicate"] is True
+    assert second["transaction_id"] == transaction_id
+
+    # Verify that exactly one transaction exists.
+    transactions_response = await client.get(
+        f"{API}/admin/bank-transactions",
+        headers=super_h,
+    )
+
+    assert transactions_response.status_code == 200
+    transactions = transactions_response.json()
+
+    assert len(transactions) == 1
+
+    transaction = transactions[0]
+
+    assert transaction["id"] == transaction_id
+    assert transaction["method"] == "cbe_birr"
+    assert Decimal(str(transaction["amount"])) == Decimal("5.00")
+    assert transaction["reference"] == "DKI91VSM7O1"
+    assert transaction["sender_name"] == "Bezawit Sebsbe Wolde"
+    assert transaction["sender_phone"] is None
+    # API timestamps are serialized in UTC.
+    # 23:54 Ethiopia time (UTC+3) equals 20:54 UTC.
+    occurred_at = datetime.fromisoformat(
+        transaction["occurred_at"].replace("Z", "+00:00")
+    )
+    assert occurred_at == datetime(2026, 11, 18, 20, 54, tzinfo=timezone.utc)
+
+    # Verify the original SMS was stored and linked to the transaction.
+    messages_response = await client.get(
+        f"{API}/admin/device-messages",
+        headers=super_h,
+    )
+
+    assert messages_response.status_code == 200
+    messages = messages_response.json()
+
+    stored_message = next(
+        item for item in messages
+        if item["id"] == first["message_id"]
+    )
+
+    assert stored_message["status"] == "payment"
+    assert stored_message["body"] == message
+    assert stored_message["bank_transaction_id"] == transaction_id
+
+
 async def test_cbe_mobile_banking_debit_is_stored_for_review_without_transaction(
     client, device_h, super_h
 ):

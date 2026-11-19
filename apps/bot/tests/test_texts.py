@@ -52,10 +52,19 @@ def test_payment_instruction_contains_the_essentials_in_both_languages():
             assert "<blockquote>" in text and "30" in text
 
 
-def test_large_payments_are_honest_about_manual_checking():
-    assert "1000.00" in _instruction("en", amount="2600.00", cap="1000")           # manual-check rule shown
-    assert "usually instant" not in _instruction("en", amount="2600.00", cap="1000")
-    assert "usually instant" in _instruction("en", amount="500.00", cap="1000")    # automatic rule shown
+def test_automatic_verification_threshold_boundary():
+    # Exactly 30,000 ETB is eligible for automatic verification.
+    at_limit = _instruction("en", amount="30000.00", cap="30000")
+    assert "usually instant" in at_limit
+
+    # Any amount above the limit must be checked by the team.
+    above_limit = _instruction("en", amount="30000.01", cap="30000")
+    assert "30000.00" in above_limit
+    assert "usually instant" not in above_limit
+
+    # Smaller payments remain eligible for automatic verification.
+    below_limit = _instruction("en", amount="500.00", cap="30000")
+    assert "usually instant" in below_limit
 
 
 def test_multiple_accounts_are_all_listed():

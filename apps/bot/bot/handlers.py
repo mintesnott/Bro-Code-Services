@@ -554,7 +554,7 @@ async def show_profile(target: Message | CallbackQuery, lang: str, backend: Back
 
 
 async def show_support(target: Message | CallbackQuery, lang: str, backend: Backend, settings: Settings) -> None:
-    cap = "1000.00"
+    cap = "30000.00"
     try:
         cap = money((await backend.info())["auto_verify_max_amount"])
     except BackendError:

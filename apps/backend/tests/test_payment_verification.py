@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import select, update
+from app.core.config import settings
 from app.models import Customer, Order
 from app.models.rewards import (
     CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus,
@@ -51,6 +52,42 @@ async def test_notification_then_claim_verifies_immediately(client, bot_h, devic
     await db.refresh(catalog.p10)
     assert catalog.p10.stock_quantity == 999
     assert catalog.p10.reserved_quantity == 0
+
+
+async def test_auto_verification_limit_is_inclusive_at_30000_etb(
+    client, bot_h, device_h, db, catalog, monkeypatch
+):
+    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("30000"))
+
+    # Exactly 30,000 ETB: a matching payment should be automatically verified.
+    catalog.p5.price = Decimal("30000.00")
+    await db.commit()
+
+    order_at_limit = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order_at_limit["order_number"], "LIMIT30000")
+    result_at_limit = await ingest(client, device_h, "LIMIT30000", "30000.00")
+
+    assert result_at_limit.status_code == 200
+    assert result_at_limit.json()["status"] == "matched"
+    assert (
+        await get_order(client, bot_h, order_at_limit["order_number"])
+    )["status"] == "paid"
+
+    # One cent above 30,000 ETB: even a matching payment must go to review.
+    catalog.p5.price = Decimal("30000.01")
+    await db.commit()
+
+    order_above_limit = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order_above_limit["order_number"], "LIMIT300001")
+    result_above_limit = await ingest(
+        client, device_h, "LIMIT300001", "30000.01"
+    )
+
+    assert result_above_limit.status_code == 200
+    assert result_above_limit.json()["status"] == "review"
+    assert (
+        await get_order(client, bot_h, order_above_limit["order_number"])
+    )["status"] == "payment_submitted"
 
 
 # ------------------------------------------------------------- suspicious cases -> review

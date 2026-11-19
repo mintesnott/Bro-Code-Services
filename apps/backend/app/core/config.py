@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     RECEIVED_AT_TOLERANCE_MINUTES: int = 10
 
     SMS_ALLOWED_SENDERS: str = ""   # comma-separated sender names, e.g. "CBE,127"; empty = accept any
-    AUTO_VERIFY_MAX_AMOUNT: Decimal = Decimal("1000")
+    AUTO_VERIFY_MAX_AMOUNT: Decimal = Decimal("30000")
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

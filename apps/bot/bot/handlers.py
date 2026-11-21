@@ -11,10 +11,11 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove, User
+from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove, User
 
 from bot import admin_notify, keyboards as kb, logs
 from bot.api import Backend, BackendError
+from bot.catalog_image import render_catalog_image
 from bot.config import Settings
 from bot.events import state_key
 from bot.store import Store
@@ -591,6 +592,108 @@ async def show_shop(target: Message | CallbackQuery, lang: str, backend: Backend
         await _send(target, t(lang, "shop_empty"), kb.back_menu_kb(lang))
         return
     await _send(target, t(lang, "shop_title"), kb.categories_kb(lang, categories))
+
+
+async def _available_product_groups(backend: Backend) -> list[tuple[str, list[dict]]]:
+    """Fetch the category tree and collect products with unreserved stock."""
+    groups: list[tuple[str, list[dict]]] = []
+    seen_products: set[str] = set()
+
+    async def visit(category: dict, parents: tuple[str, ...] = ()) -> None:
+        detail = await backend.category(str(category["id"]))
+        path = parents + (str(detail["name"]),)
+        available = []
+
+        for product in detail.get("products", []):
+            product_id = str(product.get("id"))
+            quantity = int(product.get("available_quantity") or 0)
+            if quantity > 0 and product_id not in seen_products:
+                seen_products.add(product_id)
+                available.append(product)
+
+        if available:
+            groups.append((" › ".join(path), available))
+
+        for child in detail.get("children", []):
+            await visit(child, path)
+
+    for category in await backend.categories():
+        await visit(category)
+
+    return groups
+
+
+def _available_products_messages(
+    groups: list[tuple[str, list[dict]]], lang: str
+) -> list[str]:
+    """Build category-grouped three-column product tables."""
+    product_count = sum(len(products) for _, products in groups)
+    title = f'{custom_emoji("products")} {t(lang, "available_products_title", count=product_count)}'
+    header = t(lang, "available_products_header")
+    prefix = f"{title}\n{header}\n━━━━━━━━━━━━━━━━━━━━"
+    limit = 3500
+
+    messages: list[str] = []
+    current = prefix
+
+    for category, products in groups:
+        heading = f'\n\n{custom_emoji("categories")} <b>{esc(category)}</b>'
+
+        if len(current) + len(heading) > limit and current != prefix:
+            messages.append(current)
+            current = prefix
+
+        current += heading
+
+        for product in products:
+            row = (
+                f'{custom_emoji(visual_key_for_name(product["name"], default="products"))} '
+                f'<b>{format_product_name(product["name"])}</b>  │ '
+                f'{money(product["price"])} {esc(product.get("currency") or "ETB")} │ '
+                f'{int(product.get("available_quantity") or 0)}'
+            )
+            addition = f"\n{row}"
+
+            if len(current) + len(addition) > limit:
+                messages.append(current)
+                current = prefix + heading
+
+            current += addition
+
+    if current != prefix:
+        messages.append(current)
+
+    return messages
+
+
+@router.callback_query(F.data == "shop:available")
+async def show_available_products(
+    call: CallbackQuery, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    try:
+        groups = await _available_product_groups(backend)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    messages = _available_products_messages(groups, lang)
+    if not messages:
+        await _send(call, t(lang, "available_products_empty"), kb.back_menu_kb(lang))
+        return
+
+    await _send(call, messages[0], kb.back_menu_kb(lang))
+    if isinstance(call.message, Message):
+        for message_text in messages[1:]:
+            await call.message.answer(message_text, parse_mode="HTML")
+
+        try:
+            image_bytes = render_catalog_image(groups, lang)
+            await call.message.answer_photo(
+                BufferedInputFile(image_bytes, filename="available-products.png")
+            )
+        except Exception:
+            log.exception("Could not generate or send the available-products image")
 
 
 @router.callback_query(F.data.startswith("cat:"))

@@ -190,3 +190,140 @@ def test_confirm_clears_flow_when_backend_reports_stock_conflict(monkeypatch):
     assert len(sent) == 1
     assert sent[0][0] == t("en", "stock_changed")
     assert sent[0][1] is not None
+
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_available_products_table_groups_categories_and_formats_currency(lang):
+    from bot.handlers import _available_products_messages
+    from bot.texts import t
+
+    messages = _available_products_messages(
+        [
+            (
+                "Telecom",
+                [
+                    {
+                        "id": 1,
+                        "name": "Data <1GB>",
+                        "price": "25",
+                        "currency": "ETB",
+                        "available_quantity": 4,
+                    }
+                ],
+            ),
+            (
+                "Gift Cards",
+                [
+                    {
+                        "id": 2,
+                        "name": "USDT",
+                        "price": "2.50",
+                        "currency": "USD",
+                        "available_quantity": 3,
+                    }
+                ],
+            ),
+        ],
+        lang,
+    )
+
+    assert len(messages) == 1
+    assert t(lang, "available_products_title", count=2) in messages[0]
+    assert "<b>Telecom</b>" in messages[0]
+    assert "<b>Gift Cards</b>" in messages[0]
+    assert "25.00 ETB │ 4" in messages[0]
+    assert "2.50 USD │ 3" in messages[0]
+    assert "Data &lt;1GB&gt;" in messages[0]
+    assert "\\\\n" not in messages[0]
+    assert "\\n" not in messages[0]
+    assert "\n" in messages[0]
+
+
+def test_available_products_fetches_nested_categories_and_excludes_zero_stock():
+    from bot.handlers import _available_product_groups
+
+    class FakeBackend:
+        async def categories(self):
+            return [{"id": 10, "name": "Telecom"}]
+
+        async def category(self, category_id):
+            if category_id == "10":
+                return {
+                    "name": "Telecom",
+                    "children": [{"id": 11, "name": "Mobile Data"}],
+                    "products": [
+                        {
+                            "id": 1,
+                            "name": "Out of stock",
+                            "price": "10",
+                            "available_quantity": 0,
+                        }
+                    ],
+                }
+
+            return {
+                "name": "Mobile Data",
+                "children": [],
+                "products": [
+                    {
+                        "id": 2,
+                        "name": "Available bundle",
+                        "price": "20",
+                        "available_quantity": 5,
+                    }
+                ],
+            }
+
+    groups = asyncio.run(_available_product_groups(FakeBackend()))
+
+    assert len(groups) == 1
+    assert groups[0][0] == "Telecom › Mobile Data"
+    assert [product["id"] for product in groups[0][1]] == [2]
+
+
+def test_available_products_image_renders_live_catalogue_as_png():
+    from io import BytesIO
+    from PIL import Image
+    from bot.catalog_image import render_catalog_image
+
+    groups = [
+        (
+            "Telecom",
+            [
+                {
+                    "id": 1,
+                    "name": "Daily Data Package",
+                    "price": "25.00",
+                    "currency": "ETB",
+                    "available_quantity": 4,
+                },
+                {
+                    "id": 2,
+                    "name": "Weekly Data Package",
+                    "price": "100.00",
+                    "currency": "ETB",
+                    "available_quantity": 2,
+                },
+            ],
+        ),
+        (
+            "Gift Cards",
+            [
+                {
+                    "id": 3,
+                    "name": "Spotify Premium",
+                    "price": "5.00",
+                    "currency": "USD",
+                    "available_quantity": 8,
+                },
+            ],
+        ),
+    ]
+
+    image_bytes = render_catalog_image(groups, "en")
+    image = Image.open(BytesIO(image_bytes))
+
+    assert image.format == "PNG"
+    assert image.width == 1080
+    assert image.height > 500

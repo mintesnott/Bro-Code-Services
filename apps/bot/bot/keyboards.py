@@ -161,7 +161,17 @@ def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
         )
         for category in categories
     ]
-    return _markup(_grid(buttons, 2) + [[_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")]])
+    rows = _grid(buttons, 2)
+    rows.append([
+        _btn(
+            t(lang, "btn_available_products"),
+            "shop:available",
+            icon="products",
+            style="success",
+        )
+    ])
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
+    return _markup(rows)
 
 
 def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:

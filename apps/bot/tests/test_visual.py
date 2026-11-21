@@ -294,6 +294,25 @@ def test_category_buttons_use_custom_icons_without_unicode_duplicates(lang):
     buttons = _buttons(markup)
     by_callback = {button.callback_data: button for button in buttons}
 
+    expected_label = "Available products" if lang == "en" else "የሚገኙ ምርቶች"
+    rows = markup.inline_keyboard
+    row_callbacks = [
+        [button.callback_data for button in row]
+        for row in rows
+    ]
+
+    # Category buttons come first.
+    assert row_callbacks[0] == ["cat:1", "cat:2"]
+
+    # Available Products is below categories and immediately above Menu.
+    assert row_callbacks[-2] == ["shop:available"]
+    assert row_callbacks[-1] == ["menu:home"]
+
+    available_button = by_callback["shop:available"]
+    assert available_button.text == expected_label
+    assert available_button.style == "success"
+    assert available_button.icon_custom_emoji_id == emoji_id("products")
+
     assert by_callback["cat:1"].icon_custom_emoji_id == emoji_id("phone")
     assert by_callback["cat:1"].text == "Telecom"
     assert by_callback["cat:2"].icon_custom_emoji_id == emoji_id("rewards")

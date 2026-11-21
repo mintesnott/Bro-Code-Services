@@ -74,7 +74,7 @@ def test_confirm_and_cancel_buttons_have_correct_styles(lang):
 
 
 def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
-    assert len(EMOJI) == 76
+    assert len(EMOJI) == 77
     assert len(EMOJI_ALTERNATIVES) == 4
 
     for name, (custom_id, fallback) in EMOJI.items():
@@ -188,7 +188,7 @@ def test_phase2_action_buttons_use_registered_icons_and_styles(lang):
     expected_methods = [
         ("pay:ORD-001:telebirr", "telebirr"),
         ("pay:ORD-001:cbe_birr", "cbe_birr"),
-        ("pay:ORD-001:bank_transfer", "cbe_birr"),
+        ("pay:ORD-001:bank_transfer", "bank_transfer"),
     ]
 
     for button, (callback, icon_name) in zip(payment_buttons, expected_methods):

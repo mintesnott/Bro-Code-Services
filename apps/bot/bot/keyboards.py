@@ -210,7 +210,7 @@ def confirm_kb(lang: str) -> InlineKeyboardMarkup:
 
 def methods_kb(lang: str, order_number: str, methods: list[str]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "cbe_birr"}.get(m, "payments"), style="primary")] for m in methods
+        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "bank_transfer"}.get(m, "payments"), style="primary")] for m in methods
     ]
     rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")])
     return _markup(rows)

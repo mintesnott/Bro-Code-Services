@@ -476,7 +476,7 @@ def instruction_text(
     payment_icon = {
         "telebirr": "telebirr",
         "cbe_birr": "cbe_birr",
-        "bank_transfer": "cbe_birr",
+        "bank_transfer": "bank_transfer",
     }.get(method, "payments")
 
     blocks = []

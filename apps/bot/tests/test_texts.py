@@ -140,7 +140,7 @@ def test_payment_instructions_use_registered_method_icons():
     expected = {
         "telebirr": "telebirr",
         "cbe_birr": "cbe_birr",
-        "bank_transfer": "cbe_birr",
+        "bank_transfer": "bank_transfer",
     }
     for lang in LANGS:
         for method, name in expected.items():

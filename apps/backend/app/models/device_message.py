@@ -41,3 +41,7 @@ class DeviceMessage(UUIDPKMixin, TimestampMixin, Base):
     bank_transaction_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("bank_transactions.id", ondelete="SET NULL")
     )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("admin_users.id", ondelete="SET NULL")
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

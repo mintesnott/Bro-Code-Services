@@ -1,0 +1,172 @@
+"""Centralized visual identity and Telegram Premium custom emoji support."""
+
+from __future__ import annotations
+
+import re
+from html import escape
+
+
+# Keep every custom emoji ID in this registry.
+# The fallback is used in Telegram HTML and on clients without custom emoji.
+EMOJI = {
+    "brand": ("5456140674028019486", "⚡️"),
+    "store": ("5373052667671093676", "🛍"),
+    "products": ("5278717082563780965", "📦"),
+    "categories": ("5332586662629227075", "🗂"),
+    "orders": ("5395463407589672312", "🟧"),
+    "profile": ("5346136537123801643", "👤"),
+    "help": ("5206479194388713063", "❓"),
+    "document": ("5431420628978641216", "📄"),
+    "payments": ("5213403875670765022", "💳"),
+    "telebirr": ("5217914398785418774", "📱"),
+    "cbe_birr": ("5961054379350955385", "🏦"),
+    "success": ("5206607081334906820", "✔️"),
+    "pending": ("5348236797606379943", "⏰"),
+    "processing": ("5345783284653636765", "🔄"),
+    "support": ("5271909074068324419", "🤍"),
+    "language": ("5226734466315067436", "🔤"),
+    "rewards": ("5193085063998224234", "🎁"),
+    "navigation": ("5039937555403899813", "▶️"),
+    "featured": ("5350501108659790021", "⭐️"),
+    "warning": ("5188463524568926712", "⚠️"),
+    "celebration": ("5193209274452425995", "🎉"),
+    "status_expired": ("5273914604752216432", "❌"),
+    "status_cancelled": ("4978734490479231794", "❌"),
+    "status_paid": ("5812274453064717650", "✅"),
+    "welcome_wallet": ("5215420556089776398", "👛"),
+    "welcome_gift": ("5285376730003954510", "🎁"),
+    "welcome_prompt": ("5348122332432965936", "👇"),
+
+    # Additional custom emojis supplied for the bot UI.
+    "back": ("5352759161945867747", "🔙"),
+    "cancel": ("5161208387957950108", "❌"),
+    "confirm": ("6142988416620433201", "✅"),
+    "security": ("5897604269141398480", "🔐"),
+    "edit": ("5370951118698339120", "✏️"),
+    "delete": ("5039614900280754969", "🗑"),
+    "phone": ("5332531536723984111", "📞"),
+    "bank": ("6143108886158123106", "🏦"),
+    "receipt": ("5444856076954520455", "🧾"),
+    "money": ("5039789890133296083", "💰"),
+    "calendar": ("5039534051816375152", "🗓"),
+    "clock": ("5933544413740403607", "🕦"),
+    "information": ("5334544901428229844", "ℹ️"),
+    "analytics": ("5435958519624916850", "📊"),
+    "notification": ("5926790564782546844", "🔔"),
+    "loading": ("5213452215527677338", "⏳"),
+    "cart": ("5071058265660457858", "🛒"),
+    "out_of_stock": ("5854776233950187351", "🛒"),
+    "warning_triangle": ("5965436800771034265", "🔺"),
+    "new": ("5841521509608198453", "🆕"),
+    "ticket": ("5431653802753159903", "🎟️"),
+    "contact": ("5332724926216428039", "📇"),
+    "admin": ("6269458311381258421", "👩‍💻"),
+    "unlocked": ("5291873529464122510", "🔓"),
+    "red_circle": ("5192945636474894342", "🔴"),
+
+    # Product and service brand icons.
+    "chatgpt": ("5472246178617765188", "🎨"),
+    "snapchat": ("5330248916224983855", "📱"),
+    "telegram_premium": ("5897501460509234625", "⭐️"),
+    "tiktok_coin": ("5199552030615558774", "🪙"),
+    "tiktok": ("5474131686440584294", "📱"),
+    "spotify": ("6010445807470253011", "🎧"),
+    "gemini": ("5951817721468424817", "🤖"),
+    "safaricom": ("5028746137645876535", "📈"),
+    "digit_2": ("6084390266540658761", "2️⃣"),
+    "digit_1": ("6084599663376208080", "1️⃣"),
+    "digit_3": ("6084371493238608435", "3️⃣"),
+    "digit_4": ("6082151433233239950", "4️⃣"),
+    "digit_5": ("6084729272604298862", "5️⃣"),
+    "digit_6": ("6082534041804870526", "6️⃣"),
+    "digit_7": ("6082225530009031663", "7️⃣"),
+    "digit_8": ("6082234777073619166", "8️⃣"),
+    "digit_9": ("6082152790442906329", "9️⃣"),
+    "digit_0": ("6084405320401031130", "0️⃣"),
+    "letter_u": ("6082462655153443257", "U"),
+    "letter_s": ("6082427410651812476", "S"),
+    "letter_d": ("6082306047760929499", "D"),
+    "letter_t": ("6082579130371543552", "T"),
+    "flag_uk": ("5416093754715034051", "🇬🇧"),
+    "flag_ethiopia": ("5269679685393989166", "🇪🇹"),
+}
+
+# Alternative IDs retained for future selection or replacement.
+EMOJI_ALTERNATIVES = {
+    "cbe_birr": ("5960632377339285724", "🏦"),
+    "rewards": ("6055362051465811500", "🎁"),
+    "brand": ("6271459718896554468", "⚡"),
+    "support": ("5958488797816559528", "❤️"),
+}
+
+
+def emoji_id(name: str) -> str:
+    """Return the Telegram custom emoji ID for a registered name."""
+    return EMOJI[name][0]
+
+
+def emoji_fallback(name: str) -> str:
+    """Return the ordinary Unicode equivalent of a registered emoji."""
+    return EMOJI[name][1]
+
+
+def custom_emoji(name: str) -> str:
+    """Render a Telegram custom emoji in HTML, with a Unicode fallback."""
+    custom_id, fallback = EMOJI[name]
+    return f'<tg-emoji emoji-id="{custom_id}">{escape(fallback)}</tg-emoji>'
+
+
+def format_product_name(name: str | None) -> str:
+    """Escape product names and render USDT with its custom letter emojis."""
+    parts = re.split(r"(USDT)", name or "", flags=re.IGNORECASE)
+
+    return "".join(
+        "".join(custom_emoji(f"letter_{letter.lower()}") for letter in part)
+        if part.upper() == "USDT"
+        else escape(part)
+        for part in parts
+    )
+
+
+def button_text(text: str) -> str:
+    """Remove Telegram custom-emoji markup and leading Unicode icons."""
+    text = re.sub(r"<tg-emoji\b[^>]*>.*?</tg-emoji>\s*", "", text)
+    return re.sub(r"^[^\w\s]+\s*", "", text, count=1)
+
+
+def button_icon(name: str) -> str:
+    """Return a registered custom emoji ID for a keyboard button."""
+    return emoji_id(name)
+
+
+# Resolve catalog icons from names. Brand-specific icons are deliberately
+# not guessed: unknown products use the generic product icon.
+_NAME_ICON_RULES = (
+    (("tiktok coin", "tiktok coins"), "tiktok_coin"),
+    (("telegram premium", "premium telegram"), "telegram_premium"),
+    (("chatgpt", "chat gpt"), "chatgpt"),
+    (("snapchat",), "snapchat"),
+    (("tiktok",), "tiktok"),
+    (("spotify",), "spotify"),
+    (("gemini",), "gemini"),
+    (("safaricom",), "safaricom"),
+    (("stars",), "featured"),
+    (("telebirr",), "telebirr"),
+    (("cbe birr", "cbe bank", "bank transfer", "bank"), "bank"),
+    (("airtime", "recharge", "mobile top up", "phone", "telecom"), "phone"),
+    (("gift", "reward", "voucher"), "rewards"),
+    (("payment", "billing"), "payments"),
+    (("category", "categories"), "categories"),
+)
+
+
+def visual_key_for_name(name: str | None, default: str = "products") -> str:
+    """Return a registered custom-emoji key for a category or product name."""
+    fallback = default if default in EMOJI else "products"
+    lowered = (name or "").strip().lower()
+
+    for keywords, icon_key in _NAME_ICON_RULES:
+        if any(keyword in lowered for keyword in keywords):
+            return icon_key
+
+    return fallback

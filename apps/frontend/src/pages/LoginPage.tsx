@@ -47,7 +47,7 @@ export default function LoginPage() {
           <div className="brand-mark">BC</div>
           <div>
             <strong className="block text-base font-bold tracking-tight">
-              Bro Code <span className="text-teal-300">5G</span>
+              Bro Code
             </strong>
             <span className="mt-0.5 block text-[10px] text-slate-300">
               Business management platform
@@ -69,7 +69,7 @@ export default function LoginPage() {
         </div>
 
         <div className="login-brand-footer">
-          © {new Date().getFullYear()} Bro Code 5G. Authorized access only.
+          © {new Date().getFullYear()} Bro Code. Authorized access only.
         </div>
       </section>
 
@@ -78,7 +78,7 @@ export default function LoginPage() {
           <div className="login-mobile-brand">
             <div className="brand-mark">BC</div>
             <div className="login-mobile-brand-text">
-              <strong>Bro Code <span>5G</span></strong>
+              <strong>Bro Code</strong>
               <small>Business management platform</small>
             </div>
           </div>

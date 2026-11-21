@@ -19,8 +19,9 @@ from bot.config import Settings
 from bot.events import state_key
 from bot.store import Store
 from bot.texts import (
-    MENU_LABELS, category_icon, esc, instruction_text, money, order_items_text, progress_line, status_label, t,
+    MENU_LABELS, esc, instruction_text, money, order_items_text, progress_line, status_label, t,
 )
+from bot.visual import custom_emoji, format_product_name, visual_key_for_name
 
 log = logging.getLogger("bot")
 router = Router()
@@ -44,13 +45,25 @@ async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None
         message = target.message
         if isinstance(message, Message):
             try:
-                await message.edit_text(text, reply_markup=markup)
+                await message.edit_text(
+                    text,
+                    reply_markup=markup,
+                    parse_mode="HTML",
+                )
             except TelegramBadRequest as exc:
                 if "not modified" not in str(exc):
-                    await message.answer(text, reply_markup=markup)
+                    await message.answer(
+                        text,
+                        reply_markup=markup,
+                        parse_mode="HTML",
+                    )
         await target.answer()
     else:
-        await target.answer(text, reply_markup=markup)
+        await target.answer(
+            text,
+            reply_markup=markup,
+            parse_mode="HTML",
+        )
 
 
 async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> None:
@@ -590,7 +603,8 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
         return
     text = _tidy(t(
         lang, "category_title",
-        icon=category_icon(detail["name"], "📁"), name=esc(detail["name"]), description=esc(detail.get("description")),
+        icon=custom_emoji(visual_key_for_name(detail["name"], default="categories")),
+        name=esc(detail["name"]), description=esc(detail.get("description")),
     ))
     if detail["children"] or detail["products"]:
         text += "\n\n" + t(lang, "pick_option")
@@ -609,7 +623,8 @@ async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> N
         return
     text = _tidy(t(
         lang, "product_card",
-        icon=category_icon(product["name"], "📦"), name=esc(product["name"]),
+        icon=custom_emoji(visual_key_for_name(product["name"], default="products")),
+        name=format_product_name(product["name"]),
         description=esc(product.get("description")), price=money(product["price"]),
         availability=(
             t(lang, "stock_available", quantity=product["available_quantity"])
@@ -635,7 +650,8 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
     )
     text = t(
         lang, "confirm_order",
-        icon=category_icon(data["product_name"], "📦"), name=esc(data["product_name"]),
+        icon=custom_emoji(visual_key_for_name(data["product_name"], default="products")),
+        name=format_product_name(data["product_name"]),
         price=money(data["price"]), details=details,
     )
     await _send(target, text, kb.confirm_kb(lang))

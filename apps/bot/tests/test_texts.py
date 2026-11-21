@@ -4,6 +4,7 @@ from bot.texts import (
     LANGS, MENU_LABELS, METHODS, TEXTS, category_icon, instruction_text, money, order_items_text,
     progress_line, status_label, t,
 )
+from bot.visual import emoji_id
 
 
 def _placeholders(template: str) -> set[str]:
@@ -86,6 +87,7 @@ def test_telegram_html_stays_balanced_in_every_text():
         for key, text in TEXTS[lang].items():
             for tag in ("b", "i", "code", "blockquote"):
                 assert text.count(f"<{tag}>") == text.count(f"</{tag}>"), (lang, key, tag)
+            assert text.count("<tg-emoji ") == text.count("</tg-emoji>"), (lang, key, "tg-emoji")
 
 
 def test_progress_tracker_follows_the_order_status():
@@ -110,3 +112,60 @@ def test_menu_labels_cover_both_languages_and_never_clash():
         assert len(labels) == 2, action                      # one label per language
     everything = [label for labels in MENU_LABELS.values() for label in labels]
     assert len(everything) == len(set(everything))
+
+
+def test_selected_customer_messages_use_registered_custom_emoji():
+    expected = {
+        "welcome": "brand",
+        "menu_title": "brand",
+        "shop_title": "store",
+        "order_created": "success",
+        "pay_title": "payments",
+        "pay_important": "warning",
+        "proof_verified": "success",
+        "proof_pending": "pending",
+        "proof_review": "pending",
+        "n_paid": "status_paid",
+        "n_review": "pending",
+        "n_processing": "processing",
+        "n_completed": "celebration",
+        "campaigns_title": "featured",
+    }
+    for lang in LANGS:
+        for key, name in expected.items():
+            assert f'emoji-id="{emoji_id(name)}"' in TEXTS[lang][key], (lang, key)
+
+
+def test_payment_instructions_use_registered_method_icons():
+    expected = {
+        "telebirr": "telebirr",
+        "cbe_birr": "cbe_birr",
+        "bank_transfer": "cbe_birr",
+    }
+    for lang in LANGS:
+        for method, name in expected.items():
+            assert f'emoji-id="{emoji_id(name)}"' in _instruction(lang, method)
+
+def test_help_support_and_policies_explain_campaign_rules():
+    for lang in LANGS:
+        help_text = TEXTS[lang]["help"]
+        support_text = TEXTS[lang]["support"]
+        policies = TEXTS[lang]["policies"]
+
+        assert "Campaign" in help_text or "ዘመቻ" in help_text
+        assert "{support}" in help_text
+        assert "{contact}" in support_text
+        assert "{cap}" in support_text
+        assert "PIN" in support_text
+        assert "digit_6" not in policies
+
+    policies_en = TEXTS["en"]["policies"]
+    assert "minimum purchase" in policies_en
+    assert "minimum number of paid orders" in policies_en
+    assert "maximum discount" in policies_en
+    assert "Registration alone does not qualify" in policies_en
+    assert (
+        "Ordinary airtime or data purchases count only when that service "
+        "is listed as eligible" in policies_en
+    )
+

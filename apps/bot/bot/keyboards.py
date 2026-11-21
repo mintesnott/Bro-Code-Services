@@ -1,14 +1,40 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
-from bot.texts import category_icon, method_label, money, status_label, t
+from bot.texts import method_label, money, status_label, t
+from bot.visual import button_icon, button_text, visual_key_for_name
 
 # Telegram limits button data to 64 bytes, so buttons carry ids, never names.
 
-METHOD_ICONS = {"telebirr": "📱", "cbe_birr": "💳", "bank_transfer": "🏦"}
+METHOD_ICONS = {"telebirr": "📱", "cbe_birr": "🏦", "bank_transfer": "🏦"}
 
 
-def _btn(text: str, data: str) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=data)
+ORDER_STATUS_ICONS = {
+    "pending_payment": "pending",
+    "payment_submitted": "pending",
+    "paid": "status_paid",
+    "processing": "processing",
+    "completed": "celebration",
+    "cancelled": "status_cancelled",
+    "expired": "status_expired",
+}
+
+
+def _btn(
+    text: str,
+    data: str,
+    *,
+    icon: str | None = None,
+    style: str | None = None,
+) -> InlineKeyboardButton:
+    """Build an inline button with an optional Premium icon and action style."""
+    if icon:
+        text = button_text(text)
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=data,
+        icon_custom_emoji_id=button_icon(icon) if icon else None,
+        style=style,
+    )
 
 
 def _grid(buttons: list[InlineKeyboardButton], per_row: int) -> list[list[InlineKeyboardButton]]:
@@ -20,45 +46,90 @@ def _markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
 
 
 def main_reply_kb(lang: str) -> ReplyKeyboardMarkup:
-    """The permanent button bar at the bottom of the chat."""
-    def row(a: str, b: str) -> list[KeyboardButton]:
-        return [KeyboardButton(text=t(lang, a)), KeyboardButton(text=t(lang, b))]
+    """Persistent customer menu with custom icons and Telegram button styles."""
+
+    icons = {
+        "btn_shop": "store",
+        "btn_orders": "orders",
+        "btn_pending": "pending",
+        "btn_profile": "profile",
+        "btn_support": "support",
+        "btn_help": "help",
+        "btn_language": "language",
+        "btn_policies": "document",
+        "btn_campaigns": "featured",
+        "btn_referrals": "rewards",
+    }
+
+    styles = {
+        "btn_shop": "primary",
+        "btn_orders": "primary",
+        "btn_pending": "primary",
+        "btn_profile": "primary",
+        "btn_support": "primary",
+        "btn_help": "primary",
+        "btn_language": "primary",
+        "btn_policies": "primary",
+        "btn_campaigns": "success",
+        "btn_referrals": "success",
+    }
+
+    def button(key: str) -> KeyboardButton:
+        return KeyboardButton(
+            text=button_text(t(lang, key)),
+            icon_custom_emoji_id=button_icon(icons[key]),
+            style=styles.get(key),
+        )
 
     return ReplyKeyboardMarkup(
         keyboard=[
-            row("btn_shop", "btn_orders"),
-            row("btn_pending", "btn_profile"),
-            row("btn_support", "btn_help"),
-            row("btn_language", "btn_policies"),
-            [KeyboardButton(text=t(lang, "btn_campaigns"))],
-            [KeyboardButton(text=t(lang, "btn_referrals"))],
+            [button("btn_shop"), button("btn_orders")],
+            [button("btn_pending"), button("btn_profile")],
+            [button("btn_support"), button("btn_help")],
+            [button("btn_language"), button("btn_policies")],
+            [button("btn_campaigns"), button("btn_referrals")],
         ],
         resize_keyboard=True,
         is_persistent=True,
     )
 
-
 def language_kb() -> InlineKeyboardMarkup:
-    return _markup([[_btn("🇬🇧 English", "lang:en"), _btn("🇪🇹 አማርኛ", "lang:am")]])
+    return _markup([[
+        _btn("English", "lang:en", icon="flag_uk"),
+        _btn("አማርኛ", "lang:am", icon="flag_ethiopia"),
+    ]])
 
 
 def menu_kb(lang: str) -> InlineKeyboardMarkup:
+    """Primary customer navigation with a restrained color hierarchy."""
     return _markup([
-        [_btn(t(lang, "btn_shop"), "menu:shop"), _btn(t(lang, "btn_orders"), "menu:orders")],
-        [_btn(t(lang, "btn_pending"), "menu:pending"), _btn(t(lang, "btn_profile"), "menu:profile")],
-        [_btn(t(lang, "btn_support"), "menu:support"), _btn(t(lang, "btn_help"), "menu:help")],
-        [_btn(t(lang, "btn_campaigns"), "menu:campaigns")],
-        [_btn(t(lang, "btn_referrals"), "menu:referrals")],
+        [
+            _btn(t(lang, "btn_shop"), "menu:shop", icon="store", style="primary"),
+            _btn(t(lang, "btn_orders"), "menu:orders", icon="orders", style="primary"),
+        ],
+        [
+            _btn(t(lang, "btn_pending"), "menu:pending", icon="pending", style="primary"),
+            _btn(t(lang, "btn_profile"), "menu:profile", icon="profile", style="primary"),
+        ],
+        [
+            _btn(t(lang, "btn_support"), "menu:support", icon="support", style="primary"),
+            _btn(t(lang, "btn_help"), "menu:help", icon="help", style="primary"),
+        ],
+        [
+            _btn(t(lang, "btn_language"), "menu:language", icon="language", style="primary"),
+            _btn(t(lang, "btn_policies"), "menu:policies", icon="document", style="primary"),
+        ],
+        [
+            _btn(t(lang, "btn_campaigns"), "menu:campaigns", icon="featured", style="success"),
+            _btn(t(lang, "btn_referrals"), "menu:referrals", icon="rewards", style="success"),
+        ],
     ])
-
-
-
 def campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(t(lang, "campaign_claim_button"), f"campaignclaim:{campaign['id']}")]
+        [_btn(t(lang, "campaign_claim_button"), f"campaignclaim:{campaign['id']}", icon="rewards", style="success")]
         for campaign in campaigns
     ]
-    rows.append([_btn(t(lang, "btn_menu"), "menu:home")])
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
     return _markup(rows)
 
 
@@ -67,7 +138,7 @@ def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMar
         [_btn(f"🎁 {str(campaign['name'])[:45]}", f"refinvite:{campaign['campaign_id']}")]
         for campaign in campaigns
     ]
-    rows.append([_btn(t(lang, "btn_menu"), "menu:home")])
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
     return _markup(rows)
 
 
@@ -78,17 +149,32 @@ def referral_link_kb(lang: str, url: str) -> InlineKeyboardMarkup:
     ])
 
 def back_menu_kb(lang: str) -> InlineKeyboardMarkup:
-    return _markup([[_btn(t(lang, "btn_menu"), "menu:home")]])
+    return _markup([[_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")]])
 
 
 def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
-    buttons = [_btn(f"{category_icon(c['name'], '📁')} {c['name']}", f"cat:{c['id']}") for c in categories]
-    return _markup(_grid(buttons, 2) + [[_btn(t(lang, "btn_menu"), "menu:home")]])
+    buttons = [
+        _btn(
+            str(category["name"]),
+            f"cat:{category['id']}",
+            icon=visual_key_for_name(category["name"], default="categories"),
+        )
+        for category in categories
+    ]
+    return _markup(_grid(buttons, 2) + [[_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")]])
 
 
 def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
     rows = _grid(
-        [_btn(f"{category_icon(c['name'], '📁')} {c['name']}", f"cat:{c['id']}") for c in detail["children"]], 2
+        [
+            _btn(
+                str(category["name"]),
+                f"cat:{category['id']}",
+                icon=visual_key_for_name(category["name"], default="categories"),
+            )
+            for category in detail["children"]
+        ],
+        2,
     )
     for product in detail["products"]:
         available = int(product.get("available_quantity", 0))
@@ -96,8 +182,15 @@ def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
             t(lang, "stock_available", quantity=available)
             if available > 0 else t(lang, "stock_unavailable")
         )
-        label = f"{category_icon(product['name'], '📦')} {product['name']} · {money(product['price'])} ETB · {stock_label}"
-        rows.append([_btn(label, f"prod:{product['id']}")])
+        label = f"{product['name']} · {money(product['price'])} ETB · {stock_label}"
+        rows.append([
+            _btn(
+                label,
+                f"prod:{product['id']}",
+                icon=visual_key_for_name(product["name"], default="products"),
+                style="success" if available > 0 else "danger",
+            )
+        ])
     parent = detail.get("parent_id")
     rows.append([_btn(t(lang, "btn_back"), f"cat:{parent}" if parent else "menu:shop")])
     return _markup(rows)
@@ -106,44 +199,53 @@ def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
 def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
     rows = []
     if int(product.get("available_quantity", 0)) > 0:
-        rows.append([_btn(t(lang, "btn_order_now"), f"buy:{product['id']}")])
+        rows.append([_btn(t(lang, "btn_order_now"), f"buy:{product['id']}", icon="store", style="primary")])
     rows.append([_btn(t(lang, "btn_back"), f"cat:{product['category_id']}")])
     return _markup(rows)
 
 
 def confirm_kb(lang: str) -> InlineKeyboardMarkup:
-    return _markup([[_btn(t(lang, "btn_confirm"), "confirm")], [_btn(t(lang, "btn_cancel"), "flow:cancel")]])
+    return _markup([[_btn(t(lang, "btn_confirm"), "confirm", icon="success", style="success")], [_btn(t(lang, "btn_cancel"), "flow:cancel", icon="warning", style="danger")]])
 
 
 def methods_kb(lang: str, order_number: str, methods: list[str]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}")] for m in methods
+        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "cbe_birr"}.get(m, "payments"), style="primary")] for m in methods
     ]
-    rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}")])
+    rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")])
     return _markup(rows)
 
 
 def pay_kb(lang: str, order_number: str) -> InlineKeyboardMarkup:
     return _markup([
-        [_btn(t(lang, "btn_change_method"), f"paymethods:{order_number}")],
-        [_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}")],
+        [_btn(t(lang, "btn_change_method"), f"paymethods:{order_number}", icon="payments", style="primary")],
+        [_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")],
     ])
 
 
 def orders_kb(lang: str, orders: list[dict]) -> InlineKeyboardMarkup:
-    rows = [
-        [_btn(f"{o['order_number']} · {status_label(lang, o['status'])}", f"order:{o['order_number']}")]
-        for o in orders
-    ]
-    rows.append([_btn(t(lang, "btn_menu"), "menu:home")])
-    return _markup(rows)
+    rows = []
 
+    for order in orders:
+        status = order["status"]
+        label = button_text(status_label(lang, status))
+
+        rows.append([
+            _btn(
+                f"{order['order_number']} · {label}",
+                f"order:{order['order_number']}",
+                icon=ORDER_STATUS_ICONS.get(status),
+            )
+        ])
+
+    rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
+    return _markup(rows)
 
 def order_actions_kb(lang: str, order: dict) -> InlineKeyboardMarkup:
     rows = []
     if order["status"] == "pending_payment":
-        rows.append([_btn(t(lang, "btn_pay"), f"paymethods:{order['order_number']}")])
-        rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order['order_number']}")])
+        rows.append([_btn(t(lang, "btn_pay"), f"paymethods:{order['order_number']}", icon="payments", style="primary")])
+        rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order['order_number']}", icon="warning", style="danger")])
     rows.append([_btn(t(lang, "btn_back"), "menu:orders")])
     return _markup(rows)
 
@@ -166,7 +268,10 @@ def help_kb(lang: str, links: dict[str, str]) -> InlineKeyboardMarkup | None:
 
 
 def profile_kb(lang: str) -> InlineKeyboardMarkup:
-    return _markup([[_btn(t(lang, "btn_change_language"), "menu:language")], [_btn(t(lang, "btn_menu"), "menu:home")]])
+    return _markup([
+        [_btn(t(lang, "btn_change_language"), "menu:language", icon="language")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
 
 
 def support_kb(lang: str, contact: str) -> InlineKeyboardMarkup | None:
@@ -174,15 +279,21 @@ def support_kb(lang: str, contact: str) -> InlineKeyboardMarkup | None:
     url = _contact_url(contact)
     if not url:
         return None
-    return _markup([[InlineKeyboardButton(text=t(lang, "btn_support"), url=url)]])
+    return _markup([[
+        InlineKeyboardButton(
+            text=button_text(t(lang, "btn_support")),
+            url=url,
+            icon_custom_emoji_id=button_icon("support"),
+        )
+    ]])
 
 
 def admin_kb(order_number: str, status: str, customer_id: int | None = None) -> InlineKeyboardMarkup | None:
     rows = []
     if status == "paid":
-        rows.append([_btn("🛠 Start processing", f"adm:proc:{order_number}"), _btn("✅ Delivered", f"adm:done:{order_number}")])
+        rows.append([_btn("🛠 Start processing", f"adm:proc:{order_number}", icon="processing", style="primary"), _btn("✅ Delivered", f"adm:done:{order_number}", icon="success", style="success")])
     elif status == "processing":
-        rows.append([_btn("✅ Delivered", f"adm:done:{order_number}")])
+        rows.append([_btn("✅ Delivered", f"adm:done:{order_number}", icon="success", style="success")])
     if customer_id:
         rows.append([InlineKeyboardButton(text="💬 Message customer", url=f"tg://user?id={customer_id}")])
     return _markup(rows) if rows else None

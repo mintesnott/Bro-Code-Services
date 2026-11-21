@@ -133,6 +133,8 @@ class DeviceMessageOut(BaseModel):
     provider: str | None
     detail: str | None
     bank_transaction_id: uuid.UUID | None
+    reviewed_by: uuid.UUID | None
+    reviewed_at: datetime | None
     created_at: datetime
 
 

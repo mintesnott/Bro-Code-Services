@@ -6,6 +6,8 @@ Amharic wording should be read once by a native speaker before launch.
 from __future__ import annotations
 
 import html
+
+from bot.visual import button_text, custom_emoji
 from decimal import Decimal, InvalidOperation
 
 HEADER = "━━━━━━━━━━━━━━"
@@ -14,8 +16,16 @@ LANGS = ("en", "am")
 TEXTS: dict[str, dict[str, str]] = {
     "en": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
-        "welcome": "✨ <b>Bro Code 5G</b>\n<i>Premium subscriptions & data bundles — delivered fast.</i>\n\n⚡ Fast verification\n🔒 Safe local payments\n🕒 Always open\n\nTap a button below to begin 👇",
-        "menu_title": "👇 What would you like to do?",
+        "welcome": (
+            custom_emoji("brand") + " <b>BRO CODE</b>\n"
+            "<i>Your digital essentials, made simple.</i>\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            + custom_emoji("payments") + " Fast payment verification\n"
+            + custom_emoji("welcome_wallet") + " Convenient local payment options\n"
+            + custom_emoji("welcome_gift") + " Digital subscriptions & data bundles\n\n"
+            "Choose where to start below " + custom_emoji("welcome_prompt")
+        ),
+        "menu_title": custom_emoji('brand') + " <b>WELCOME TO BRO CODE</b>\n━━━━━━━━━━━━━━━━━━\nWhat would you like to do today? " + custom_emoji("welcome_prompt"),
         "btn_shop": "🛍 Shop",
         "btn_orders": "📦 My orders",
         "btn_language": "🌐 Language",
@@ -28,74 +38,74 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_cancel_order": "❌ Cancel order",
         "btn_pay": "💳 Pay now",
         "btn_change_method": "🔄 Change payment method",
-        "shop_title": "🛍 <b>Shop</b>\n━━━━━━━━━━━━━━\nPick a category 👇",
+        "shop_title": custom_emoji('store') + " <b>BRO CODE STORE</b>\n━━━━━━━━━━━━━━━━━━\n<i>Digital services, all in one place.</i>\n\nChoose a category to explore 👇",
         "shop_empty": "The shop is empty right now. Please check back soon.",
-        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}",
+        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━━━━━\n<i>{description}</i>\n\n<b>EXPLORE PRODUCTS</b>\nChoose an option below 👇",
         "category_empty": "Nothing here yet.",
-        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}\n\n💰 <b>{price} ETB</b>\n📦 {availability}",
+        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━━━━━\n{description}\n\n<blockquote>💰 <b>PRICE</b>\n<b>{price} ETB</b></blockquote>\n📦 <b>AVAILABILITY</b>\n{availability}",
         "stock_available": "{quantity} available",
         "stock_unavailable": "Out of stock",
         "stock_changed": "Sorry, this product is no longer available in the requested quantity. Please return to the shop and check the latest stock.",
         "ask_field": "✍️ Please send: <b>{label}</b>",
         "ask_field_optional": "✍️ Please send: <b>{label}</b>\n(optional — send - to skip)",
         "field_invalid": "That doesn't look right. Please try again.",
-        "confirm_order": "🧾 <b>Order summary</b>\n━━━━━━━━━━━━━━\n{icon} {name}\n💰 <b>{price} ETB</b>{details}\n\nEverything correct?",
-        "order_created": "✅ <b>Order {order} created</b>\n\n💳 How would you like to pay?",
+        "confirm_order": "🧾 <b>REVIEW YOUR ORDER</b>\n━━━━━━━━━━━━━━━━━━\n📦 <b>ITEM</b>\n{icon} {name}\n\n💰 <b>TOTAL</b>\n<b>{price} ETB</b>{details}\n\nPlease check the details before confirming.",
+        "order_created": custom_emoji('success') + " <b>ORDER CREATED</b>\n━━━━━━━━━━━━━━━━━━\nOrder: <code>{order}</code>\n\nYour order is ready for payment.\nChoose a payment method below 👇",
         "no_methods": "😕 Payment is temporarily unavailable. Please try again later.",
         "choose_method": "💳 Choose a payment method for order <b>{order}</b>:",
         "send_text": "📝 Please send the SMS text (or the transaction number) as a message, not a picture.",
         "session_expired": "That session has expired. Please start again from the menu.",
-        "pay_title": "💳 <b>Pay with {method}</b>",
-        "pay_order": "🧾 Order:  <code>{order}</code>",
-        "pay_item": "📦 Item:  {item}",
-        "pay_amount": "💰 Amount:  <b>{amount} ETB</b>",
-        "pay_send": "📤 <b>Send exactly {amount} ETB to:</b>",
+        "pay_title": custom_emoji('payments') + " <b>COMPLETE YOUR PAYMENT</b>\n━━━━━━━━━━━━━━━━━━\n{method}",
+        "pay_order": "🧾 Order: <code>{order}</code>",
+        "pay_item": "📦 Item: {item}",
+        "pay_amount": "💰 <b>TOTAL TO PAY: {amount} ETB</b>",
+        "pay_send": "📤 <b>Send exactly {amount} ETB to this account:</b>",
         "pay_name": "👤 {name}",
-        "pay_steps": "📋 <b>How to pay</b>",
+        "pay_steps": "📋 <b>PAYMENT STEPS</b>",
         "pay_step_open": "1️⃣ Open {app}",
         "pay_step_send": "2️⃣ Send {amount} ETB to the {target} above",
         "pay_step_paste": "3️⃣ Paste the SMS you get from the bank ({providers}) here",
-        "pay_important": "⚠️ <b>Good to know</b>",
+        "pay_important": custom_emoji('warning') + " <b>IMPORTANT PAYMENT NOTES</b>",
         "pay_rule_exact": "• Send the exact amount — a different amount needs manual review.",
         "pay_rule_once": "• Each transaction number can be used once.",
         "pay_rule_auto": "• Verification is automatic and usually instant.",
-        "pay_rule_manual": "• Payments above {cap} ETB are verified by our team, which can take a little longer.",
+        "pay_rule_manual": "• Payments above {cap} ETB are checked by our team. This may take a little longer.",
         "pay_rule_hold": "• This order is held for {minutes} minutes.",
         "pay_tip": "⚡ <i>Tip: paste the whole SMS (or just the transaction number) right after paying for the fastest verification.</i>",
-        "proof_verified": "✅ <b>Payment verified!</b>\nOrder <b>{order}</b> is paid. We're preparing your item.",
-        "proof_pending": "📨 Got it! We're waiting for the bank's confirmation SMS — this usually takes a few seconds. I'll message you here as soon as it's verified.",
-        "proof_review": "⏳ Thanks! Your payment details are being checked by our team. This can take a little longer. I'll message you here with the result.",
+        "proof_verified": custom_emoji('success') + " <b>Payment verified!</b>\nOrder <b>{order}</b> is paid. We're preparing your item.",
+        "proof_pending": custom_emoji('pending') + " Got it! We're waiting for the bank's confirmation SMS — this usually takes a few seconds. I'll message you here as soon as it's verified.",
+        "proof_review": custom_emoji('pending') + " Thanks! Your payment details are being checked by our team. This can take a little longer. I'll message you here with the result.",
         "proof_not_found": "🤔 I couldn't find a transaction number in that message.\nPlease paste the <b>whole SMS</b> you received from the bank, or send just the transaction number.",
         "bank_ask_account": "🏦 Please send the <b>last 4 digits of the CBE account</b> you paid from.",
         "bank_ask_name": "👤 Now send the <b>name on that account</b> (as it appears in CBE).",
         "bank_bad_account": "Please send at least 4 digits.",
         "claim_conflict": "⚠️ {detail}",
         "order_not_payable": "This order can no longer accept a payment ({status}).",
-        "orders_title": "📦 <b>My orders</b>\n━━━━━━━━━━━━━━\nTap an order to see its details 👇",
+        "orders_title": "📦 <b>YOUR ORDERS</b>\n━━━━━━━━━━━━━━━━━━\n<i>View an order to check its status and details.</i>\n\nSelect an order below 👇",
         "orders_empty": "You have no orders yet.",
-        "order_detail": "🧾 <b>Order {order}</b>\n━━━━━━━━━━━━━━\n📦 {items}\n💰 <b>{total} ETB</b>\n\n{progress}\n📌 {status}",
-        "order_cancelled": "❌ Order {order} was cancelled.",
+        "order_detail": "🧾 <b>ORDER DETAILS</b>\n━━━━━━━━━━━━━━━━━━\n🔖 Order: <code>{order}</code>\n\n📦 <b>ITEMS</b>\n{items}\n\n💰 <b>TOTAL: {total} ETB</b>\n\n📍 <b>ORDER PROGRESS</b>\n{progress}\n\nCurrent status: <b>{status}</b>",
+        "order_cancelled": custom_emoji("status_cancelled") + " Order {order} was cancelled.",
         "error_generic": "😕 Something went wrong. Please try again in a moment.",
         "error_unreachable": "🔌 I can't reach the shop system right now. Please try again shortly.",
         "flow_cancelled": "Cancelled.",
-        "help": "📘 <b>Bot Guide</b>\n━━━━━━━━━━━━━━\n🛍 <b>Shop</b> — Browse products and pay with Telebirr, CBE Birr or CBE\n💳 <b>Payments</b> — Paste your bank SMS or transaction number to verify\n📦 <b>My orders</b> — Track pending, paid and delivered orders\n⏳ <b>Pending payments</b> — Finish payment for open orders\n👤 <b>Profile</b> — Your account details\n💬 <b>Support</b> — Help and answers\n📜 <b>Policies</b> — Refunds and warranty\n⌨️ Commands: /start /shop /orders /pending /profile /support /policies /help\n🔒 <b>Security</b> — Delivery happens only after your payment is verified.\n\n{support}",
+        "help": custom_emoji("help") + ' <b>Bro Code Guide</b>\n━━━━━━━━━━━━━━\n' + custom_emoji("store") + ' <b>Shop</b> — Browse available products and place an order.\n' + custom_emoji("payments") + ' <b>Payments</b> — Follow the payment instructions and submit your bank confirmation.\n' + custom_emoji("products") + ' <b>My Orders</b> — Track your orders and their status.\n' + custom_emoji("loading") + ' <b>Pending Payments</b> — Continue an order waiting for payment.\n' + custom_emoji("profile") + ' <b>Profile</b> — View your account information.\n' + custom_emoji("featured") + ' <b>Discount Campaigns</b> — Browse available offers, check their conditions, and claim a discount code.\n' + custom_emoji("rewards") + ' <b>Referral Campaigns</b> — Invite friends using a campaign-specific link and track your progress.\n' + custom_emoji("support") + ' <b>Support</b> — Get help with orders and payments.\n' + custom_emoji("document") + ' <b>Policies</b> — Read our payment, refund, warranty, and campaign policies.\n' + custom_emoji("security") + ' <b>Payment security</b> — Orders are processed only after payment verification.\n\n<b>How referrals work</b>\nYour friend must register through your campaign invite link and use a service listed as eligible in that campaign. Registration alone does not qualify. Airtime or data purchases count only if that service is listed as eligible.\n\n{support}',
         "support_line": "Need a person? Contact {contact}.",
         "support_none": "Need a person? Please contact support.",
-        "n_paid": "✅ <b>Payment verified!</b> Order <b>{order}</b> is paid. We're preparing your item.",
-        "n_review": "⏳ Order <b>{order}</b>: your payment is being checked by our team. This can take a little longer.",
+        "n_paid": custom_emoji("status_paid") + " <b>Payment verified!</b> Order <b>{order}</b> is paid. We're preparing your item.",
+        "n_review": custom_emoji('pending') + " Order <b>{order}</b>: your payment is being checked by our team. This can take a little longer.",
         "n_rejected": "❌ Payment for order <b>{order}</b> was rejected. The order has been cancelled and its reserved stock released. If you still want the item, please place a new order or contact support.",
-        "n_processing": "🛠 Order <b>{order}</b> is being processed.",
-        "n_completed": "🎉 Order <b>{order}</b> is complete. Thank you for choosing Bro Code 5G!",
-        "n_cancelled": "❌ Order <b>{order}</b> was cancelled.",
-        "n_expired": "⌛ Order <b>{order}</b> expired because no payment arrived in time. You can place a new order any time.",
+        "n_processing": custom_emoji('processing') + " Order <b>{order}</b> is being processed.",
+        "n_completed": custom_emoji('celebration') + " Order <b>{order}</b> is complete. Thank you for choosing Bro Code!",
+        "n_cancelled": custom_emoji("status_cancelled") + " Order <b>{order}</b> was cancelled.",
+        "n_expired": custom_emoji("status_expired") + " Order <b>{order}</b> expired because no payment arrived in time. You can place a new order any time.",
         "n_refunded": "↩️ Order <b>{order}</b> was refunded.",
         "status_pending_payment": "Waiting for payment",
         "status_payment_submitted": "Checking payment",
-        "status_paid": "Paid ✅",
+        "status_paid": custom_emoji("status_paid") + " Paid",
         "status_processing": "Processing 🛠",
-        "status_completed": "Completed 🎉",
-        "status_cancelled": "Cancelled",
-        "status_expired": "Expired",
+        "status_completed": custom_emoji("celebration") + " Completed",
+        "status_cancelled": custom_emoji("status_cancelled") + " Cancelled",
+        "status_expired": custom_emoji("status_expired") + " Expired",
         "status_refunded": "Refunded",
         "lang_set": "✅ Language set to English",
         "pick_option": "Pick an option 👇",
@@ -108,9 +118,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_policies": "📜 Policies",
         "btn_channel": "📣 Channel",
         "btn_campaigns": "🏷 Campaigns",
-        "campaigns_title": "🏷 <b>Current campaigns</b>\\n━━━━━━━━━━━━━━\\nBrowse our active discount offers.",
+        "campaigns_title": custom_emoji('featured') + " <b>EXCLUSIVE OFFERS</b>\n━━━━━━━━━━━━━━━━━━\n<i>Explore available discounts and claim an offer.</i>",
         "campaigns_empty": "There are no active discount campaigns right now. Please check again later.",
-        "campaign_item": "🎯 <b>{name}</b>",
+        "campaign_item": "🎯 <b>{name}</b>\n──────────────",
         "campaign_reward_percentage": "💸 Discount: <b>{value}%</b>",
         "campaign_reward_fixed": "💸 Discount: <b>{value} {currency}</b>",
         "campaign_max_discount": "Maximum discount: {value} {currency}",
@@ -118,13 +128,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "campaign_minimum_purchase": "🛒 Minimum purchase: {value} {currency}",
         "campaign_remaining": "🎟 Remaining claims: {count}",
         "campaign_claim_button": "🎁 Claim this offer",
-        "campaign_claim_success": "🎉 <b>Campaign claimed successfully!</b>\\nYour discount code: <code>{code}</code>\\nSave this code. The discount will be applied only when your order meets the campaign requirements.",
+        "campaign_claim_success": "🎉 <b>Campaign claimed successfully!</b>\nYour discount code: <code>{code}</code>\nSave this code. The discount will be applied only when your order meets the campaign requirements.",
         "campaign_claim_failed": "⚠️ We couldn't claim this campaign. You may not meet its requirements, or the offer may no longer be available. Please contact support if needed.",
         "btn_referrals": "🎁 Referrals",
-        "referrals_title": "🎁 <b>Referral rewards</b>\\n━━━━━━━━━━━━━━\\nInvite friends and earn rewards when they use eligible services.",
+        "referrals_title": "🎁 <b>REFERRAL REWARDS</b>\n━━━━━━━━━━━━━━━━━━\n<i>Invite friends and earn rewards when they use eligible services.</i>",
         "referrals_empty": "There are no active referral campaigns right now. Please check back later.",
-        "referral_campaign": "🎯 <b>{name}</b>",
-        "referral_progress": "Your progress:",
+        "referral_campaign": "🏆 <b>{name}</b>\n──────────────",
+        "referral_progress": "📊 <b>YOUR PROGRESS</b>",
         "referral_pending": "⏳ Pending referrals: {count}",
         "referral_qualified": "✅ Qualified referrals: {count}",
         "referral_target": "🎯 Required referrals: {count}",
@@ -141,14 +151,22 @@ TEXTS: dict[str, dict[str, str]] = {
         "profile_none": "not set",
         "pending_title": "⏳ <b>Pending payments</b>\n━━━━━━━━━━━━━━\nThese orders are waiting for payment 👇",
         "pending_empty": "🎉 You have no pending payments.",
-        "profile": "👤 <b>Your profile</b>\n━━━━━━━━━━━━━━\n🪪 Name: {name}\n🔗 Username: {username}\n🆔 ID: <code>{tid}</code>\n📅 Member since: {since}\n✅ Delivered orders: {delivered}\n📦 Total orders: {total}\n🌐 Language: {language}",
-        "support": "💬 <b>Support</b>\n━━━━━━━━━━━━━━\nNeed help with an order or a payment? Send us your <b>order number</b> and a short description.\n\n{contact}\n\n<b>Quick answers</b>\n• <b>Paid but not delivered?</b> Verification is usually instant. Payments above {cap} ETB are checked by our team.\n• <b>Sent a different amount?</b> Contact support with your order number.\n• <b>Paid with a different method?</b> Send the transaction number anyway — we will check it.",
-        "policies": "📜 <b>Our policies</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>Payments</b>\nWe deliver only after your payment is verified against the bank's own confirmation SMS. Send the exact amount; a different amount is checked manually.\n\n2️⃣ <b>Refunds</b>\nIf your payment is verified but we cannot deliver your order, you are refunded in full. Payments sent by mistake (wrong amount or a duplicate) are reviewed case by case — contact support with your order number.\n\n3️⃣ <b>Warranty</b>\nProducts that state a warranty are covered for that period. If there is a problem we replace the service or refund you.\n\n4️⃣ <b>Our promise</b>\nWe are honest about what we sell, we verify every payment, and we answer every support request.",
+        "profile": "👤 <b>YOUR BRO CODE PROFILE</b>\n━━━━━━━━━━━━━━━━━━\n🪪 <b>Account</b>\nName: {name}\nUsername: {username}\nTelegram ID: <code>{tid}</code>\n\n📅 <b>Membership</b>\nMember since: {since}\nLanguage: {language}\n\n📦 <b>ORDER SUMMARY</b>\nDelivered: {delivered}\nTotal orders: {total}",
+        "support": custom_emoji("support") + " <b>Customer Support</b>\n━━━━━━━━━━━━━━\nNeed help with an order, payment, discount, or referral campaign? Send us the relevant details so we can check.\n\n<b>For order or payment issues</b>\n• Your order number.\n• A short description of the problem.\n• The transaction reference or the full bank confirmation SMS, if relevant.\n\n<b>For campaign or referral issues</b>\n• The campaign name.\n• Your claim or referral status.\n• A short explanation of what happened.\n\n<b>Quick answers</b>\n• <b>Paid but not delivered?</b> Verification is usually instant for payments up to {cap} ETB. Larger payments may need manual review.\n• <b>Sent a different amount or paid twice?</b> Contact us with your order number and payment details. We review these cases individually.\n• <b>Used another payment method?</b> Send the transaction reference so our team can check it.\n\nPlease do not send passwords, PINs, or another person's private information.\n\n{contact}",
+        "policies": custom_emoji("document") + ' <b>Our Policies</b>\n━━━━━━━━━━━━━━\n' + custom_emoji("digit_1") + " <b>Payments</b>\nWe process orders only after payment is verified against the bank's confirmation information. Please send the exact amount shown in your order. Payments with a different amount may require manual review.\n\n" + custom_emoji("digit_2") + ' <b>Refunds</b>\nIf your payment is verified but we cannot deliver your order, you receive a full refund. Wrong-amount and duplicate payments are reviewed individually. Contact support with your order number.\n\n' + custom_emoji("digit_3") + ' <b>Warranty</b>\nProducts that state a warranty are covered for the stated period. If there is a problem during that period, we replace the service or refund you.\n\n' + custom_emoji("digit_4") + ' <b>Discount campaigns</b>\nEach campaign has its own conditions. These may include a minimum purchase, minimum number of paid orders, a maximum discount, or a limited number of claims. Check the campaign details before claiming. Claiming a code does not guarantee that it applies to every order; follow the campaign instructions.\n\n' + custom_emoji("digit_5") + ' <b>Referral campaigns</b>\nYour friend must register through the invite link for that campaign and use a service listed as eligible. Registration alone does not qualify. Ordinary airtime or data purchases count only when that service is listed as eligible in the campaign. Rewards and qualification requirements depend on the campaign details.\n\n' + custom_emoji("digit_6") + ' <b>Our commitment</b>\nWe aim to describe our products and campaign conditions clearly, verify payments, and respond to support requests.',
     },
     "am": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
-        "welcome": "✨ <b>Bro Code 5G</b>\n<i>ፕሪሚየም ደንበኝነቶችና የዳታ ፓኬጆች — በፍጥነት።</i>\n\n⚡ ፈጣን ማረጋገጫ\n🔒 ደህንነቱ የተጠበቀ የሀገር ውስጥ ክፍያ\n🕒 ሁልጊዜ ክፍት\n\nለመጀመር ከታች ያለውን ቁልፍ ይጫኑ 👇",
-        "menu_title": "👇 ምን ማድረግ ይፈልጋሉ?",
+        "welcome": (
+            custom_emoji("brand") + " <b>BRO CODE</b>\n"
+            "<i>ፕሪሚየም ደንበኝነቶችና የዳታ ፓኬጆች — በፍጥነት።</i>\n"
+            "━━━━━━━━━━━━━━━━━━\n"
+            + custom_emoji("payments") + " ፈጣን የክፍያ ማረጋገጫ\n"
+            + custom_emoji("welcome_wallet") + " ምቹ የአገር ውስጥ ክፍያዎች\n"
+            + custom_emoji("welcome_gift") + " ዲጂታል ደንበኝነቶችና የዳታ ፓኬጆች\n\n"
+            "ለመጀመር ከታች ያለውን ቁልፍ ይጫኑ " + custom_emoji("welcome_prompt")
+        ),
+        "menu_title": custom_emoji('brand') + " <b>ወደ BRO CODE እንኳን በደህና መጡ</b>\n━━━━━━━━━━━━━━━━━━\nዛሬ ምን ማድረግ ይፈልጋሉ? " + custom_emoji("welcome_prompt"),
         "btn_shop": "🛍 ሱቅ",
         "btn_orders": "📦 ትዕዛዞቼ",
         "btn_language": "🌐 ቋንቋ",
@@ -161,24 +179,24 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_cancel_order": "❌ ትዕዛዙን ሰርዝ",
         "btn_pay": "💳 አሁን ክፈል",
         "btn_change_method": "🔄 የክፍያ መንገድ ቀይር",
-        "shop_title": "🛍 <b>ሱቅ</b>\n━━━━━━━━━━━━━━\nምድብ ይምረጡ 👇",
+        "shop_title": custom_emoji('store') + " <b>BRO CODE STORE</b>\n━━━━━━━━━━━━━━━━━━\n<i>የሚፈልጉትን ዲጂታል አገልግሎት በቀላሉ ያግኙ።</i>\n\nለመጀመር ምድብ ይምረጡ 👇",
         "shop_empty": "ሱቁ አሁን ባዶ ነው። እባክዎ ቆይተው ይመለሱ።",
-        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}",
+        "category_title": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n<i>{description}</i>\n\n<b>ምርቶችን ይመልከቱ</b>\nከታች አማራጭ ይምረጡ 👇",
         "category_empty": "እዚህ ገና ምንም የለም።",
-        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━\n{description}\n\n💰 <b>{price} ብር</b>\n📦 {availability}",
+        "product_card": "{icon} <b>{name}</b>\n━━━━━━━━━━━━━━━━━━\n{description}\n\n<blockquote>💰 <b>ዋጋ</b>\n<b>{price} ብር</b></blockquote>\n📦 <b>የክምችት ሁኔታ</b>\n{availability}",
         "stock_available": "{quantity} በክምችት ውስጥ አለ",
         "stock_unavailable": "ከክምችት ውጭ ነው",
         "stock_changed": "ይቅርታ፣ ይህ ምርት በተፈለገው መጠን አሁን አይገኝም። እባክዎ ወደ ሱቁ ተመልሰው የቅርብ ጊዜ ክምችትን ይመልከቱ።",
         "ask_field": "✍️ እባክዎ ይላኩ: <b>{label}</b>",
         "ask_field_optional": "✍️ እባክዎ ይላኩ: <b>{label}</b>\n(አማራጭ — ለመዝለል - ይላኩ)",
         "field_invalid": "ይህ ትክክል አይመስልም። እባክዎ እንደገና ይሞክሩ።",
-        "confirm_order": "🧾 <b>የትዕዛዝ ማጠቃለያ</b>\n━━━━━━━━━━━━━━\n{icon} {name}\n💰 <b>{price} ብር</b>{details}\n\nሁሉም ትክክል ነው?",
-        "order_created": "✅ <b>ትዕዛዝ {order} ተፈጥሯል</b>\n\n💳 እንዴት መክፈል ይፈልጋሉ?",
+        "confirm_order": "🧾 <b>የትዕዛዝዎን ዝርዝር ይመልከቱ</b>\n━━━━━━━━━━━━━━━━━━\n📦 <b>ምርት</b>\n{icon} {name}\n\n💰 <b>ጠቅላላ ዋጋ</b>\n<b>{price} ብር</b>{details}\n\nከማረጋገጥዎ በፊት ዝርዝሩን ይመልከቱ።",
+        "order_created": custom_emoji('success') + " <b>ትዕዛዝዎ ተፈጥሯል</b>\n━━━━━━━━━━━━━━━━━━\nትዕዛዝ: <code>{order}</code>\n\nትዕዛዝዎ ለክፍያ ዝግጁ ነው።\nከታች የክፍያ መንገድ ይምረጡ 👇",
         "no_methods": "😕 ክፍያ ለጊዜው አይገኝም። እባክዎ ቆይተው ይሞክሩ።",
         "choose_method": "💳 ለትዕዛዝ <b>{order}</b> የክፍያ መንገድ ይምረጡ:",
         "send_text": "📝 እባክዎ የSMS ጽሑፉን (ወይም የግብይት ቁጥሩን) በመልእክት ይላኩ፣ በምስል አይደለም።",
         "session_expired": "ይህ ክፍለ ጊዜ አልፏል። እባክዎ ከዋናው ዝርዝር እንደገና ይጀምሩ።",
-        "pay_title": "💳 <b>በ{method} ይክፈሉ</b>",
+        "pay_title": custom_emoji('payments') + " <b>በ{method} ይክፈሉ</b>",
         "pay_order": "🧾 ትዕዛዝ:  <code>{order}</code>",
         "pay_item": "📦 እቃ:  {item}",
         "pay_amount": "💰 መጠን:  <b>{amount} ብር</b>",
@@ -188,16 +206,16 @@ TEXTS: dict[str, dict[str, str]] = {
         "pay_step_open": "1️⃣ {app} ይክፈቱ",
         "pay_step_send": "2️⃣ {amount} ብር ከላይ ወዳለው {target} ይላኩ",
         "pay_step_paste": "3️⃣ ከባንኩ ({providers}) የደረሰዎትን SMS እዚህ ይለጥፉ",
-        "pay_important": "⚠️ <b>ማወቅ ያለብዎት</b>",
+        "pay_important": custom_emoji('warning') + " <b>ማወቅ ያለብዎት</b>",
         "pay_rule_exact": "• ትክክለኛውን መጠን ይላኩ — የተለየ መጠን በሰው ማረጋገጫ ይታያል።",
         "pay_rule_once": "• እያንዳንዱ የግብይት ቁጥር አንድ ጊዜ ብቻ መጠቀም ይቻላል።",
         "pay_rule_auto": "• ማረጋገጫው በራስ-ሰር ሲሆን ብዙውን ጊዜ ወዲያውኑ ነው።",
         "pay_rule_manual": "• ከ{cap} ብር በላይ ክፍያዎች በቡድናችን ይረጋገጣሉ፤ ትንሽ ሊዘገይ ይችላል።",
         "pay_rule_hold": "• ይህ ትዕዛዝ ለ{minutes} ደቂቃ ይቆያል።",
         "pay_tip": "⚡ <i>ጠቃሚ ምክር: ከከፈሉ በኋላ ወዲያውኑ ሙሉውን SMS (ወይም የግብይት ቁጥሩን ብቻ) ይለጥፉ — ፈጣን ማረጋገጫ ያገኛሉ።</i>",
-        "proof_verified": "✅ <b>ክፍያዎ ተረጋግጧል!</b>\nትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
-        "proof_pending": "📨 ተቀብያለሁ! የባንኩን የማረጋገጫ SMS እየጠበቅን ነው — ብዙውን ጊዜ ጥቂት ሰከንዶች ይወስዳል። ሲረጋገጥ እዚሁ እነግርዎታለሁ።",
-        "proof_review": "⏳ አመሰግናለሁ! የክፍያ መረጃዎ በቡድናችን እየታየ ነው። ትንሽ ሊዘገይ ይችላል። ውጤቱን እዚሁ እነግርዎታለሁ።",
+        "proof_verified": custom_emoji('success') + " <b>ክፍያዎ ተረጋግጧል!</b>\nትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
+        "proof_pending": custom_emoji('pending') + " ተቀብያለሁ! የባንኩን የማረጋገጫ SMS እየጠበቅን ነው — ብዙውን ጊዜ ጥቂት ሰከንዶች ይወስዳል። ሲረጋገጥ እዚሁ እነግርዎታለሁ።",
+        "proof_review": custom_emoji('pending') + " አመሰግናለሁ! የክፍያ መረጃዎ በቡድናችን እየታየ ነው። ትንሽ ሊዘገይ ይችላል። ውጤቱን እዚሁ እነግርዎታለሁ።",
         "proof_not_found": "🤔 በዚህ መልእክት ውስጥ የግብይት ቁጥር አላገኘሁም።\nእባክዎ ከባንኩ የደረሰዎትን <b>ሙሉ SMS</b> ይለጥፉ፣ ወይም የግብይት ቁጥሩን ብቻ ይላኩ።",
         "bank_ask_account": "🏦 እባክዎ የከፈሉበትን <b>የCBE አካውንት የመጨረሻ 4 አሃዞች</b> ይላኩ።",
         "bank_ask_name": "👤 አሁን በዚያ አካውንት ላይ ያለውን <b>ስም</b> ይላኩ (በCBE እንደሚታየው)።",
@@ -206,29 +224,29 @@ TEXTS: dict[str, dict[str, str]] = {
         "order_not_payable": "ይህ ትዕዛዝ ክፍያ መቀበል አይችልም ({status})።",
         "orders_title": "📦 <b>ትዕዛዞቼ</b>\n━━━━━━━━━━━━━━\nዝርዝሩን ለማየት ትዕዛዝ ይጫኑ 👇",
         "orders_empty": "እስካሁን ምንም ትዕዛዝ የለዎትም።",
-        "order_detail": "🧾 <b>ትዕዛዝ {order}</b>\n━━━━━━━━━━━━━━\n📦 {items}\n💰 <b>{total} ብር</b>\n\n{progress}\n📌 {status}",
-        "order_cancelled": "❌ ትዕዛዝ {order} ተሰርዟል።",
+        "order_detail": "🧾 <b>የትዕዛዝ ዝርዝር</b>\n━━━━━━━━━━━━━━━━━━\n🔖 ትዕዛዝ: <code>{order}</code>\n\n📦 <b>ምርቶች</b>\n{items}\n\n💰 <b>ጠቅላላ: {total} ብር</b>\n\n📍 <b>የትዕዛዝ ሂደት</b>\n{progress}\n\nየአሁኑ ሁኔታ: <b>{status}</b>",
+        "order_cancelled": custom_emoji("status_cancelled") + " ትዕዛዝ {order} ተሰርዟል።",
         "error_generic": "😕 የሆነ ችግር ተፈጥሯል። እባክዎ ከጥቂት ጊዜ በኋላ ይሞክሩ።",
         "error_unreachable": "🔌 አሁን ከሱቅ ስርዓቱ ጋር መገናኘት አልቻልኩም። እባክዎ ትንሽ ቆይተው ይሞክሩ።",
         "flow_cancelled": "ተሰርዟል።",
-        "help": "📘 <b>የቦት መመሪያ</b>\n━━━━━━━━━━━━━━\n🛍 <b>ሱቅ</b> — ምርቶችን ይመልከቱ፤ በቴሌብር፣ በCBE ብር ወይም በCBE ይክፈሉ\n💳 <b>ክፍያ</b> — ለማረጋገጥ የባንክ SMS ወይም የግብይት ቁጥር ይለጥፉ\n📦 <b>ትዕዛዞቼ</b> — በመጠበቅ ላይ፣ የተከፈሉና የደረሱ ትዕዛዞችን ይከታተሉ\n⏳ <b>ያልተጠናቀቁ ክፍያዎች</b> — ክፍያቸውን ያልጨረሱ ትዕዛዞችን ይጨርሱ\n👤 <b>መገለጫ</b> — የመለያዎ መረጃ\n💬 <b>ድጋፍ</b> — እገዛና መልሶች\n📜 <b>ፖሊሲዎች</b> — ገንዘብ ተመላሽና ዋስትና\n⌨️ ትዕዛዞች: /start /shop /orders /pending /profile /support /policies /help\n🔒 <b>ደህንነት</b> — እቃ የሚደርሰው ክፍያዎ ከተረጋገጠ በኋላ ብቻ ነው።\n\n{support}",
+        "help": custom_emoji("help") + ' <b>የBro Code መመሪያ</b>\n━━━━━━━━━━━━━━\n' + custom_emoji("store") + ' <b>ሱቅ</b> — ያሉትን ምርቶች ይመልከቱና ትዕዛዝ ያስገቡ።\n' + custom_emoji("payments") + ' <b>ክፍያ</b> — የክፍያ መመሪያውን ተከትለው የባንክ ማረጋገጫዎን ይላኩ።\n' + custom_emoji("products") + ' <b>ትዕዛዞቼ</b> — የትዕዛዞችዎን ሁኔታ ይከታተሉ።\n' + custom_emoji("loading") + ' <b>ያልተጠናቀቁ ክፍያዎች</b> — ክፍያ የሚጠብቅ ትዕዛዝ ይቀጥሉ።\n' + custom_emoji("profile") + ' <b>መገለጫ</b> — የመለያዎን መረጃ ይመልከቱ።\n' + custom_emoji("featured") + ' <b>የቅናሽ ዘመቻዎች</b> — ያሉትን ቅናሾች፣ መስፈርቶቻቸውንና የቅናሽ ኮድ የማግኘት ሁኔታን ይመልከቱ።\n' + custom_emoji("rewards") + ' <b>የሪፈራል ዘመቻዎች</b> — የዘመቻውን ልዩ የግብዣ ሊንክ ለጓደኞችዎ ያጋሩና እድገትዎን ይከታተሉ።\n' + custom_emoji("support") + ' <b>ድጋፍ</b> — ስለ ትዕዛዝና ክፍያ እገዛ ያግኙ።\n' + custom_emoji("document") + ' <b>ፖሊሲዎች</b> — የክፍያ፣ የገንዘብ ተመላሽ፣ የዋስትናና የዘመቻ ደንቦችን ያንብቡ።\n' + custom_emoji("security") + ' <b>የክፍያ ደህንነት</b> — ክፍያ ከተረጋገጠ በኋላ ብቻ ትዕዛዝ ይከናወናል።\n\n<b>ሪፈራል እንዴት ይሰራል?</b>\nጓደኛዎ በዘመቻው የግብዣ ሊንክ መመዝገብና በዘመቻው ብቁ ተብሎ የተዘረዘረ አገልግሎት መጠቀም አለበት። መመዝገብ ብቻውን በቂ አይደለም። የኤርታይም ወይም የዳታ ግዢ የሚቆጠረው ያ አገልግሎት በዘመቻው ብቁ ተብሎ ከተዘረዘረ ብቻ ነው።\n\n{support}',
         "support_line": "ሰው ያስፈልግዎታል? {contact} ን ያግኙ።",
         "support_none": "ሰው ያስፈልግዎታል? እባክዎ ድጋፍ ሰጪውን ያግኙ።",
-        "n_paid": "✅ <b>ክፍያዎ ተረጋግጧል!</b> ትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
-        "n_review": "⏳ ትዕዛዝ <b>{order}</b>: ክፍያዎ በቡድናችን እየታየ ነው። ትንሽ ሊዘገይ ይችላል።",
+        "n_paid": custom_emoji("status_paid") + " <b>ክፍያዎ ተረጋግጧል!</b> ትዕዛዝ <b>{order}</b> ተከፍሏል። እቃዎን እያዘጋጀን ነው።",
+        "n_review": custom_emoji('pending') + " ትዕዛዝ <b>{order}</b>: ክፍያዎ በቡድናችን እየታየ ነው። ትንሽ ሊዘገይ ይችላል።",
         "n_rejected": "❌ የትዕዛዝ <b>{order}</b> ክፍያ ተቀባይነት አላገኘም። ትዕዛዙ ተሰርዟል፤ ለዚህ ትዕዛዝ የተያዘው እቃ ከክምችት ተለቋል። እቃውን አሁንም ከፈለጉ አዲስ ትዕዛዝ ያስገቡ ወይም ድጋፍ ሰጪውን ያግኙ።",
-        "n_processing": "🛠 ትዕዛዝ <b>{order}</b> በሂደት ላይ ነው።",
-        "n_completed": "🎉 ትዕዛዝ <b>{order}</b> ተጠናቋል። Bro Code 5G ን ስለመረጡ እናመሰግናለን!",
-        "n_cancelled": "❌ ትዕዛዝ <b>{order}</b> ተሰርዟል።",
-        "n_expired": "⌛ ትዕዛዝ <b>{order}</b> ክፍያ በጊዜው ስላልደረሰ ጊዜው አልፏል። በማንኛውም ጊዜ አዲስ ትዕዛዝ ማዘዝ ይችላሉ።",
+        "n_processing": custom_emoji('processing') + " ትዕዛዝ <b>{order}</b> በሂደት ላይ ነው።",
+        "n_completed": custom_emoji('celebration') + " ትዕዛዝ <b>{order}</b> ተጠናቋል። Bro Code ን ስለመረጡ እናመሰግናለን!",
+        "n_cancelled": custom_emoji("status_cancelled") + " ትዕዛዝ <b>{order}</b> ተሰርዟል።",
+        "n_expired": custom_emoji("status_expired") + " ትዕዛዝ <b>{order}</b> ክፍያ በጊዜው ስላልደረሰ ጊዜው አልፏል። በማንኛውም ጊዜ አዲስ ትዕዛዝ ማዘዝ ይችላሉ።",
         "n_refunded": "↩️ ትዕዛዝ <b>{order}</b> ተመላሽ ተደርጓል።",
         "status_pending_payment": "ክፍያ በመጠበቅ ላይ",
         "status_payment_submitted": "ክፍያ በማረጋገጥ ላይ",
-        "status_paid": "ተከፍሏል ✅",
+        "status_paid": custom_emoji("status_paid") + " ተከፍሏል",
         "status_processing": "በሂደት ላይ 🛠",
-        "status_completed": "ተጠናቋል 🎉",
-        "status_cancelled": "ተሰርዟል",
-        "status_expired": "ጊዜው አልፏል",
+        "status_completed": custom_emoji("celebration") + " ተጠናቋል",
+        "status_cancelled": custom_emoji("status_cancelled") + " ተሰርዟል",
+        "status_expired": custom_emoji("status_expired") + " ጊዜው አልፏል",
         "status_refunded": "ተመላሽ ተደርጓል",
         "lang_set": "✅ ቋንቋ ወደ አማርኛ ተቀይሯል",
         "pick_option": "አንድ ይምረጡ 👇",
@@ -241,9 +259,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_policies": "📜 ፖሊሲዎች",
         "btn_channel": "📣 ቻናል",
         "btn_campaigns": "🏷 የቅናሽ ዘመቻዎች",
-        "campaigns_title": "🏷 <b>አሁን ያሉ የቅናሽ ዘመቻዎች</b>\\n━━━━━━━━━━━━━━\\nያሉትን የቅናሽ አቅርቦቶች ይመልከቱ።",
+        "campaigns_title": custom_emoji('featured') + " <b>የቅናሽ አቅርቦቶች</b>\n━━━━━━━━━━━━━━━━━━\n<i>ያሉትን ቅናሾች ይመልከቱና ይጠቀሙ።</i>",
         "campaigns_empty": "በአሁኑ ጊዜ ንቁ የቅናሽ ዘመቻ የለም። እባክዎ ቆይተው ይመለሱ።",
-        "campaign_item": "🎯 <b>{name}</b>",
+        "campaign_item": "🎯 <b>{name}</b>\n──────────────",
         "campaign_reward_percentage": "💸 ቅናሽ: <b>{value}%</b>",
         "campaign_reward_fixed": "💸 ቅናሽ: <b>{value} {currency}</b>",
         "campaign_max_discount": "ከፍተኛ ቅናሽ: {value} {currency}",
@@ -251,13 +269,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "campaign_minimum_purchase": "🛒 ዝቅተኛ የግዢ መጠን: {value} {currency}",
         "campaign_remaining": "🎟 የቀሩ የይገባኛል ጥያቄዎች: {count}",
         "campaign_claim_button": "🎁 ቅናሹን ያግኙ",
-        "campaign_claim_success": "🎉 <b>ዘመቻውን በተሳካ ሁኔታ ጠይቀዋል!</b>\\nየቅናሽ ኮድዎ: <code>{code}</code>\\nይህን ኮድ ያስቀምጡና ትዕዛዝ ሲያዙ የዘመቻውን መመሪያ ይከተሉ።",
+        "campaign_claim_success": "🎉 <b>ዘመቻውን በተሳካ ሁኔታ ጠይቀዋል!</b>\nየቅናሽ ኮድዎ: <code>{code}</code>\nይህን ኮድ ያስቀምጡና ትዕዛዝ ሲያዙ የዘመቻውን መመሪያ ይከተሉ።",
         "campaign_claim_failed": "⚠️ ይህን ዘመቻ መጠየቅ አልተቻለም። መስፈርቶቹን ላያሟሉ ወይም አቅርቦቱ ላይኖር ይችላል። ድጋፍ ሰጪውን ያግኙ።",
         "btn_referrals": "🎁 የሪፈራል ሽልማቶች",
-        "referrals_title": "🎁 <b>የሪፈራል ሽልማቶች</b>\\n━━━━━━━━━━━━━━\\nጓደኞችዎን ይጋብዙ፤ ተገቢ አገልግሎት ሲጠቀሙ ሽልማት ያግኙ።",
+        "referrals_title": "🎁 <b>የሪፈራል ሽልማቶች</b>\n━━━━━━━━━━━━━━━━━━\n<i>ጓደኞችዎን ይጋብዙና ተገቢ አገልግሎት ሲጠቀሙ ሽልማት ያግኙ።</i>",
         "referrals_empty": "በአሁኑ ጊዜ ንቁ የሪፈራል ዘመቻ የለም። እባክዎ ቆይተው ይመለሱ።",
-        "referral_campaign": "🎯 <b>{name}</b>",
-        "referral_progress": "የእርስዎ እድገት:",
+        "referral_campaign": "🏆 <b>{name}</b>\n──────────────",
+        "referral_progress": "📊 <b>የእርስዎ እድገት</b>",
         "referral_pending": "⏳ በመጠባበቅ ላይ ያሉ: {count}",
         "referral_qualified": "✅ የተሟሉ ሪፈራሎች: {count}",
         "referral_target": "🎯 የሚያስፈልጉ ሪፈራሎች: {count}",
@@ -275,8 +293,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "pending_title": "⏳ <b>ያልተጠናቀቁ ክፍያዎች</b>\n━━━━━━━━━━━━━━\nክፍያ የሚጠብቁ ትዕዛዞች 👇",
         "pending_empty": "🎉 ምንም ያልተጠናቀቀ ክፍያ የለዎትም።",
         "profile": "👤 <b>መገለጫዎ</b>\n━━━━━━━━━━━━━━\n🪪 ስም: {name}\n🔗 የተጠቃሚ ስም: {username}\n🆔 መለያ: <code>{tid}</code>\n📅 አባል ከ: {since}\n✅ የደረሱ ትዕዛዞች: {delivered}\n📦 ጠቅላላ ትዕዛዞች: {total}\n🌐 ቋንቋ: {language}",
-        "support": "💬 <b>ድጋፍ</b>\n━━━━━━━━━━━━━━\nስለ ትዕዛዝ ወይም ክፍያ እገዛ ይፈልጋሉ? <b>የትዕዛዝ ቁጥርዎን</b> እና አጭር መግለጫ ይላኩልን።\n\n{contact}\n\n<b>ፈጣን መልሶች</b>\n• <b>ከፍያለሁ ግን አልደረሰኝም?</b> ማረጋገጫው ብዙውን ጊዜ ወዲያውኑ ነው። ከ{cap} ብር በላይ የሆኑ በቡድናችን ይታያሉ።\n• <b>የተለየ መጠን ልኬያለሁ?</b> የትዕዛዝ ቁጥርዎን ይዘው ድጋፍ ሰጪውን ያግኙ።\n• <b>በሌላ መንገድ ከፍያለሁ?</b> የግብይት ቁጥሩን ይላኩ — እኛ እናጣራለን።",
-        "policies": "📜 <b>ፖሊሲዎቻችን</b>\n━━━━━━━━━━━━━━\n1️⃣ <b>ክፍያዎች</b>\nእቃ የምናደርሰው ክፍያዎ ከባንኩ የማረጋገጫ SMS ጋር ከተረጋገጠ በኋላ ብቻ ነው። ትክክለኛውን መጠን ይላኩ፤ የተለየ መጠን በሰው ይታያል።\n\n2️⃣ <b>ገንዘብ ተመላሽ</b>\nክፍያዎ ተረጋግጦ ትዕዛዝዎን ማድረስ ካልቻልን ሙሉ ገንዘብዎ ይመለሳል። በስህተት የተላኩ ክፍያዎች (የተሳሳተ መጠን ወይም ድግግሞሽ) እያንዳንዳቸው ይታያሉ — የትዕዛዝ ቁጥርዎን ይዘው ድጋፍ ሰጪውን ያግኙ።\n\n3️⃣ <b>ዋስትና</b>\nዋስትና የተጠቀሰባቸው ምርቶች በዚያ ጊዜ ውስጥ ይሸፈናሉ። ችግር ካለ አገልግሎቱን እንተካለን ወይም ገንዘብ እንመልሳለን።\n\n4️⃣ <b>ቃላችን</b>\nስለምንሸጠው ነገር ሐቀኞች ነን፤ እያንዳንዱን ክፍያ እናረጋግጣለን፤ ለእያንዳንዱ የድጋፍ ጥያቄ ምላሽ እንሰጣለን።",
+        "support": custom_emoji("support") + ' <b>የደንበኞች ድጋፍ</b>\n━━━━━━━━━━━━━━\nስለ ትዕዛዝ፣ ክፍያ፣ ቅናሽ ወይም የሪፈራል ዘመቻ እገዛ ከፈለጉ እባክዎ ተዛማጅ መረጃዎችን ይላኩልን።\n\n<b>ስለ ትዕዛዝ ወይም ክፍያ</b>\n• የትዕዛዝ ቁጥርዎን ይላኩ።\n• ችግሩን በአጭሩ ያብራሩ።\n• አስፈላጊ ከሆነ የግብይት ቁጥሩን ወይም ሙሉ የባንክ ማረጋገጫ SMS ይላኩ።\n\n<b>ስለ ዘመቻ ወይም ሪፈራል</b>\n• የዘመቻውን ስም ይግለጹ።\n• የቅናሽ ወይም የሪፈራል ሁኔታዎን ይግለጹ።\n• የተፈጠረውን ችግር በአጭሩ ያብራሩ።\n\n<b>ፈጣን መልሶች</b>\n• <b>ከፍያለሁ ግን እቃው አልደረሰኝም?</b> እስከ {cap} ብር የሚደርሱ ክፍያዎች ብዙውን ጊዜ ወዲያውኑ ይረጋገጣሉ። ከዚያ በላይ የሆኑ ክፍያዎች በቡድናችን ሊታዩ ይችላሉ።\n• <b>የተለየ መጠን ወይም ሁለት ጊዜ ከፍያለሁ?</b> የትዕዛዝ ቁጥርዎንና የክፍያ መረጃዎን ይዘው ያነጋግሩን። እያንዳንዱን ጉዳይ ለይተን እንመረምራለን።\n• <b>በሌላ የክፍያ ዘዴ ከፍያለሁ?</b> የግብይት ቁጥሩን ይላኩልን።\n\nእባክዎ የይለፍ ቃል፣ PIN ወይም የሌላ ሰው የግል መረጃ አይላኩ።\n\n{contact}',
+        "policies": custom_emoji("document") + ' <b>የእኛ ፖሊሲዎች</b>\n━━━━━━━━━━━━━━\n' + custom_emoji("digit_1") + ' <b>ክፍያዎች</b>\nክፍያዎ በባንኩ የማረጋገጫ መረጃ ከተረጋገጠ በኋላ ብቻ ትዕዛዝዎን እናስኬዳለን። በትዕዛዝዎ ላይ የተጠቀሰውን ትክክለኛ መጠን ይክፈሉ። የተለየ መጠን የሰው ማረጋገጫ ሊያስፈልገው ይችላል።\n\n' + custom_emoji("digit_2") + ' <b>ገንዘብ ተመላሽ</b>\nክፍያዎ ተረጋግጦ ትዕዛዝዎን ማድረስ ካልቻልን ሙሉ ገንዘብዎ ይመለሳል። የተሳሳተ መጠን ወይም ድግግሞሽ ያለው ክፍያ እያንዳንዱ ለየብቻ ይመረመራል። የትዕዛዝ ቁጥርዎን ይዘው ድጋፍን ያግኙ።\n\n' + custom_emoji("digit_3") + ' <b>ዋስትና</b>\nዋስትና የተጠቀሰላቸው ምርቶች በተጠቀሰው ጊዜ ውስጥ ይሸፈናሉ። በዚያ ጊዜ ውስጥ ችግር ካለ አገልግሎቱን እንተካለን ወይም ገንዘብ እንመልሳለን።\n\n' + custom_emoji("digit_4") + ' <b>የቅናሽ ዘመቻዎች</b>\nእያንዳንዱ ዘመቻ የራሱ መስፈርቶች አሉት። እነዚህም ዝቅተኛ የግዢ መጠን፣ ዝቅተኛ የተከፈሉ ትዕዛዞች ብዛት፣ ከፍተኛ የቅናሽ ገደብ ወይም የተገደበ የቅናሽ ኮድ ብዛት ሊያካትቱ ይችላሉ። ከመጠየቅዎ በፊት የዘመቻውን ዝርዝር ያንብቡ። ኮድ ማግኘት በሁሉም ትዕዛዞች ላይ እንደሚሰራ ዋስትና አይደለም፤ የዘመቻውን መመሪያ ይከተሉ።\n\n' + custom_emoji("digit_5") + ' <b>የሪፈራል ዘመቻዎች</b>\nጓደኛዎ በዘመቻው የግብዣ ሊንክ መመዝገብና ብቁ ተብሎ የተዘረዘረ አገልግሎት መጠቀም አለበት። መመዝገብ ብቻውን በቂ አይደለም። የተለመዱ የኤርታይም ወይም የዳታ ግዢዎች የሚቆጠሩት ያ አገልግሎት በዘመቻው ብቁ ተብሎ ከተዘረዘረ ብቻ ነው። የሽልማትና የብቁነት መስፈርቶች በዘመቻው ዝርዝር ላይ ይወሰናሉ።\n\n' + custom_emoji("digit_6") + ' <b>ቃላችን</b>\nስለምንሸጣቸው ምርቶችና የዘመቻ መስፈርቶች ግልጽ መረጃ ለመስጠት፣ ክፍያዎችን ለማረጋገጥና ለድጋፍ ጥያቄዎች ምላሽ ለመስጠት እንጥራለን።',
     },
 }
 
@@ -295,9 +313,72 @@ METHODS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
+# Convert selected customer-facing message icons to Telegram custom emojis.
+_MESSAGE_EMOJI_REPLACEMENTS = {
+    "en": {
+        "choose_language": {"🌐": "language"},
+        "help": {
+            "📘": "document", "🛍": "store", "💳": "payments",
+            "📦": "products", "⏳": "loading", "👤": "profile",
+            "💬": "support", "📜": "document", "🔒": "security",
+        },
+        "orders_title": {"📦": "products", "👇": "navigation"},
+        "order_detail": {
+            "🧾": "receipt", "🔖": "ticket", "📦": "products",
+            "💰": "money", "📍": "navigation",
+        },
+        "pending_title": {"⏳": "loading"},
+        "pending_empty": {"🎉": "celebration"},
+        "profile": {
+            "👤": "profile", "🪪": "contact", "📅": "calendar",
+            "📦": "products",
+        },
+        "support": {"💬": "support"},
+        "policies": {
+            "📜": "document",
+            "1️⃣": "digit_1", "2️⃣": "digit_2",
+            "3️⃣": "digit_3", "4️⃣": "digit_4",
+        },
+    },
+    "am": {
+        "choose_language": {"🌐": "language"},
+        "help": {
+            "📘": "document", "🛍": "store", "💳": "payments",
+            "📦": "products", "⏳": "loading", "👤": "profile",
+            "💬": "support", "📜": "document", "🔒": "security",
+        },
+        "orders_title": {"📦": "products", "👇": "navigation"},
+        "order_detail": {
+            "🧾": "receipt", "🔖": "ticket", "📦": "products",
+            "💰": "money", "📍": "navigation",
+        },
+        "pending_title": {"⏳": "loading"},
+        "pending_empty": {"🎉": "celebration"},
+        "profile": {
+            "👤": "profile", "🪪": "contact", "🔗": "contact",
+            "🆔": "information", "📅": "calendar",
+            "✅": "success", "📦": "products", "🌐": "language",
+        },
+        "support": {"💬": "support"},
+        "policies": {
+            "📜": "document",
+            "1️⃣": "digit_1", "2️⃣": "digit_2",
+            "3️⃣": "digit_3", "4️⃣": "digit_4",
+        },
+    },
+}
+
+for _language, _templates in _MESSAGE_EMOJI_REPLACEMENTS.items():
+    for _key, _replacements in _templates.items():
+        for _ordinary_emoji, _icon_name in _replacements.items():
+            TEXTS[_language][_key] = TEXTS[_language][_key].replace(
+                _ordinary_emoji, custom_emoji(_icon_name)
+            )
+
+
 # ---------------------------------------------------------------- menu labels (persistent bottom bar)
 MENU_LABELS: dict[str, set[str]] = {
-    action: {TEXTS[lang][f"btn_{action}"] for lang in LANGS}
+    action: {button_text(TEXTS[lang][f"btn_{action}"]) for lang in LANGS}
     for action in ("shop", "orders", "pending", "profile", "support", "language", "help", "policies", "campaigns", "referrals")
 }
 
@@ -392,11 +473,16 @@ def instruction_text(
     """The payment screen: a card with the account in a highlighted box and numbered steps."""
     names = _method(lang, method)
     amount_text = money(amount)
+    payment_icon = {
+        "telebirr": "telebirr",
+        "cbe_birr": "cbe_birr",
+        "bank_transfer": "cbe_birr",
+    }.get(method, "payments")
 
     blocks = []
     for account in accounts:
         lines = [
-            f"🏦 {names['number']}",
+            f"{custom_emoji(payment_icon)} {names['number']}",
             f"<code>{esc(account['account_number'])}</code>",
             t(lang, "pay_name", name=esc(account["account_name"])),
         ]

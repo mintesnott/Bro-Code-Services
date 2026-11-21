@@ -102,7 +102,7 @@ export default function TelegramConnectorPage() {
         </p>
         <h2 className="mt-2 text-2xl font-bold text-brand-dark">Telegram connector</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          Link your personal Telegram account to your Bro Code 5G dashboard account.
+          Link your personal Telegram account to your Bro Code dashboard account.
           This allows the bot to identify you when you manage assigned orders.
         </p>
       </div>
@@ -133,7 +133,7 @@ export default function TelegramConnectorPage() {
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="font-semibold text-amber-800">Telegram account not linked</p>
             <p className="mt-1 text-sm text-amber-700">
-              Generate a code below and send it to the Bro Code 5G bot.
+              Generate a code below and send it to the Bro Code bot.
             </p>
           </div>
         )}
@@ -145,7 +145,7 @@ export default function TelegramConnectorPage() {
           <ol className="mt-4 list-decimal space-y-3 pl-5 text-sm leading-6 text-slate-600">
             <li>Make sure your Telegram account is authorized by the bot administrator.</li>
             <li>Generate a one-time linking code below.</li>
-            <li>Open a private chat with the Bro Code 5G bot.</li>
+            <li>Open a private chat with the Bro Code bot.</li>
             <li>Send the command shown below before the code expires.</li>
             <li>Return here and refresh the connection status.</li>
           </ol>

@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -500,6 +501,66 @@ async def test_cbe_mobile_banking_debit_is_stored_for_review_without_transaction
         )
     ).json()
     assert transactions == []
+
+async def test_outgoing_sms_can_be_marked_reviewed_and_retained_in_history(
+    client, device_h, super_h, admin_h
+):
+    message = (
+        "Dear Test Sender A debit transaction of ETB 5.00 has occurred "
+        "on your account 1**8219. Service charge of ETB 0.00 and VAT(15%) "
+        "of ETB 0.00 and Disaster Recovery(5%) of 0.00 with total of "
+        "ETB 5.00. Your current balance is ETB 125,816.54. "
+        "Thanks for Banking with CBE."
+    )
+    ingested = await sms(client, device_h, message, sender="CBE")
+    assert ingested.status_code == 200
+    message_id = ingested.json()["message_id"]
+    assert message_id is not None
+
+    review_url = f"{API}/admin/device-messages/{message_id}/review"
+
+    # A regular admin must not be able to resolve global SMS review records.
+    denied = await client.post(review_url, headers=admin_h)
+    assert denied.status_code == 403
+
+    reviewed = await client.post(review_url, headers=super_h)
+    assert reviewed.status_code == 200, reviewed.text
+    reviewed_data = reviewed.json()
+    assert reviewed_data["id"] == message_id
+    assert reviewed_data["reviewed_by"] is not None
+    assert reviewed_data["reviewed_at"] is not None
+
+    # It disappears from the pending list.
+    pending = await client.get(
+        f"{API}/admin/device-messages",
+        params={"status": "outgoing_review", "pending_only": "true"},
+        headers=super_h,
+    )
+    assert pending.status_code == 200
+    assert all(item["id"] != message_id for item in pending.json())
+
+    # The historical record remains accessible by the default query.
+    history = await client.get(
+        f"{API}/admin/device-messages",
+        params={"status": "outgoing_review"},
+        headers=super_h,
+    )
+    assert history.status_code == 200
+    saved = next(item for item in history.json() if item["id"] == message_id)
+    assert saved["reviewed_by"] == reviewed_data["reviewed_by"]
+    assert saved["reviewed_at"] == reviewed_data["reviewed_at"]
+    assert saved["body"] == message
+
+    # Repeated review is rejected rather than silently changing the audit record.
+    repeated = await client.post(review_url, headers=super_h)
+    assert repeated.status_code == 409
+
+    missing = await client.post(
+        f"{API}/admin/device-messages/{uuid.uuid4()}/review",
+        headers=super_h,
+    )
+    assert missing.status_code == 404
+
 
 # ------------------------------------------------------------- what is NOT a payment
 async def test_airtime_recharge_is_ignored_and_not_stored(client, device_h, super_h):

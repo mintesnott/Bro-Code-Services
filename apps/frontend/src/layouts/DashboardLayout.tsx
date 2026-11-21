@@ -127,7 +127,7 @@ export default function DashboardLayout() {
           <div className="brand-mark">BC</div>
           <div className="min-w-0">
             <strong className="block text-[15px] font-bold tracking-tight text-white">
-              Bro Code <span className="text-teal-300">5G</span>
+              Bro Code
             </strong>
             <span className="mt-0.5 block text-[11px] text-slate-400">
               Management workspace
@@ -182,7 +182,7 @@ export default function DashboardLayout() {
       <main className="app-main">
         <header className="app-topbar">
           <div className="min-w-0">
-            <p className="topbar-eyebrow">BRO CODE 5G / WORKSPACE</p>
+            <p className="topbar-eyebrow">BRO CODE / WORKSPACE</p>
             <h1 className="topbar-title">{pageTitle}</h1>
           </div>
           <div className="topbar-actions">
@@ -220,7 +220,7 @@ export default function DashboardLayout() {
         </section>
 
         <footer className="app-footer">
-          <span>© {new Date().getFullYear()} Bro Code 5G. All rights reserved.</span>
+          <span>© {new Date().getFullYear()} Bro Code. All rights reserved.</span>
           <span className="footer-developer">
             Developed by <strong>Melos K.</strong>
             <span className="footer-separator">·</span>
@@ -261,7 +261,7 @@ export default function DashboardLayout() {
               </svg>
             </div>
 
-            <p className="logout-dialog-eyebrow">BRO CODE 5G</p>
+            <p className="logout-dialog-eyebrow">BRO CODE</p>
             <h2 id="logout-dialog-title">Sign out of your workspace?</h2>
             <p id="logout-dialog-description">
               Are you sure you want to end your current session? You will need

@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_, select
@@ -142,6 +143,7 @@ async def list_device_messages(
     db: DbSession,
     admin: CurrentAdmin,
     status: MessageStatus | None = None,
+    pending_only: bool = False,
     limit: int = 50,
     offset: int = 0,
 ):
@@ -152,8 +154,35 @@ async def list_device_messages(
     stmt = select(DeviceMessage).order_by(DeviceMessage.received_at.desc())
     if status:
         stmt = stmt.where(DeviceMessage.status == status)
+    if pending_only:
+        stmt = stmt.where(DeviceMessage.reviewed_at.is_(None))
 
     return (await db.scalars(stmt.limit(min(limit, 200)).offset(offset))).all()
+
+
+@router.post("/device-messages/{message_id}/review", response_model=DeviceMessageOut)
+async def mark_device_message_reviewed(
+    message_id: uuid.UUID,
+    db: DbSession,
+    admin: CurrentAdmin,
+):
+    """Mark one outgoing debit notification as reviewed, retaining its audit record."""
+    if admin.role != "super_admin":
+        raise HTTPException(403, "Only Super Admins can mark device messages reviewed")
+
+    message = await lock_row(db, DeviceMessage, message_id)
+    if message is None:
+        raise HTTPException(404, "Device message not found")
+    if message.status != MessageStatus.OUTGOING_REVIEW:
+        raise HTTPException(409, "Only outgoing review messages can be marked reviewed")
+    if message.reviewed_at is not None:
+        raise HTTPException(409, "Device message has already been reviewed")
+
+    message.reviewed_by = admin.id
+    message.reviewed_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(message)
+    return message
 
 
 @router.post("/payments/{payment_id}/rematch", response_model=PaymentAdminOut)

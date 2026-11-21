@@ -5,6 +5,7 @@ from pathlib import Path
 from bot.admin_text import parse_ids, render_admin_card, render_review_alert
 from bot.logs import channel_target, log_message, mask
 from bot.store import Store
+from bot.visual import emoji_id
 
 DETAIL = {
     "order_number": "BC-7K2M9XQ4", "status": "paid", "total_amount": "2600.00", "currency": "ETB",
@@ -23,11 +24,16 @@ def test_admin_card_has_everything_needed_to_deliver():
     assert "2600.00 ETB" in card and "CBE Birr" in card and "verified automatically" in card
     assert "DJK12AB345C" in card and "455017456" in card and "@abebe_k" in card
     assert "&lt;b&gt;" in card                                      # product names are escaped
+    assert f'emoji-id="{emoji_id("payments")}"' in card
 
 
 def test_admin_card_status_headers_and_override_warning():
-    assert "IN PROGRESS" in render_admin_card({**DETAIL, "status": "processing"})
-    assert "DELIVERED" in render_admin_card({**DETAIL, "status": "completed"})
+    processing = render_admin_card({**DETAIL, "status": "processing"})
+    completed = render_admin_card({**DETAIL, "status": "completed"})
+    assert "IN PROGRESS" in processing
+    assert "DELIVERED" in completed
+    assert f'emoji-id="{emoji_id("processing")}"' in processing
+    assert f'emoji-id="{emoji_id("success")}"' in completed
     override = {**DETAIL, "payments": [{**DETAIL["payments"][0], "verification_method": "override"}]}
     assert "no bank proof" in render_admin_card(override)
 
@@ -38,6 +44,7 @@ def test_review_alert_explains_why():
                             "review_reason": "Amount mismatch: expected 5.00 ETB, received 4.00 ETB"}]}
     alert = render_review_alert(detail)
     assert "needs review" in alert and "Amount mismatch" in alert and "BC-7K2M9XQ4" in alert
+    assert f'emoji-id="{emoji_id("warning")}"' in alert
 
 
 def test_admin_ids_require_valid_unique_positive_integers():

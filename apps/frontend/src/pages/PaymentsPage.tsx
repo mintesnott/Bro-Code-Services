@@ -70,6 +70,8 @@ interface DeviceMessage {
   provider: string | null
   detail: string | null
   bank_transaction_id: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
   created_at: string
 }
 
@@ -253,7 +255,7 @@ export default function PaymentsPage() {
 
       try {
         const result = await apiRequest<DeviceMessage[]>(
-          '/admin/device-messages?status=outgoing_review&limit=200',
+          '/admin/device-messages?status=outgoing_review&pending_only=true&limit=200',
           {},
           accessToken,
         )
@@ -354,6 +356,28 @@ export default function PaymentsPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'The action failed.')
       return false
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  async function markDeviceMessageReviewed(messageId: string) {
+    if (!token || actionLoading) return
+
+    setActionLoading(true)
+    setDeviceMessagesError('')
+
+    try {
+      await apiRequest<unknown>(
+        `/admin/device-messages/${messageId}/review`,
+        { method: 'POST' },
+        token,
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setDeviceMessagesError(
+        err instanceof Error ? err.message : 'Unable to mark this SMS as reviewed.',
+      )
     } finally {
       setActionLoading(false)
     }
@@ -722,6 +746,17 @@ export default function PaymentsPage() {
                         {message.body || 'Original SMS body is unavailable.'}
                       </pre>
                     </details>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void markDeviceMessageReviewed(message.id)}
+                        disabled={actionLoading}
+                        className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {actionLoading ? 'Saving...' : 'Mark reviewed'}
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>

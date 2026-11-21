@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from bot.texts import HEADER, esc, money
+from bot.visual import custom_emoji
 
 STATUS_HEADERS = {
-    "paid": "💰 <b>PAID — deliver this order</b>",
-    "processing": "🛠 <b>IN PROGRESS</b>",
-    "completed": "✅ <b>DELIVERED</b>",
+    "paid": f"{custom_emoji('payments')} <b>PAID — deliver this order</b>",
+    "processing": f"{custom_emoji('processing')} <b>IN PROGRESS</b>",
+    "completed": f"{custom_emoji('success')} <b>DELIVERED</b>",
 }
 VERIFICATION = {
     "auto": "verified automatically",
@@ -50,41 +51,107 @@ def _customer_line(detail: dict) -> str:
 
 
 def render_admin_card(detail: dict) -> str:
-    """Everything an admin needs to deliver the order: what, to whom/where, how much, how it was verified."""
-    lines = [STATUS_HEADERS.get(detail["status"], f"📌 <b>{esc(detail['status'])}</b>"), HEADER]
-    lines.append(f"🧾 Order: <code>{esc(detail['order_number'])}</code>")
-    for item in detail["items"]:
-        quantity = item.get("quantity", 1)
-        lines.append(f"📦 {esc(item['product_name'])}" + (f" × {quantity}" if quantity != 1 else ""))
-        for key, value in (item.get("customer_input") or {}).items():
-            lines.append(f"    ▸ {esc(_pretty(key))}: <code>{esc(value)}</code>")
-    lines.append(f"💵 Amount: <b>{money(detail['total_amount'])} {esc(detail.get('currency', 'ETB'))}</b>")
+    """Render a clear delivery card with order, item, payment and customer sections."""
+    status = detail["status"]
+    status_header = STATUS_HEADERS.get(
+        status, f"📌 <b>{esc(status)}</b>"
+    )
+
+    lines = [
+        status_header,
+        HEADER,
+        "",
+        "🧾 <b>ORDER DETAILS</b>",
+        f"Order: <code>{esc(detail['order_number'])}</code>",
+        "",
+        "📦 <b>ITEMS &amp; DELIVERY DETAILS</b>",
+    ]
+
+    items = detail.get("items") or []
+    if not items:
+        lines.append("No item details available.")
+    else:
+        for item in items:
+            quantity = item.get("quantity", 1)
+            product_line = f"• {esc(item['product_name'])}"
+            if quantity != 1:
+                product_line += f" × {quantity}"
+            lines.append(product_line)
+
+            for key, value in (item.get("customer_input") or {}).items():
+                lines.append(
+                    f"   ▸ {esc(_pretty(key))}: <code>{esc(value)}</code>"
+                )
+
+    lines.extend([
+        "",
+        "💳 <b>PAYMENT DETAILS</b>",
+        f"Amount: <b>{money(detail['total_amount'])} "
+        f"{esc(detail.get('currency', 'ETB'))}</b>",
+    ])
 
     payment = _payment(detail)
     if payment:
-        method = METHOD_NAMES.get(payment["method"], payment["method"])
-        how = VERIFICATION.get(payment.get("verification_method") or "", payment["status"])
-        lines.append(f"💳 Paid via {esc(method)} · {how}")
+        raw_method = payment.get("method") or "?"
+        method = METHOD_NAMES.get(raw_method, raw_method)
+        how = VERIFICATION.get(
+            payment.get("verification_method") or "",
+            payment.get("status") or "unknown",
+        )
+        lines.append(f"Method: {esc(method)}")
+        lines.append(f"Verification: {esc(how)}")
+
         if payment.get("claimed_reference"):
-            lines.append(f"🔗 Ref: <code>{esc(payment['claimed_reference'])}</code>")
+            lines.append(
+                f"Reference: <code>{esc(payment['claimed_reference'])}</code>"
+            )
         if payment.get("admin_note"):
             lines.append(f"📝 Admin note: {esc(payment['admin_note'])}")
-    lines.append(_customer_line(detail))
+
+    lines.extend([
+        "",
+        "👤 <b>CUSTOMER DETAILS</b>",
+        _customer_line(detail),
+    ])
+
     return "\n".join(lines)
 
 
 def render_review_alert(detail: dict) -> str:
+    """Highlight the payment claim, its review reason and the next admin action."""
     payment = _payment(detail) or {}
-    method = METHOD_NAMES.get(payment.get("method"), payment.get("method") or "?")
+    raw_method = payment.get("method") or "?"
+    method = METHOD_NAMES.get(raw_method, raw_method)
+
     lines = [
-        "⚠️ <b>Payment needs review</b>",
+        f"{custom_emoji('warning')} <b>Payment needs review</b>",
         HEADER,
+        "",
         f"🧾 Order: <code>{esc(detail['order_number'])}</code>",
-        f"💵 Expected: <b>{money(detail['total_amount'])} {esc(detail.get('currency', 'ETB'))}</b> via {esc(method)}",
+        f"💵 Expected amount: <b>{money(detail['total_amount'])} "
+        f"{esc(detail.get('currency', 'ETB'))}</b>",
+        f"💳 Payment method: {esc(method)}",
     ]
+
     if payment.get("claimed_reference"):
-        lines.append(f"🔗 Ref: <code>{esc(payment['claimed_reference'])}</code>")
+        lines.append(
+            f"🔗 Transaction reference: "
+            f"<code>{esc(payment['claimed_reference'])}</code>"
+        )
+
     if payment.get("review_reason"):
-        lines.append(f"❓ Reason: {esc(payment['review_reason'])}")
-    lines += [_customer_line(detail), "", "Approve or reject it in the admin API (Payments → needs_review)."]
+        lines.extend([
+            "",
+            f"❓ <b>Review reason</b>",
+            esc(payment["review_reason"]),
+        ])
+
+    lines.extend([
+        "",
+        "👤 <b>CUSTOMER</b>",
+        _customer_line(detail),
+        "",
+        "➡️ Open <b>Payments</b> in the admin portal and review this claim.",
+    ])
+
     return "\n".join(lines)

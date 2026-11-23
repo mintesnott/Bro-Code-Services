@@ -11,7 +11,19 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
-from app.models import AdminNotificationOutbox, Customer, Order, OrderAssignment, OrderStatus, Payment, PaymentMethod, PaymentStatus, ReceivingAccount
+from app.models import (
+    AdminNotificationOutbox,
+    Customer,
+    Order,
+    OrderAssignment,
+    OrderStatus,
+    Payment,
+    PaymentMethod,
+    PaymentStatus,
+    ProductNotificationEvent,
+    ProductNotificationOutbox,
+    ReceivingAccount,
+)
 from app.models.admin_user import AdminUser
 from app.models.telegram_link_token import TelegramLinkToken
 from app.models.rewards import (
@@ -980,6 +992,151 @@ async def acknowledge_admin_outbox_failed(
         "status": "pending",
         "retry_after_seconds": delay_seconds,
         "assigned_admin_telegram_id": row.assigned_admin_telegram_id,
+    }
+
+
+
+
+# ------------------------------------------------------------------ product notification outbox
+class ProductNotificationFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+    permanent: bool = False
+
+
+async def _locked_product_notification_outbox(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> ProductNotificationOutbox:
+    row = await db.scalar(
+        select(ProductNotificationOutbox)
+        .where(ProductNotificationOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(409, "Product notification lease is invalid or expired")
+
+    return row
+
+
+@router.post("/product-notifications/outbox/claim")
+async def claim_product_notification_outbox(db: DbSession, limit: int = 20):
+    """Claim due product notifications for Telegram delivery."""
+    now = now_utc()
+
+    stmt = (
+        select(
+            ProductNotificationOutbox,
+            ProductNotificationEvent,
+            Customer,
+        )
+        .join(
+            ProductNotificationEvent,
+            ProductNotificationEvent.id == ProductNotificationOutbox.event_id,
+        )
+        .join(
+            Customer,
+            Customer.id == ProductNotificationOutbox.customer_id,
+        )
+        .where(
+            ProductNotificationOutbox.status == "pending",
+            ProductNotificationOutbox.next_attempt_at <= now,
+            or_(
+                ProductNotificationOutbox.locked_until.is_(None),
+                ProductNotificationOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            ProductNotificationOutbox.next_attempt_at,
+            ProductNotificationOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(
+            skip_locked=True,
+            of=ProductNotificationOutbox,
+        )
+    )
+
+    rows = (await db.execute(stmt)).all()
+    result = []
+
+    for outbox, event, customer in rows:
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+
+        result.append({
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "attempts": outbox.attempts,
+            "customer_telegram_id": customer.telegram_id,
+            "event_type": event.event_type,
+            "product": event.product_snapshot,
+        })
+
+    await db.commit()
+    return result
+
+
+@router.post("/product-notifications/outbox/{outbox_id}/sent")
+async def acknowledge_product_notification_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_product_notification_outbox(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/product-notifications/outbox/{outbox_id}/failed")
+async def acknowledge_product_notification_failed(
+    outbox_id: uuid.UUID,
+    payload: ProductNotificationFailureIn,
+    db: DbSession,
+):
+    row = await _locked_product_notification_outbox(
+        db, outbox_id, payload.lease_token
+    )
+
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    if payload.permanent:
+        row.status = "failed"
+        await db.commit()
+        return {"status": "failed", "permanent": True}
+
+    delay_seconds = min(
+        1800,
+        30 * (2 ** min(max(row.attempts - 1, 0), 10)),
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "permanent": False,
+        "retry_after_seconds": delay_seconds,
     }
 
 

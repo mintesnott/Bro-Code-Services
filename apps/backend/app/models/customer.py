@@ -14,5 +14,8 @@ class Customer(UUIDPKMixin, TimestampMixin, Base):
     phone: Mapped[str | None] = mapped_column(String(20), unique=True, index=True)
     email: Mapped[str | None] = mapped_column(String(255), unique=True)
     is_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    new_product_notifications_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     orders = relationship("Order", back_populates="customer")

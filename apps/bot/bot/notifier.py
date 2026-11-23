@@ -7,7 +7,7 @@ import logging
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 
-from bot import admin_notify, logs
+from bot import admin_notify, logs, product_notify
 from bot.api import Backend, BackendError
 from bot.events import TERMINAL, change_message_key, state_key
 from bot.store import Store
@@ -19,6 +19,7 @@ log = logging.getLogger("bot.notifier")
 async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     # Process paid-order assignments even when no customer orders are being watched.
     await admin_notify.deliver_outbox(bot, backend, settings)
+    await product_notify.deliver_outbox(bot, backend, store)
 
     watched = await store.watched()
     if not watched:

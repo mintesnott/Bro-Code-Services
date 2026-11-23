@@ -24,3 +24,7 @@ from app.models.rewards import (
     RewardTransactionType,
     RewardType,
 )  # noqa: F401
+from app.models.product_notification import (
+    ProductNotificationEvent,
+    ProductNotificationOutbox,
+)  # noqa: F401

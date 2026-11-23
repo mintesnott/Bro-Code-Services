@@ -5,6 +5,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Order, OrderItem, Product
+from app.services.product_notifications import (
+    BACK_IN_STOCK,
+    record_product_notification_event,
+)
 from app.models.order import InventoryStatus
 
 
@@ -125,6 +129,11 @@ async def release_order_inventory(db: AsyncSession, order: Order) -> None:
     quantities = await _order_quantities(db, order)
     products = await _lock_products(db, quantities)
 
+    previous_available = {
+        product_id: product.available_quantity
+        for product_id, product in products.items()
+    }
+
     for product_id, quantity in quantities.items():
         product = products[product_id]
         if product.reserved_quantity < quantity:
@@ -132,5 +141,13 @@ async def release_order_inventory(db: AsyncSession, order: Order) -> None:
 
     for product_id, quantity in quantities.items():
         products[product_id].reserved_quantity -= quantity
+
+    for product_id, product in products.items():
+        if (
+            previous_available[product_id] == 0
+            and product.available_quantity > 0
+            and product.is_active
+        ):
+            await record_product_notification_event(db, product, BACK_IN_STOCK)
 
     order.inventory_status = InventoryStatus.RELEASED

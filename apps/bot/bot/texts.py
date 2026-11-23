@@ -39,6 +39,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_help": "❓ Help",
         "btn_back": "⬅️ Back",
         "btn_menu": "🏠 Menu",
+        "btn_buy_now": "Buy now ➜",
+        "product_notification_new": (
+            "{badge} <b>NEW PRODUCT</b>\n\n"
+            "{icon} <b>{name}</b>\n{description}\n\n"
+            "💰 <b>{price} {currency}</b>\n"
+            "📦 {quantity} available"
+        ),
+        "product_notification_back_in_stock": (
+            "{badge} <b>BACK IN STOCK</b>\n\n"
+            "{icon} <b>{name}</b>\n{description}\n\n"
+            "💰 <b>{price} {currency}</b>\n"
+            "📦 {quantity} available"
+        ),
         "btn_order_now": "🛒 Order now",
         "btn_confirm": "✅ Confirm order",
         "btn_cancel": "❌ Cancel",
@@ -187,6 +200,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_help": "❓ እገዛ",
         "btn_back": "⬅️ ተመለስ",
         "btn_menu": "🏠 ዋና ዝርዝር",
+        "btn_buy_now": "አሁን ይግዙ ➜",
+        "product_notification_new": (
+            "{badge} <b>አዲስ ምርት</b>\n\n"
+            "{icon} <b>{name}</b>\n{description}\n\n"
+            "💰 <b>{price} {currency}</b>\n"
+            "📦 {quantity} በክምችት ውስጥ አለ"
+        ),
+        "product_notification_back_in_stock": (
+            "{badge} <b>እንደገና በክምችት ገብቷል</b>\n\n"
+            "{icon} <b>{name}</b>\n{description}\n\n"
+            "💰 <b>{price} {currency}</b>\n"
+            "📦 {quantity} በክምችት ውስጥ አለ"
+        ),
         "btn_order_now": "🛒 አሁን እዘዝ",
         "btn_confirm": "✅ ትዕዛዙን አረጋግጥ",
         "btn_cancel": "❌ ሰርዝ",

@@ -1,0 +1,340 @@
+import asyncio
+
+import pytest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.methods import SendMessage
+
+from bot.product_description import (
+    PRODUCT_DESCRIPTION_EMOJIS,
+    render_product_description,
+)
+from bot.product_notify import _notification_message, deliver_outbox
+from bot.visual import EMOJI
+
+
+PRODUCT_ITEM = {
+    "outbox_id": "outbox-product-123",
+    "lease_token": "lease-product-456",
+    "customer_telegram_id": 123456789,
+    "event_type": "new_product",
+    "attempts": 1,
+    "product": {
+        "product_id": "product-uuid-123",
+        "name": "Telegram Premium",
+        "description": "Instant activation",
+        "price": "250.00",
+        "currency": "ETB",
+        "available_quantity": 8,
+    },
+}
+
+
+class FakeBot:
+    def __init__(self, failure=None):
+        self.messages = []
+        self.failure = failure
+
+    async def send_message(self, **kwargs):
+        if self.failure:
+            raise self.failure
+        self.messages.append(kwargs)
+
+
+class FakeBackend:
+    def __init__(self, claimed=None):
+        self.claimed = claimed or []
+        self.sent_acks = []
+        self.failed_acks = []
+
+    async def claim_product_notification_outbox(self, limit=20):
+        return self.claimed[:limit]
+
+    async def acknowledge_product_notification_sent(
+        self, outbox_id, lease_token
+    ):
+        self.sent_acks.append((outbox_id, lease_token))
+        return {"status": "sent"}
+
+    async def fail_product_notification_outbox(
+        self, outbox_id, lease_token, error, permanent=False
+    ):
+        self.failed_acks.append(
+            (outbox_id, lease_token, error, permanent)
+        )
+        return {"status": "failed" if permanent else "pending"}
+
+
+class FakeStore:
+    def __init__(self, lang="en"):
+        self.lang = lang
+        self.language_requests = []
+
+    async def get_lang(self, chat_id):
+        self.language_requests.append(chat_id)
+        return self.lang
+
+
+@pytest.mark.parametrize(
+    ("event_type", "lang", "badge_key"),
+    [
+        ("new_product", "en", "new"),
+        ("new_product", "am", "new"),
+        ("back_in_stock", "en", "notification"),
+        ("back_in_stock", "am", "notification"),
+    ],
+)
+def test_notification_message_and_buy_button(event_type, lang, badge_key):
+    item = {
+        **PRODUCT_ITEM,
+        "event_type": event_type,
+        "product": {
+            **PRODUCT_ITEM["product"],
+            "name": "Telegram Premium",
+        },
+    }
+
+    message, keyboard = _notification_message(item, lang)
+
+    assert "Telegram Premium" in message
+    assert "Instant activation" in message
+    assert "250.00" in message
+    assert EMOJI[badge_key][0] in message
+
+    [row] = keyboard.inline_keyboard
+    [button] = row
+
+    assert button.callback_data == "buy:product-uuid-123"
+    assert button.icon_custom_emoji_id == EMOJI["cart"][0]
+
+
+def test_notification_message_escapes_untrusted_product_content():
+    item = {
+        **PRODUCT_ITEM,
+        "product": {
+            **PRODUCT_ITEM["product"],
+            "name": "Premium <script>",
+            "description": "Safe & <useful> description",
+        },
+    }
+
+    message, _ = _notification_message(item, "en")
+
+    assert "<script>" not in message
+    assert "&lt;script&gt;" in message
+    assert "Safe &amp; &lt;useful&gt; description" in message
+
+
+def test_unsupported_event_type_is_rejected():
+    item = {
+        **PRODUCT_ITEM,
+        "event_type": "unknown_event",
+    }
+
+    with pytest.raises(ValueError, match="Unsupported product notification"):
+        _notification_message(item, "en")
+
+
+def test_successful_delivery_is_acknowledged():
+    async def scenario():
+        bot = FakeBot()
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+        store = FakeStore("en")
+
+        await deliver_outbox(bot, backend, store)
+
+        assert len(bot.messages) == 1
+        sent = bot.messages[0]
+
+        assert sent["chat_id"] == PRODUCT_ITEM["customer_telegram_id"]
+        assert sent["parse_mode"] == "HTML"
+        assert "Telegram Premium" in sent["text"]
+        assert sent["reply_markup"].inline_keyboard[0][0].callback_data == (
+            "buy:product-uuid-123"
+        )
+
+        assert backend.sent_acks == [
+            ("outbox-product-123", "lease-product-456")
+        ]
+        assert backend.failed_acks == []
+        assert store.language_requests == [
+            PRODUCT_ITEM["customer_telegram_id"]
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_delivery_failure_is_reported_for_retry():
+    async def scenario():
+        bot = FakeBot(failure=RuntimeError("simulated Telegram failure"))
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+        store = FakeStore()
+
+        await deliver_outbox(bot, backend, store)
+
+        assert bot.messages == []
+        assert backend.sent_acks == []
+        assert len(backend.failed_acks) == 1
+
+        outbox_id, lease_token, error, permanent = backend.failed_acks[0]
+
+        assert outbox_id == "outbox-product-123"
+        assert lease_token == "lease-product-456"
+        assert "RuntimeError" in error
+        assert permanent is False
+
+    asyncio.run(scenario())
+
+
+def test_blocked_customer_failure_is_permanent():
+    async def scenario():
+        forbidden = TelegramForbiddenError(
+            method=SendMessage(chat_id=123456789, text="test"),
+            message="Forbidden: bot was blocked by the user",
+        )
+        bot = FakeBot(failure=forbidden)
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+
+        await deliver_outbox(bot, backend, FakeStore())
+
+        assert bot.messages == []
+        assert backend.sent_acks == []
+        assert len(backend.failed_acks) == 1
+
+        outbox_id, lease_token, error, permanent = backend.failed_acks[0]
+
+        assert outbox_id == "outbox-product-123"
+        assert lease_token == "lease-product-456"
+        assert "TelegramForbiddenError" in error
+        assert permanent is True
+
+    asyncio.run(scenario())
+
+
+def test_delivery_uses_english_when_customer_has_no_saved_language():
+    async def scenario():
+        class NoLanguageStore:
+            async def get_lang(self, chat_id):
+                return None
+
+        bot = FakeBot()
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+
+        await deliver_outbox(bot, backend, NoLanguageStore())
+
+        assert len(bot.messages) == 1
+        assert "Buy now" in bot.messages[0]["reply_markup"].inline_keyboard[0][0].text
+        assert backend.sent_acks == [
+            ("outbox-product-123", "lease-product-456")
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_chat_not_found_failure_is_permanent():
+    async def scenario():
+        error = TelegramBadRequest(
+            method=SendMessage(chat_id=123456789, text="test"),
+            message="Bad Request: chat not found",
+        )
+        bot = FakeBot(failure=error)
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+
+        await deliver_outbox(bot, backend, FakeStore())
+
+        assert bot.messages == []
+        assert backend.sent_acks == []
+        assert len(backend.failed_acks) == 1
+
+        outbox_id, lease_token, message, permanent = backend.failed_acks[0]
+        assert outbox_id == "outbox-product-123"
+        assert lease_token == "lease-product-456"
+        assert "TelegramBadRequest" in message
+        assert permanent is True
+
+    asyncio.run(scenario())
+
+
+def test_other_telegram_bad_request_remains_retryable():
+    async def scenario():
+        error = TelegramBadRequest(
+            method=SendMessage(chat_id=123456789, text="test"),
+            message="Bad Request: message is too long",
+        )
+        bot = FakeBot(failure=error)
+        backend = FakeBackend(claimed=[PRODUCT_ITEM])
+
+        await deliver_outbox(bot, backend, FakeStore())
+
+        assert bot.messages == []
+        assert backend.sent_acks == []
+        assert len(backend.failed_acks) == 1
+        assert backend.failed_acks[0][3] is False
+
+    asyncio.run(scenario())
+
+
+def test_product_description_registry_contains_all_23_supplied_ids():
+    assert len(PRODUCT_DESCRIPTION_EMOJIS) == 23
+    assert PRODUCT_DESCRIPTION_EMOJIS["5337127177500510090"] == "📦"
+    assert PRODUCT_DESCRIPTION_EMOJIS["5854908544712707500"] == "📦"
+    assert PRODUCT_DESCRIPTION_EMOJIS["5884479287171485878"] == "📦"
+    assert PRODUCT_DESCRIPTION_EMOJIS["5197288647275071607"] == "🛡"
+    assert PRODUCT_DESCRIPTION_EMOJIS["6269105110450705259"] == "🛡"
+
+
+def test_product_description_preserves_approved_emoji_and_escapes_html():
+    description = (
+        'Fast & reliable <tg-emoji emoji-id="5325547803936572038">✨</tg-emoji> '
+        '<b>bold</b> <script>alert("x")</script> '
+        '<tg-emoji emoji-id="9999999999999999999">💥</tg-emoji>'
+    )
+
+    rendered = render_product_description(description)
+
+    assert '<tg-emoji emoji-id="5325547803936572038">✨</tg-emoji>' in rendered
+    assert "Fast &amp; reliable" in rendered
+    assert "&lt;b&gt;bold&lt;/b&gt;" in rendered
+    assert "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;" in rendered
+    assert "9999999999999999999" not in rendered
+    assert "💥" in rendered
+
+
+def test_notification_message_renders_custom_emoji_in_product_description():
+    item = {
+        **PRODUCT_ITEM,
+        "product": {
+            **PRODUCT_ITEM["product"],
+            "description": (
+                '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji> '
+                'Quick activation'
+            ),
+        },
+    }
+
+    message, _ = _notification_message(item, "en")
+
+    assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in message
+    assert "&lt;tg-emoji" not in message
+
+
+def test_product_description_converts_plain_emojis_to_custom_emojis():
+    rendered = render_product_description(
+        "✨ Premium experience\n🚀 Fast activation\n📦 Available stock\n💰 1,999 ETB"
+    )
+
+    assert '<tg-emoji emoji-id="5325547803936572038">✨</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5337127177500510090">📦</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5039789890133296083">💰</tg-emoji>' in rendered
+    assert "Premium experience" in rendered
+    assert "Fast activation" in rendered
+    assert "1,999 ETB" in rendered
+
+
+def test_product_description_does_not_double_wrap_existing_approved_emoji():
+    rendered = render_product_description(
+        '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji> Fast activation'
+    )
+
+    assert rendered.count('<tg-emoji emoji-id="5188481279963715781">') == 1
+    assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in rendered

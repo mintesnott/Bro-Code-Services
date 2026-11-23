@@ -15,6 +15,11 @@ from app.schemas.catalog import (
     ProductUpdate,
 )
 from app.services.catalog import build_slug, creates_cycle, slug_taken
+from app.services.product_notifications import (
+    NEW_PRODUCT,
+    BACK_IN_STOCK,
+    record_product_notification_event,
+)
 
 router = APIRouter(
     prefix="/admin",
@@ -189,6 +194,9 @@ async def create_product(
     product = Product(**payload.model_dump())
 
     db.add(product)
+    await db.flush()
+    if product.is_active and product.available_quantity > 0:
+        await record_product_notification_event(db, product, NEW_PRODUCT)
     await db.commit()
     await db.refresh(product)
 
@@ -235,6 +243,7 @@ async def update_product(
     if not product:
         raise HTTPException(404, "Product not found")
 
+    previous_available_quantity = product.available_quantity
     data = payload.model_dump(exclude_unset=True)
 
     if "stock_quantity" in data and data["stock_quantity"] is None:
@@ -258,6 +267,13 @@ async def update_product(
 
     for field, value in data.items():
         setattr(product, field, value)
+
+    if (
+        previous_available_quantity == 0
+        and product.available_quantity > 0
+        and product.is_active
+    ):
+        await record_product_notification_event(db, product, BACK_IN_STOCK)
 
     await db.commit()
     await db.refresh(product)

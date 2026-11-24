@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models import OrderStatus, PaymentMethod, PaymentStatus
+from app.models import FulfillmentStatus, OrderStatus, PaymentMethod, PaymentStatus
 
 
 class CustomerUpsert(BaseModel):
@@ -49,6 +49,7 @@ class OrderItemOut(BaseModel):
     unit_price: Decimal
     quantity: int
     customer_input: dict | None
+    fulfillment_status: FulfillmentStatus
 
 
 class OrderOut(BaseModel):
@@ -81,6 +82,74 @@ class ReceivingAccountPublic(BaseModel):
 
 class OrderCreated(OrderOut):
     payment_accounts: list[ReceivingAccountPublic]
+
+
+class CartCheckoutIn(BaseModel):
+    telegram_id: int
+    reward_code: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CartItemAddIn(BaseModel):
+    product_id: uuid.UUID
+    quantity: int = Field(default=1, ge=1, le=20)
+    customer_input: dict[str, str] = Field(default_factory=dict)
+
+
+class CartItemUpdateIn(BaseModel):
+    quantity: int | None = Field(default=None, ge=1, le=20)
+    customer_input: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def _requires_an_update(self):
+        if self.quantity is None and self.customer_input is None:
+            raise ValueError("Provide quantity or customer_input to update")
+        return self
+
+
+class CartItemOut(BaseModel):
+    id: uuid.UUID
+    product_id: uuid.UUID
+    product_name: str
+    unit_price: Decimal
+    currency: str
+    quantity: int
+    customer_input: dict[str, str]
+    input_fields: list[dict]
+    stock_quantity: int | None
+
+
+class CartOut(BaseModel):
+    id: uuid.UUID
+    items: list[CartItemOut]
+    subtotal_amount: Decimal
+    currency: str | None
+    updated_at: datetime
+
+
+class SavedRecipientCreate(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    recipient_data: dict[str, str] = Field(min_length=1)
+
+
+class SavedRecipientUpdate(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=80)
+    recipient_data: dict[str, str] | None = None
+
+    @model_validator(mode="after")
+    def _requires_an_update(self):
+        if self.label is None and self.recipient_data is None:
+            raise ValueError("Provide label or recipient_data to update")
+        return self
+
+
+class SavedRecipientOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    label: str
+    recipient_data: dict[str, str]
+    created_at: datetime
+    updated_at: datetime
 
 
 class PaymentClaimIn(BaseModel):

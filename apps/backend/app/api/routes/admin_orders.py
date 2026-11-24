@@ -1,3 +1,5 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import String, cast, func, or_, select
@@ -5,11 +7,12 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
+from app.models.order import FulfillmentStatus, OrderItem
 from app.models import (
     AdminUser, Customer, Order, OrderAssignment, OrderStatus, Payment,
     PaymentStatus,
 )
-from app.schemas.order import CustomerOut, OrderOut
+from app.schemas.order import CustomerOut, OrderItemOut, OrderOut
 from app.schemas.payment import (
     AdminIdentityOut, LatestPaymentOut, OrderAdminDetail,
     OrderAdminListOut, OrderAdminPageOut, PaymentAdminOut,
@@ -250,6 +253,46 @@ async def order_detail(order_number: str, db: DbSession, admin: CurrentAdmin):
         latest_payment=_latest_payment(payments),
         assigned_admin=_admin_identity(assigned_user),
     )
+
+
+class OrderItemFulfillmentUpdate(BaseModel):
+    status: FulfillmentStatus
+
+
+@router.post(
+    "/{order_number}/items/{item_id}/fulfillment",
+    response_model=OrderItemOut,
+    dependencies=[Depends(require_permission(Permission.ORDERS_MANAGE))],
+)
+async def change_item_fulfillment_status(
+    order_number: str,
+    item_id: uuid.UUID,
+    payload: OrderItemFulfillmentUpdate,
+    db: DbSession,
+    admin: CurrentAdmin,
+):
+    order_id = await db.scalar(
+        select(Order.id).where(Order.order_number == order_number.upper())
+    )
+    if not order_id:
+        raise HTTPException(404, "Order not found")
+
+    order = await lock_row(db, Order, order_id)
+    await _ensure_order_access(db, admin, order.id)
+
+    item = await db.scalar(
+        select(OrderItem).where(
+            OrderItem.id == item_id,
+            OrderItem.order_id == order.id,
+        )
+    )
+    if not item:
+        raise HTTPException(404, "Order item not found")
+
+    item.fulfillment_status = payload.status
+    await db.commit()
+    await db.refresh(item)
+    return OrderItemOut.model_validate(item)
 
 
 @router.post(

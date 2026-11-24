@@ -28,10 +28,10 @@ async def _resolve_eligible_products(
     campaign_type: CampaignType,
     product_ids: list[uuid.UUID],
 ) -> list[Product]:
-    if campaign_type != CampaignType.REFERRAL:
+    if campaign_type not in (CampaignType.REFERRAL, CampaignType.DISCOUNT):
         if product_ids:
             raise HTTPException(
-                422, "Only referral campaigns can select eligible products"
+                422, "Only discount and referral campaigns can select eligible products"
             )
         return []
 

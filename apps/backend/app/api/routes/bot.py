@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
+    Cart, CartItem, Product, SavedRecipient,
     AdminNotificationOutbox,
     Customer,
     Order,
@@ -34,6 +35,9 @@ from app.models.referral import ReferralInvite
 from app.schemas.order import (
     ActiveOrderOut, BotInfo, BotProfile, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
     PaymentClaimIn, PaymentClaimResult, PaymentPublic, ReceivingAccountPublic,
+    CartItemAddIn, CartItemUpdateIn, CartItemOut, CartOut,
+    CartCheckoutIn, OrderItemIn,
+    SavedRecipientCreate, SavedRecipientUpdate, SavedRecipientOut,
 )
 from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
 from app.schemas.rewards import (
@@ -564,6 +568,289 @@ async def profile(telegram_id: int, db: DbSession):
 
 
 # ------------------------------------------------------------------ orders
+
+
+# ------------------------------------------------------------------ persistent cart
+async def _get_or_create_cart(db, customer: Customer) -> Cart:
+    cart = await db.scalar(
+        select(Cart)
+        .options(selectinload(Cart.items).selectinload(CartItem.product))
+        .where(Cart.customer_id == customer.id)
+        .execution_options(populate_existing=True)
+    )
+    if cart is None:
+        cart = Cart(customer_id=customer.id)
+        db.add(cart)
+        await db.flush()
+        cart = await db.scalar(
+            select(Cart)
+            .options(selectinload(Cart.items).selectinload(CartItem.product))
+            .where(Cart.id == cart.id)
+            .execution_options(populate_existing=True)
+        )
+    return cart
+
+
+def _cart_response(cart: Cart) -> CartOut:
+    items = []
+    subtotal = 0
+    currency = None
+
+    for line in cart.items:
+        product = line.product
+        if product is None:
+            continue
+        currency = currency or product.currency
+        subtotal += product.price * line.quantity
+        items.append(CartItemOut(
+            id=line.id,
+            product_id=product.id,
+            product_name=product.name,
+            unit_price=product.price,
+            currency=product.currency,
+            quantity=line.quantity,
+            customer_input=line.customer_input or {},
+            input_fields=product.input_fields or [],
+            stock_quantity=product.stock_quantity,
+        ))
+
+    currencies = {item.currency for item in items}
+    if len(currencies) > 1:
+        currency = None
+
+    return CartOut(
+        id=cart.id,
+        items=items,
+        subtotal_amount=subtotal,
+        currency=currency,
+        updated_at=cart.updated_at,
+    )
+
+
+def _validated_product_input(product: Product, supplied: dict[str, str]) -> dict[str, str]:
+    allowed = {}
+    for field in product.input_fields or []:
+        key = field["key"]
+        value = (supplied.get(key) or "").strip()
+        if field.get("required", True) and not value:
+            raise HTTPException(
+                422,
+                f"'{field.get('label', key)}' is required for {product.name}",
+            )
+        if value:
+            allowed[key] = value
+    return allowed
+
+
+@router.get("/cart", response_model=CartOut)
+async def get_cart(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    cart = await _get_or_create_cart(db, customer)
+    await db.commit()
+    return _cart_response(cart)
+
+
+@router.post("/cart/items", response_model=CartOut, status_code=201)
+async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    product = await db.scalar(
+        select(Product).where(Product.id == payload.product_id).with_for_update()
+    )
+    if product is None or not product.is_active:
+        raise HTTPException(404, "Product not found or unavailable")
+
+    customer_input = _validated_product_input(product, payload.customer_input)
+    cart = await _get_or_create_cart(db, customer)
+
+    if any(line.product.currency != product.currency for line in cart.items if line.product):
+        raise HTTPException(422, "All items in one cart must use the same currency")
+
+    existing = next(
+        (
+            line for line in cart.items
+            if line.product_id == product.id
+            and (line.customer_input or {}) == customer_input
+        ),
+        None,
+    )
+    total_product_quantity = sum(
+        line.quantity for line in cart.items if line.product_id == product.id
+    ) + payload.quantity
+
+    if product.stock_quantity is not None:
+        available = max(product.stock_quantity - (product.reserved_quantity or 0), 0)
+        if total_product_quantity > available:
+            raise HTTPException(409, f"Only {available} units are currently available")
+
+    if existing:
+        existing.quantity += payload.quantity
+    else:
+        cart.items.append(CartItem(
+            product_id=product.id,
+            quantity=payload.quantity,
+            customer_input=customer_input,
+        ))
+
+    await db.commit()
+    cart = await _get_or_create_cart(db, customer)
+    return _cart_response(cart)
+
+
+@router.patch("/cart/items/{item_id}", response_model=CartOut)
+async def update_cart_item(
+    item_id: uuid.UUID,
+    payload: CartItemUpdateIn,
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    cart = await _get_or_create_cart(db, customer)
+    line = next((item for item in cart.items if item.id == item_id), None)
+    if line is None or line.product is None:
+        raise HTTPException(404, "Cart item not found")
+
+    if payload.quantity is not None:
+        if line.product.stock_quantity is not None:
+            available = max(
+                line.product.stock_quantity - (line.product.reserved_quantity or 0), 0
+            )
+            other_product_quantity = sum(
+                item.quantity
+                for item in cart.items
+                if item.product_id == line.product_id and item.id != line.id
+            )
+            if other_product_quantity + payload.quantity > available:
+                raise HTTPException(409, f"Only {available} units are currently available")
+        line.quantity = payload.quantity
+
+    if payload.customer_input is not None:
+        line.customer_input = _validated_product_input(
+            line.product, payload.customer_input
+        )
+
+    await db.commit()
+    cart = await _get_or_create_cart(db, customer)
+    return _cart_response(cart)
+
+
+@router.delete("/cart/items/{item_id}", response_model=CartOut)
+async def remove_cart_item(item_id: uuid.UUID, telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    cart = await _get_or_create_cart(db, customer)
+    line = next((item for item in cart.items if item.id == item_id), None)
+    if line is None:
+        raise HTTPException(404, "Cart item not found")
+    await db.delete(line)
+    await db.commit()
+    cart = await _get_or_create_cart(db, customer)
+    return _cart_response(cart)
+
+
+@router.delete("/cart", response_model=CartOut)
+async def clear_cart(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    cart = await _get_or_create_cart(db, customer)
+    for line in list(cart.items):
+        await db.delete(line)
+    await db.commit()
+    cart = await _get_or_create_cart(db, customer)
+    return _cart_response(cart)
+
+
+# ------------------------------------------------------------------ saved recipients
+@router.get("/saved-recipients", response_model=list[SavedRecipientOut])
+async def list_saved_recipients(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    return (await db.scalars(
+        select(SavedRecipient)
+        .where(SavedRecipient.customer_id == customer.id)
+        .order_by(SavedRecipient.created_at.desc())
+    )).all()
+
+
+@router.post(
+    "/saved-recipients",
+    response_model=SavedRecipientOut,
+    status_code=201,
+)
+async def create_saved_recipient(
+    payload: SavedRecipientCreate,
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    recipient = SavedRecipient(
+        customer_id=customer.id,
+        label=payload.label.strip(),
+        recipient_data={
+            key: value.strip()
+            for key, value in payload.recipient_data.items()
+            if value and value.strip()
+        },
+    )
+    if not recipient.recipient_data:
+        raise HTTPException(422, "Recipient details cannot be empty")
+    db.add(recipient)
+    await db.commit()
+    await db.refresh(recipient)
+    return recipient
+
+
+@router.patch(
+    "/saved-recipients/{recipient_id}",
+    response_model=SavedRecipientOut,
+)
+async def update_saved_recipient(
+    recipient_id: uuid.UUID,
+    payload: SavedRecipientUpdate,
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    recipient = await db.scalar(
+        select(SavedRecipient).where(
+            SavedRecipient.id == recipient_id,
+            SavedRecipient.customer_id == customer.id,
+        )
+    )
+    if recipient is None:
+        raise HTTPException(404, "Saved recipient not found")
+    if payload.label is not None:
+        recipient.label = payload.label.strip()
+    if payload.recipient_data is not None:
+        data = {
+            key: value.strip()
+            for key, value in payload.recipient_data.items()
+            if value and value.strip()
+        }
+        if not data:
+            raise HTTPException(422, "Recipient details cannot be empty")
+        recipient.recipient_data = data
+    await db.commit()
+    await db.refresh(recipient)
+    return recipient
+
+
+@router.delete("/saved-recipients/{recipient_id}", status_code=204)
+async def delete_saved_recipient(
+    recipient_id: uuid.UUID,
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    recipient = await db.scalar(
+        select(SavedRecipient).where(
+            SavedRecipient.id == recipient_id,
+            SavedRecipient.customer_id == customer.id,
+        )
+    )
+    if recipient is None:
+        raise HTTPException(404, "Saved recipient not found")
+    await db.delete(recipient)
+    await db.commit()
+    return None
+
+
 @router.post("/orders", response_model=OrderCreated, status_code=201)
 async def place_order(payload: OrderCreate, db: DbSession):
     customer = await _customer(db, payload.telegram_id)
@@ -577,6 +864,56 @@ async def place_order(payload: OrderCreate, db: DbSession):
     return OrderCreated(
         **OrderOut.model_validate(order).model_dump(),
         payment_accounts=[ReceivingAccountPublic.model_validate(a) for a in accounts],
+    )
+
+
+
+
+@router.post(
+    "/cart/checkout",
+    response_model=OrderCreated,
+    status_code=201,
+)
+async def checkout_cart(payload: CartCheckoutIn, db: DbSession):
+    customer = await _customer(db, payload.telegram_id)
+    cart = await _get_or_create_cart(db, customer)
+
+    if not cart.items:
+        raise HTTPException(409, "Your cart is empty.")
+
+    # Convert every cart line into the existing order-service input.
+    order_payload = OrderCreate(
+        telegram_id=payload.telegram_id,
+        items=[
+            OrderItemIn(
+                product_id=line.product_id,
+                quantity=line.quantity,
+                customer_input=line.customer_input or {},
+            )
+            for line in cart.items
+        ],
+        reward_code=payload.reward_code,
+    )
+
+    # Existing service performs product, input, currency, reward and inventory checks.
+    order = await create_order(db, customer, order_payload)
+
+    accounts = (await db.scalars(
+        select(ReceivingAccount).where(ReceivingAccount.is_active.is_(True))
+    )).all()
+
+    # Order creation and cart clearing are atomic: either both commit or neither does.
+    for line in list(cart.items):
+        await db.delete(line)
+
+    await db.commit()
+
+    return OrderCreated(
+        **OrderOut.model_validate(order).model_dump(),
+        payment_accounts=[
+            ReceivingAccountPublic.model_validate(account)
+            for account in accounts
+        ],
     )
 
 

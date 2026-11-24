@@ -1,9 +1,10 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.models import Order
+from app.models.admin_assignment import OrderAssignment
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer, pending_review
 
 
@@ -272,3 +273,102 @@ async def test_concurrent_orders_cannot_oversell_stock(
     assert catalog.p5.stock_quantity == 1
     assert catalog.p5.reserved_quantity == 1
     assert catalog.p5.available_quantity == 0
+
+
+async def test_admin_updates_order_item_fulfillment_independently(
+    client, bot_h, catalog, admin_h
+):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"{API}/admin/orders/{order['order_number']}/items/{item_id}/fulfillment",
+        json={"status": "processing"},
+        headers=admin_h,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == item_id
+    assert response.json()["fulfillment_status"] == "processing"
+
+    detail = await client.get(
+        f"{API}/admin/orders/{order['order_number']}",
+        headers=admin_h,
+    )
+    assert detail.status_code == 200
+    assert detail.json()["items"][0]["fulfillment_status"] == "processing"
+    assert detail.json()["status"] == "pending_payment"
+
+
+async def test_admin_cannot_update_item_from_another_order(
+    client, bot_h, catalog, admin_h
+):
+    await register_customer(client, bot_h)
+    first_order = await place_order(client, bot_h, catalog.p5.id)
+    second_order = await place_order(client, bot_h, catalog.p10.id)
+
+    item_id = first_order["items"][0]["id"]
+    response = await client.post(
+        f"{API}/admin/orders/{second_order['order_number']}/items/{item_id}/fulfillment",
+        json={"status": "delivered"},
+        headers=admin_h,
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Order item not found"
+
+
+async def test_admin_fulfillment_rejects_invalid_status(
+    client, bot_h, catalog, super_h
+):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"{API}/admin/orders/{order['order_number']}/items/{item_id}/fulfillment",
+        json={"status": "unknown"},
+        headers=super_h,
+    )
+    assert response.status_code == 422
+
+
+
+async def test_fulfillment_update_requires_admin_authentication(
+    client, bot_h, catalog
+):
+    await register_customer(client, bot_h)
+    order = await place_order(client, bot_h, catalog.p5.id)
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"{API}/admin/orders/{order['order_number']}/items/{item_id}/fulfillment",
+        json={"status": "processing"},
+    )
+    assert response.status_code == 401
+
+
+async def test_admin_cannot_update_order_assigned_to_another_admin(
+    client, bot_h, catalog, admin_h, db
+):
+    await register_customer(client, bot_h)
+    order_data = await place_order(client, bot_h, catalog.p5.id)
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == order_data["order_number"])
+    )
+    db.add(
+        OrderAssignment(
+            order_id=order.id,
+            assigned_admin_telegram_id=987654321,
+        )
+    )
+    await db.commit()
+
+    item_id = order_data["items"][0]["id"]
+    response = await client.post(
+        f"{API}/admin/orders/{order_data['order_number']}/items/{item_id}/fulfillment",
+        json={"status": "processing"},
+        headers=admin_h,
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Order not found"

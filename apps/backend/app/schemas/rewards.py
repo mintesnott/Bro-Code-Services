@@ -40,12 +40,20 @@ class RewardCampaignCreate(BaseModel):
 
         if self.reward_cost > self.budget_limit:
             raise ValueError("reward_cost cannot exceed the campaign budget")
-        if self.campaign_type != CampaignType.REFERRAL and (
-            self.eligible_product_ids
-            or self.minimum_qualifying_order_amount is not None
+        if (
+            self.campaign_type not in (CampaignType.REFERRAL, CampaignType.DISCOUNT)
+            and self.eligible_product_ids
         ):
             raise ValueError(
-                "Eligible products and minimum qualifying order amount are only for referral campaigns"
+                "Eligible products are only supported for discount and referral campaigns"
+            )
+
+        if (
+            self.campaign_type != CampaignType.REFERRAL
+            and self.minimum_qualifying_order_amount is not None
+        ):
+            raise ValueError(
+                "Minimum qualifying order amount is only for referral campaigns"
             )
 
         if self.campaign_type == CampaignType.DISCOUNT:

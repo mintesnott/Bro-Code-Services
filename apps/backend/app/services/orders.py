@@ -241,9 +241,24 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
                 "This reward code cannot be used with the currency of this order.",
             )
 
+        eligible_product_ids = set(campaign.eligible_product_ids)
+        eligible_subtotal = sum(
+            (
+                item.unit_price * item.quantity
+                for item in items
+                if not eligible_product_ids or item.product_id in eligible_product_ids
+            ),
+            Decimal("0.00"),
+        )
+
+        if eligible_subtotal <= 0:
+            raise HTTPException(
+                422, "This reward does not apply to any products in your order."
+            )
+
         if (
             campaign.minimum_purchase_amount is not None
-            and subtotal < campaign.minimum_purchase_amount
+            and eligible_subtotal < campaign.minimum_purchase_amount
         ):
             raise HTTPException(
                 422,
@@ -268,15 +283,15 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
 
         if campaign.reward_type == RewardType.PERCENTAGE:
             discount = (
-                subtotal * campaign.reward_value / Decimal("100")
+                eligible_subtotal * campaign.reward_value / Decimal("100")
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
             if campaign.max_discount_amount is not None:
                 discount = min(discount, campaign.max_discount_amount)
         else:
-            discount = min(campaign.reward_value, subtotal)
+            discount = min(campaign.reward_value, eligible_subtotal)
 
-        discount = min(discount, subtotal)
+        discount = min(discount, eligible_subtotal)
 
         if discount <= 0 or reward_claim.reserved_cost < discount:
             raise HTTPException(

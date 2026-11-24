@@ -30,6 +30,14 @@ class InventoryStatus(str, enum.Enum):
     RELEASED = "released"
 
 
+
+class FulfillmentStatus(str, enum.Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    DELIVERED = "delivered"
+    FAILED = "failed"
+
+
 class Order(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "orders"
 
@@ -80,6 +88,13 @@ class OrderItem(UUIDPKMixin, Base):
     product_name: Mapped[str] = mapped_column(String(150))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     quantity: Mapped[int] = mapped_column(Integer, default=1)
-    customer_input: Mapped[dict | None] = mapped_column(JSONB)  # {"phone_number": "0911..."}
+    customer_input: Mapped[dict | None] = mapped_column(JSONB)
+    fulfillment_status: Mapped[FulfillmentStatus] = mapped_column(
+        Enum(FulfillmentStatus, native_enum=False, length=20),
+        default=FulfillmentStatus.PENDING,
+        server_default="PENDING",
+        nullable=False,
+        index=True,
+    )
 
     order = relationship("Order", back_populates="items")

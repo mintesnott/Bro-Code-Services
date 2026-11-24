@@ -78,3 +78,97 @@ async def test_other_campaign_fields_remain_editable(client, db, admin_h):
     await db.refresh(campaign)
     assert campaign.campaign_type == CampaignType.DISCOUNT
     assert campaign.name == "Updated campaign"
+
+
+def _discount_campaign_payload(eligible_product_ids=None):
+    return {
+        "name": "Eligible product discount",
+        "description": "Discount for selected products",
+        "campaign_type": "discount",
+        "reward_type": "fixed_amount",
+        "reward_value": "5.00",
+        "reward_cost": "5.00",
+        "currency": "ETB",
+        "minimum_paid_orders": 0,
+        "referrals_required": 3,
+        "eligible_product_ids": eligible_product_ids or [],
+        "budget_limit": "100.00",
+        "starts_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+    }
+
+
+async def test_discount_campaign_can_select_eligible_products(
+    client, catalog, admin_h
+):
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=_discount_campaign_payload([str(catalog.p5.id)]),
+        headers=admin_h,
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["eligible_product_ids"] == [str(catalog.p5.id)]
+
+
+async def test_discount_campaign_eligible_products_can_be_updated(
+    client, db, catalog, admin_h
+):
+    campaign = await _create_discount_campaign(db)
+
+    response = await client.patch(
+        f"{API}/admin/campaigns/{campaign.id}",
+        json={
+            "eligible_product_ids": [
+                str(catalog.p5.id),
+                str(catalog.p10.id),
+            ]
+        },
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    assert set(response.json()["eligible_product_ids"]) == {
+        str(catalog.p5.id),
+        str(catalog.p10.id),
+    }
+
+
+async def test_discount_campaign_rejects_duplicate_eligible_products(
+    client, catalog, admin_h
+):
+    product_id = str(catalog.p5.id)
+
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=_discount_campaign_payload([product_id, product_id]),
+        headers=admin_h,
+    )
+
+    assert response.status_code == 422
+
+
+async def test_non_discount_campaign_rejects_eligible_products(
+    client, catalog, admin_h
+):
+    payload = {
+        "name": "Milestone campaign",
+        "description": "Milestone reward",
+        "campaign_type": "milestone",
+        "reward_type": "store_credit",
+        "reward_value": "5.00",
+        "reward_cost": "5.00",
+        "currency": "ETB",
+        "minimum_paid_orders": 1,
+        "referrals_required": 3,
+        "eligible_product_ids": [str(catalog.p5.id)],
+        "budget_limit": "100.00",
+        "starts_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+    }
+
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=payload,
+        headers=admin_h,
+    )
+
+    assert response.status_code == 422

@@ -142,9 +142,9 @@ def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMar
     return _markup(rows)
 
 
-def referral_link_kb(lang: str, url: str) -> InlineKeyboardMarkup:
+def referral_link_kb(lang: str, share_url: str) -> InlineKeyboardMarkup:
     return _markup([
-        [InlineKeyboardButton(text=t(lang, "referral_invite"), url=url)],
+        [InlineKeyboardButton(text=t(lang, "referral_share"), url=share_url)],
         [_btn(t(lang, "btn_back"), "menu:referrals")],
     ])
 

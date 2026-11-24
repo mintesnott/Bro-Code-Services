@@ -28,5 +28,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    env_file = os.environ.get("BOT_ENV_FILE", str(PROJECT_ROOT / ".env"))
+    env_file = os.environ.get("BOT_ENV_FILE", str(PROJECT_ROOT / ".env.urbrocode"))
     return Settings(_env_file=env_file)

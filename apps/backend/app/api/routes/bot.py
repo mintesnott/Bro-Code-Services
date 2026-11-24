@@ -62,6 +62,9 @@ from app.services.cbe_receipts import (
     fetch_cbe_receipt,
 )
 
+from app.services.referrals import qualify_referrals_for_completed_order
+
+
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
 LIVE_STATUSES = (
@@ -346,7 +349,7 @@ async def list_referral_campaigns(db: DbSession):
             reward_cost=campaign.reward_cost,
             currency=campaign.currency,
             referrals_required=campaign.referrals_required,
-            minimum_service_amount=campaign.minimum_service_amount,
+            minimum_qualifying_order_amount=campaign.minimum_qualifying_order_amount,
             starts_at=campaign.starts_at,
             ends_at=campaign.ends_at,
         )
@@ -412,7 +415,7 @@ async def referral_progress(telegram_id: int, db: DbSession):
                 reward_cost=campaign.reward_cost,
                 currency=campaign.currency,
                 referrals_required=campaign.referrals_required,
-                minimum_service_amount=campaign.minimum_service_amount,
+                minimum_qualifying_order_amount=campaign.minimum_qualifying_order_amount,
                 starts_at=campaign.starts_at,
                 ends_at=campaign.ends_at,
                 pending_referrals=pending,
@@ -857,11 +860,18 @@ async def admin_set_status(
             f"Cannot move an order from {order.status.value} to {payload.status.value}",
         )
 
+    previous_status = order.status
     order.status = payload.status
 
     if payload.status == OrderStatus.COMPLETED:
         assignment.fulfilled_by_telegram_id = admin_telegram_id
         assignment.fulfilled_at = now_utc()
+
+    if (
+        payload.status == OrderStatus.COMPLETED
+        and previous_status != OrderStatus.COMPLETED
+    ):
+        await qualify_referrals_for_completed_order(db, order)
 
     await db.commit()
     return await _admin_detail(db, await load_order(db, order_id))

@@ -5,6 +5,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
@@ -155,13 +156,19 @@ async def cmd_start(
         )
         return
 
-    if referral_code:
-        try:
-            await _ensure_customer(backend, message.from_user, referral_code)
+    try:
+        # Every /start on this bot refreshes the backend customer record.
+        # This also makes existing customers reachable after switching bots.
+        await _ensure_customer(
+            backend,
+            message.from_user,
+            referral_code=referral_code,
+        )
+        if referral_code:
             await store.clear_pending_referral(message.from_user.id)
-        except BackendError as exc:
-            await _error(message, lang, exc)
-            return
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
 
     await _welcome(message, lang)
 
@@ -399,10 +406,12 @@ async def create_referral_link(
             raise RuntimeError("The Telegram bot does not have a username.")
 
         invite_url = f"https://t.me/{bot_user.username}?start={invite['start_parameter']}"
+        share_url = f"https://t.me/share/url?url={quote(invite_url, safe='')}"
+        message = f"{t(lang, 'referral_link_ready')}\n\n<code>{esc(invite_url)}</code>"
         await _send(
             call,
-            t(lang, "referral_link_ready"),
-            kb.referral_link_kb(lang, invite_url),
+            message,
+            kb.referral_link_kb(lang, share_url),
         )
     except BackendError as exc:
         await _error(call, lang, exc)

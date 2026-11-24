@@ -4,7 +4,10 @@ from app.models.banking import BankTransaction, BankTransactionStatus, Device, R
 from app.models.catalog import Category, Product  # noqa: F401
 from app.models.service import Service  # noqa: F401
 from app.models.referral import (
-    ReferralInvite, ServiceTransaction, reward_campaign_services,
+    ReferralInvite,
+    ServiceTransaction,
+    reward_campaign_products,
+    reward_campaign_services,
 )  # noqa: F401
 from app.models.customer import Customer  # noqa: F401
 from app.models.device_message import DeviceMessage, MessageStatus  # noqa: F401

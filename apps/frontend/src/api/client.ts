@@ -1,6 +1,43 @@
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000/api/v1'
 
+function formatErrorDetail(detail: unknown): string {
+  if (typeof detail === 'string') return detail
+
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      if (typeof item !== 'object' || item === null) return String(item)
+
+      const entry = item as Record<string, unknown>
+      const message = typeof entry.msg === 'string'
+        ? entry.msg
+        : typeof entry.message === 'string'
+          ? entry.message
+          : ''
+
+      const location = Array.isArray(entry.loc)
+        ? entry.loc.join('.')
+        : ''
+
+      return location && message
+        ? `${location}: ${message}`
+        : message || JSON.stringify(item)
+    }).join('; ')
+  }
+
+  if (typeof detail === 'object' && detail !== null) {
+    const entry = detail as Record<string, unknown>
+
+    for (const key of ['message', 'msg', 'error']) {
+      if (typeof entry[key] === 'string') return entry[key] as string
+    }
+
+    return JSON.stringify(detail)
+  }
+
+  return String(detail)
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -25,8 +62,10 @@ export async function apiRequest<T>(
     let message = `Request failed (${response.status})`
 
     try {
-      const data = await response.json()
-      message = data.detail ?? message
+      const data: unknown = await response.json()
+      if (typeof data === 'object' && data !== null && 'detail' in data) {
+        message = formatErrorDetail(data.detail) || message
+      }
     } catch {
       // Keep the default error message when the response is not JSON.
     }

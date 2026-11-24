@@ -19,6 +19,9 @@ from app.services.orders import (
 )
 from app.services.rewards import release_order_discount
 
+from app.services.referrals import qualify_referrals_for_completed_order
+
+
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 
 
@@ -291,10 +294,17 @@ async def change_status(
                 "Resolve the pending payment (approve or reject) before cancelling",
             )
 
+    previous_status = order.status
     order.status = payload.status
     if payload.status == OrderStatus.CANCELLED:
         from app.services.inventory import release_order_inventory
         await release_order_inventory(db, order)
         await release_order_discount(db, order)
+    if (
+        payload.status == OrderStatus.COMPLETED
+        and previous_status != OrderStatus.COMPLETED
+    ):
+        await qualify_referrals_for_completed_order(db, order)
+
     await db.commit()
     return await load_order(db, order.id)

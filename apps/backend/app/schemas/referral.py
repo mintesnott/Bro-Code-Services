@@ -28,7 +28,7 @@ class BotReferralCampaignOut(BaseModel):
     reward_cost: Decimal
     currency: str
     referrals_required: int
-    minimum_service_amount: Decimal | None
+    minimum_qualifying_order_amount: Decimal | None
     starts_at: datetime
     ends_at: datetime | None
 

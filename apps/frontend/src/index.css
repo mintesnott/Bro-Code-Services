@@ -909,3 +909,174 @@ button {
     margin-bottom: 25px;
   }
 }
+
+
+/* Admin dashboard theme toggle */
+.theme-toggle-button {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #dbe3ed;
+  border-radius: 9px;
+  background: #fff;
+  color: #475569;
+  padding: 0 11px;
+  font-size: 11px;
+  font-weight: 700;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.theme-toggle-button:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.theme-toggle-button svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.app-shell {
+  --dashboard-bg: #f4f7fb;
+  --dashboard-surface: #ffffff;
+  --dashboard-surface-muted: #f8fafc;
+  --dashboard-text: #334155;
+  --dashboard-heading: #142b4a;
+  --dashboard-muted: #64748b;
+  --dashboard-border: #e2e8f0;
+  --dashboard-input: #ffffff;
+  background: var(--dashboard-bg);
+  color: var(--dashboard-text);
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.app-shell[data-theme="dark"] {
+  color-scheme: dark;
+  --dashboard-bg: #0b1220;
+  --dashboard-surface: #111c2e;
+  --dashboard-surface-muted: #172438;
+  --dashboard-text: #d5deea;
+  --dashboard-heading: #f1f5f9;
+  --dashboard-muted: #9aabc0;
+  --dashboard-border: #2a3a50;
+  --dashboard-input: #0d1829;
+}
+
+.app-shell[data-theme="dark"] .app-topbar {
+  border-color: var(--dashboard-border);
+  background: rgb(17 28 46 / 94%);
+}
+
+.app-shell[data-theme="dark"] .topbar-eyebrow,
+.app-shell[data-theme="dark"] .app-footer,
+.app-shell[data-theme="dark"] .footer-separator {
+  color: var(--dashboard-muted);
+}
+
+.app-shell[data-theme="dark"] .topbar-title,
+.app-shell[data-theme="dark"] .footer-developer strong {
+  color: var(--dashboard-heading);
+}
+
+.app-shell[data-theme="dark"] .theme-toggle-button {
+  border-color: var(--dashboard-border);
+  background: var(--dashboard-surface-muted);
+  color: #e2e8f0;
+}
+
+.app-shell[data-theme="dark"] .theme-toggle-button:hover {
+  border-color: #4774aa;
+  background: #203653;
+  color: #bfdbfe;
+}
+
+.app-shell[data-theme="dark"] .app-footer {
+  border-color: var(--dashboard-border);
+}
+
+/* Neutral Tailwind utility colors used by admin pages */
+.app-shell[data-theme="dark"] [class~="bg-white"] {
+  background-color: var(--dashboard-surface) !important;
+}
+
+.app-shell[data-theme="dark"] [class~="bg-slate-50"],
+.app-shell[data-theme="dark"] [class~="bg-slate-100"],
+.app-shell[data-theme="dark"] [class~="bg-slate-50/70"],
+.app-shell[data-theme="dark"] [class~="bg-slate-50/50"] {
+  background-color: var(--dashboard-surface-muted) !important;
+}
+
+.app-shell[data-theme="dark"] [class*="border-slate-"],
+.app-shell[data-theme="dark"] [class*="divide-slate-"] > :not(:last-child) {
+  border-color: var(--dashboard-border) !important;
+}
+
+.app-shell[data-theme="dark"] [class*="text-slate-"] {
+  color: var(--dashboard-muted) !important;
+}
+
+.app-shell[data-theme="dark"] [class~="text-brand-dark"] {
+  color: var(--dashboard-heading) !important;
+}
+
+.app-shell[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),
+.app-shell[data-theme="dark"] select,
+.app-shell[data-theme="dark"] textarea {
+  border-color: var(--dashboard-border);
+  background-color: var(--dashboard-input);
+  color: var(--dashboard-text);
+}
+
+.app-shell[data-theme="dark"] input::placeholder,
+.app-shell[data-theme="dark"] textarea::placeholder {
+  color: #8294ad;
+}
+
+.app-shell[data-theme="dark"] table thead {
+  background-color: var(--dashboard-surface-muted);
+}
+
+.app-shell[data-theme="dark"] .logout-dialog {
+  border-color: var(--dashboard-border);
+  background: var(--dashboard-surface);
+}
+
+.app-shell[data-theme="dark"] .logout-dialog h2 {
+  color: var(--dashboard-heading);
+}
+
+.app-shell[data-theme="dark"] .logout-dialog > p:last-of-type {
+  color: var(--dashboard-muted);
+}
+
+.app-shell[data-theme="dark"] .logout-cancel-button {
+  border-color: var(--dashboard-border);
+  background: var(--dashboard-surface-muted);
+  color: var(--dashboard-text);
+}
+
+.app-shell[data-theme="dark"] .logout-cancel-button:hover {
+  background: #203653;
+}
+
+.app-shell[data-theme="dark"] .page-content,
+.app-shell[data-theme="dark"] .app-main {
+  background-color: var(--dashboard-bg);
+}
+
+.app-shell[data-theme="dark"] [class*="hover:bg-slate-50"]:hover,
+.app-shell[data-theme="dark"] [class*="hover:bg-slate-100"]:hover {
+  background-color: #203653 !important;
+}
+
+@media (max-width: 520px) {
+  .theme-toggle-button {
+    min-height: 34px;
+    gap: 6px;
+    padding: 0 9px;
+  }
+}

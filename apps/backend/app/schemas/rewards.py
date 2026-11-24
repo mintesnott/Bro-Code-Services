@@ -19,8 +19,8 @@ class RewardCampaignCreate(BaseModel):
     minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     minimum_paid_orders: int = Field(default=0, ge=0)
     referrals_required: int = Field(default=3, ge=1)
-    minimum_service_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    eligible_service_ids: list[uuid.UUID] = Field(default_factory=list)
+    minimum_qualifying_order_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    eligible_product_ids: list[uuid.UUID] = Field(default_factory=list)
     max_claims: int | None = Field(default=None, ge=1)
     max_winners: int | None = Field(default=None, ge=1)
     budget_limit: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
@@ -40,11 +40,13 @@ class RewardCampaignCreate(BaseModel):
 
         if self.reward_cost > self.budget_limit:
             raise ValueError("reward_cost cannot exceed the campaign budget")
-        if self.campaign_type == CampaignType.REFERRAL:
-            if not self.eligible_service_ids:
-                raise ValueError("Referral campaigns require at least one eligible service")
-        elif self.eligible_service_ids or self.minimum_service_amount is not None:
-            raise ValueError("Eligible services and minimum service amount are only for referral campaigns")
+        if self.campaign_type != CampaignType.REFERRAL and (
+            self.eligible_product_ids
+            or self.minimum_qualifying_order_amount is not None
+        ):
+            raise ValueError(
+                "Eligible products and minimum qualifying order amount are only for referral campaigns"
+            )
 
         if self.campaign_type == CampaignType.DISCOUNT:
             if self.reward_type not in (RewardType.PERCENTAGE, RewardType.FIXED_AMOUNT):
@@ -122,8 +124,8 @@ class RewardCampaignUpdate(BaseModel):
     minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     minimum_paid_orders: int | None = Field(default=None, ge=0)
     referrals_required: int | None = Field(default=None, ge=1)
-    minimum_service_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    eligible_service_ids: list[uuid.UUID] | None = None
+    minimum_qualifying_order_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    eligible_product_ids: list[uuid.UUID] | None = None
     max_claims: int | None = Field(default=None, ge=1)
     max_winners: int | None = Field(default=None, ge=1)
     budget_limit: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
@@ -146,8 +148,8 @@ class RewardCampaignOut(BaseModel):
     minimum_purchase_amount: Decimal | None
     minimum_paid_orders: int
     referrals_required: int
-    minimum_service_amount: Decimal | None
-    eligible_service_ids: list[uuid.UUID]
+    minimum_qualifying_order_amount: Decimal | None
+    eligible_product_ids: list[uuid.UUID]
     max_claims: int | None
     max_winners: int | None
     budget_limit: Decimal

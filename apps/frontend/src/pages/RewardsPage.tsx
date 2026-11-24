@@ -2,15 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/useAuth'
 
-type Tab = 'campaigns' | 'services' | 'claims' | 'transactions'
+type Tab = 'campaigns' | 'claims'
 type CampaignType = 'referral' | 'discount'
 type RewardType = 'percentage' | 'fixed_amount' | 'store_credit' | 'free_addon' | 'physical_gift'
 
-interface Service {
+interface Product {
   id: string
   name: string
-  description: string | null
-  sort_order: number
   is_active: boolean
 }
 
@@ -27,8 +25,8 @@ interface Campaign {
   minimum_purchase_amount: string | null
   minimum_paid_orders: number
   referrals_required: number
-  minimum_service_amount: string | null
-  eligible_service_ids: string[]
+  minimum_qualifying_order_amount: string | null
+  eligible_product_ids: string[]
   max_claims: number | null
   max_winners: number | null
   budget_limit: string
@@ -49,29 +47,6 @@ interface Claim {
   claimed_at: string
   expires_at: string | null
   rejection_reason: string | null
-}
-
-interface Customer {
-  id: string
-  telegram_id: number | null
-  full_name: string
-  telegram_username: string | null
-  phone: string | null
-  is_blocked: boolean
-}
-
-interface TransactionResult {
-  transaction: {
-    id: string
-    customer_id: string
-    service_id: string
-    amount: string
-    currency: string
-    reference: string | null
-    created_at: string
-  }
-  referrals_qualified: number
-  rewards_issued: number
 }
 
 const inputClass =
@@ -97,8 +72,8 @@ const emptyCampaign = {
   minimum_purchase_amount: '',
   minimum_paid_orders: '0',
   referrals_required: '3',
-  minimum_service_amount: '',
-  eligible_service_ids: [] as string[],
+  minimum_qualifying_order_amount: '',
+  eligible_product_ids: [] as string[],
   max_claims: '',
   max_winners: '',
   budget_limit: '100',
@@ -196,12 +171,11 @@ function Modal({
 }
 
 export default function RewardsPage() {
-  const { token, admin } = useAuth()
-  const isSuperAdmin = admin?.role === 'super_admin'
+  const { token } = useAuth()
 
   const [tab, setTab] = useState<Tab>('campaigns')
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
-  const [services, setServices] = useState<Service[]>([])
+  const [products, setProducts] = useState<Product[]>([])
   const [claims, setClaims] = useState<Claim[]>([])
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -213,24 +187,8 @@ export default function RewardsPage() {
   const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null)
   const [campaignForm, setCampaignForm] = useState(emptyCampaign)
 
-  const [serviceModal, setServiceModal] = useState(false)
-  const [editingService, setEditingService] = useState<Service | null>(null)
-  const [serviceForm, setServiceForm] = useState({ name: '', description: '', sort_order: '0', is_active: true })
 
   const [claimStatus, setClaimStatus] = useState('all')
-  const [customerSearch, setCustomerSearch] = useState('')
-  const [customers, setCustomers] = useState<Customer[]>([])
-  const [customerSearchLoading, setCustomerSearchLoading] = useState(false)
-  const [customerSearchError, setCustomerSearchError] = useState('')
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
-  const [transactionForm, setTransactionForm] = useState({
-    service_id: '',
-    amount: '0',
-    currency: 'ETB',
-    reference: '',
-    note: '',
-  })
-  const [transactionResult, setTransactionResult] = useState<TransactionResult | null>(null)
 
   const refresh = () => setReload((value) => value + 1)
 
@@ -241,35 +199,24 @@ export default function RewardsPage() {
 
     try {
       if (tab === 'campaigns') {
-        const [campaignResult, serviceResult] = await Promise.all([
+        const [campaignResult, productResult] = await Promise.all([
           apiRequest<Campaign[]>('/admin/campaigns?limit=100', {}, token),
-          apiRequest<Service[]>('/admin/services', {}, token),
+          apiRequest<Product[]>('/admin/products', {}, token),
         ])
-
         setCampaigns(campaignResult)
-        setServices(serviceResult)
-      } else if (tab === 'services') {
-        const result = await apiRequest<Service[]>(
-          `/admin/services${isSuperAdmin ? '?include_inactive=true' : ''}`,
-          {},
-          token,
-        )
-        setServices(result)
-      } else if (tab === 'claims') {
+        setProducts(productResult)
+      } else {
         const params = new URLSearchParams({ limit: '100' })
         if (claimStatus !== 'all') params.set('status', claimStatus)
         const result = await apiRequest<Claim[]>(`/admin/reward-claims?${params}`, {}, token)
         setClaims(result)
-      } else {
-        const result = await apiRequest<Service[]>('/admin/services', {}, token)
-        setServices(result)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load rewards data.')
     } finally {
       setLoading(false)
     }
-  }, [token, tab, claimStatus, isSuperAdmin])
+  }, [token, tab, claimStatus])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -278,39 +225,6 @@ export default function RewardsPage() {
 
     return () => window.clearTimeout(timer)
   }, [loadData, reload])
-
-  useEffect(() => {
-    if (tab !== 'transactions' || !token) return
-    const term = customerSearch.trim()
-
-    if (term.length < 2) return
-
-    let active = true
-
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await apiRequest<Customer[]>(
-          `/admin/customers?search=${encodeURIComponent(term)}&limit=20`,
-          {},
-          token,
-        )
-        if (active) setCustomers(result)
-      } catch (err) {
-        if (active) {
-          setCustomerSearchError(
-            err instanceof Error ? err.message : 'Customer search failed.',
-          )
-        }
-      } finally {
-        if (active) setCustomerSearchLoading(false)
-      }
-    }, 300)
-
-    return () => {
-      active = false
-      window.clearTimeout(timer)
-    }
-  }, [customerSearch, token, tab])
 
   const stats = useMemo(() => ({
     activeCampaigns: campaigns.filter((item) => item.is_active).length,
@@ -342,8 +256,8 @@ export default function RewardsPage() {
       minimum_purchase_amount: item.minimum_purchase_amount ?? '',
       minimum_paid_orders: String(item.minimum_paid_orders),
       referrals_required: String(item.referrals_required),
-      minimum_service_amount: item.minimum_service_amount ?? '',
-      eligible_service_ids: item.eligible_service_ids,
+      minimum_qualifying_order_amount: item.minimum_qualifying_order_amount ?? '',
+      eligible_product_ids: item.eligible_product_ids ?? [],
       max_claims: item.max_claims === null ? '' : String(item.max_claims),
       max_winners: item.max_winners === null ? '' : String(item.max_winners),
       budget_limit: item.budget_limit,
@@ -358,14 +272,14 @@ export default function RewardsPage() {
     const payload: Record<string, unknown> = {
       name: form.name.trim(),
       description: form.description.trim() || null,
-      campaign_type: form.campaign_type,
+      ...(editingCampaign ? {} : { campaign_type: form.campaign_type }),
       reward_type: form.reward_type,
       reward_value: form.reward_value,
       reward_cost: form.reward_cost,
       currency: form.currency.toUpperCase(),
       minimum_paid_orders: Number(form.minimum_paid_orders),
       referrals_required: Number(form.referrals_required),
-      eligible_service_ids: form.campaign_type === 'referral' ? form.eligible_service_ids : [],
+      eligible_product_ids: form.campaign_type === 'referral' ? form.eligible_product_ids : [],
       max_claims: form.max_claims ? Number(form.max_claims) : null,
       max_winners: form.max_winners ? Number(form.max_winners) : null,
       budget_limit: form.budget_limit,
@@ -373,7 +287,7 @@ export default function RewardsPage() {
       ends_at: form.ends_at ? new Date(form.ends_at).toISOString() : null,
       max_discount_amount: form.max_discount_amount || null,
       minimum_purchase_amount: form.minimum_purchase_amount || null,
-      minimum_service_amount: form.campaign_type === 'referral' ? form.minimum_service_amount || null : null,
+      minimum_qualifying_order_amount: form.campaign_type === 'referral' ? form.minimum_qualifying_order_amount || null : null,
     }
     return payload
   }
@@ -418,66 +332,6 @@ export default function RewardsPage() {
     }
   }
 
-  function openNewService() {
-    setEditingService(null)
-    setServiceForm({ name: '', description: '', sort_order: '0', is_active: true })
-    setServiceModal(true)
-  }
-
-  function openEditService(item: Service) {
-    setEditingService(item)
-    setServiceForm({
-      name: item.name,
-      description: item.description ?? '',
-      sort_order: String(item.sort_order),
-      is_active: item.is_active,
-    })
-    setServiceModal(true)
-  }
-
-  async function saveService(event: React.FormEvent) {
-    event.preventDefault()
-    if (!token || saving) return
-    setSaving(true)
-    setError('')
-    try {
-      await apiRequest(
-        editingService ? `/admin/services/${editingService.id}` : '/admin/services',
-        {
-          method: editingService ? 'PATCH' : 'POST',
-          body: JSON.stringify({
-            name: serviceForm.name.trim(),
-            description: serviceForm.description.trim() || null,
-            sort_order: Number(serviceForm.sort_order),
-            is_active: serviceForm.is_active,
-          }),
-        },
-        token,
-      )
-      setServiceModal(false)
-      setSuccess('Service saved.')
-      refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save service.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function toggleService(item: Service) {
-    if (!token) return
-    try {
-      await apiRequest(
-        `/admin/services/${item.id}`,
-        { method: 'PATCH', body: JSON.stringify({ is_active: !item.is_active }) },
-        token,
-      )
-      refresh()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update service.')
-    }
-  }
-
   async function claimAction(item: Claim, action: 'approve' | 'fulfill' | 'reject') {
     if (!token) return
     let body: string | undefined
@@ -501,57 +355,9 @@ export default function RewardsPage() {
     }
   }
 
-  async function recordTransaction(event: React.FormEvent) {
-    event.preventDefault()
-    if (!token || !selectedCustomer || !transactionForm.service_id || saving) return
-    setSaving(true)
-    setError('')
-    setSuccess('')
-    setTransactionResult(null)
-
-    try {
-      const result = await apiRequest<TransactionResult>(
-        '/admin/service-transactions',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            customer_id: selectedCustomer.id,
-            service_id: transactionForm.service_id,
-            amount: transactionForm.amount,
-            currency: transactionForm.currency.toUpperCase(),
-            reference: transactionForm.reference.trim() || null,
-            note: transactionForm.note.trim() || null,
-          }),
-        },
-        token,
-      )
-      setTransactionResult(result)
-      setSuccess(
-        selectedCustomer.is_blocked
-          ? 'Service transaction recorded. This blocked customer did not qualify their own referral, but the transaction may still trigger reward retries for other eligible referrers.'
-          : 'Service transaction recorded successfully.',
-      )
-      setSelectedCustomer(null)
-      setCustomerSearch('')
-      setTransactionForm({
-        service_id: '',
-        amount: '0',
-        currency: 'ETB',
-        reference: '',
-        note: '',
-      })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to record service transaction.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
   const tabs: { id: Tab; title: string }[] = [
     { id: 'campaigns', title: 'Campaigns' },
-    ...(isSuperAdmin ? [{ id: 'services' as Tab, title: 'Services' }] : []),
     { id: 'claims', title: 'Reward claims' },
-    { id: 'transactions', title: 'Service transactions' },
   ]
 
   return (
@@ -560,17 +366,12 @@ export default function RewardsPage() {
         <div>
           <h2 className="text-2xl font-extrabold text-brand-dark">Rewards Management</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Manage campaigns, referral services, reward claims and completed services.
+            Manage campaigns and reward claims.
           </p>
         </div>
         {tab === 'campaigns' && (
           <button onClick={openNewCampaign} className="rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90">
             + Create campaign
-          </button>
-        )}
-        {tab === 'services' && isSuperAdmin && (
-          <button onClick={openNewService} className="rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90">
-            + Add service
           </button>
         )}
       </div>
@@ -671,39 +472,6 @@ export default function RewardsPage() {
         </>
       )}
 
-      {tab === 'services' && isSuperAdmin && (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading services...</div> :
-            services.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No services created yet.</div> :
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[650px] text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                  <tr><th className="px-5 py-3">Service</th><th className="px-5 py-3">Sort order</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Actions</th></tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {services.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="px-5 py-4">
-                        <p className="font-semibold text-brand-dark">{item.name}</p>
-                        <p className="mt-1 text-xs text-slate-500">{item.description || 'No description'}</p>
-                      </td>
-                      <td className="px-5 py-4 text-slate-600">{item.sort_order}</td>
-                      <td className="px-5 py-4"><Badge active={item.is_active}>{item.is_active ? 'Active' : 'Inactive'}</Badge></td>
-                      <td className="px-5 py-4">
-                        <div className="flex justify-end gap-2">
-                          <button onClick={() => openEditService(item)} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold">Edit</button>
-                          <button onClick={() => void toggleService(item)} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold">{item.is_active ? 'Deactivate' : 'Activate'}</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          }
-        </div>
-      )}
-
       {tab === 'claims' && (
         <>
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -756,112 +524,6 @@ export default function RewardsPage() {
         </>
       )}
 
-      {tab === 'transactions' && (
-        <div className="grid gap-5 xl:grid-cols-[1fr_1fr]">
-          <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="font-bold text-brand-dark">Find customer</h3>
-            <p className="mt-1 text-xs text-slate-500">Search by customer name, Telegram ID, username or phone number.</p>
-            <input
-              value={customerSearch}
-              onChange={(event) => {
-                const value = event.target.value
-                setCustomerSearch(value)
-                setSelectedCustomer(null)
-                setCustomers([])
-                setCustomerSearchError('')
-                setCustomerSearchLoading(value.trim().length >= 2)
-              }}
-              placeholder="Enter at least 2 characters..."
-              className={inputClass}
-            />
-            <div className="mt-3 space-y-2">
-              {customerSearchLoading && (
-                <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-700">
-                  Searching customers...
-                </p>
-              )}
-              {customerSearchError && (
-                <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">
-                  {customerSearchError}
-                </p>
-              )}
-              {customers.map((customer) => (
-                <button key={customer.id} onClick={() => { setSelectedCustomer(customer); setCustomers([]) }} className="w-full rounded-lg border border-slate-200 p-3 text-left hover:border-blue-300 hover:bg-blue-50">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold text-brand-dark">{customer.full_name}</p>
-                    {customer.is_blocked && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Blocked</span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    {customer.telegram_id ? `Telegram: ${customer.telegram_id}` : 'No Telegram ID'}
-                    {customer.phone ? ` · ${customer.phone}` : ''}
-                    {customer.telegram_username ? ` · @${customer.telegram_username}` : ''}
-                  </p>
-                </button>
-              ))}
-              {customerSearch.trim().length >= 2 &&
-                !customerSearchLoading &&
-                !customerSearchError &&
-                customers.length === 0 &&
-                !selectedCustomer && (
-                  <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
-                    No matching customer found.
-                  </p>
-                )}
-            </div>
-            {selectedCustomer && (
-              <div className="mt-4 rounded-lg border border-green-200 bg-green-50 p-3">
-                <p className="text-xs font-semibold text-green-700">Selected customer</p>
-                <p className="mt-1 font-bold text-brand-dark">{selectedCustomer.full_name}</p>
-                <p className="mt-1 text-xs text-slate-600">{selectedCustomer.phone || selectedCustomer.telegram_id || 'Customer record selected'}</p>
-                {selectedCustomer.is_blocked && (
-                  <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                    <strong>Blocked customer:</strong> You can record this transaction, but it will not qualify this customer's referral. It may still trigger reward retries for other eligible referrers.
-                  </p>
-                )}
-                <button onClick={() => setSelectedCustomer(null)} className="mt-2 text-xs font-semibold text-red-600">Change customer</button>
-              </div>
-            )}
-          </section>
-
-          <section className="rounded-xl border border-slate-200 bg-white p-5">
-            <h3 className="font-bold text-brand-dark">Record completed service</h3>
-            <p className="mt-1 text-xs text-slate-500">Only services configured in an active referral campaign can qualify referrals.</p>
-            <form onSubmit={(event) => void recordTransaction(event)} className="mt-4 space-y-4">
-              <div>
-                <label className={labelClass}>Service *</label>
-                <select required value={transactionForm.service_id} onChange={(event) => setTransactionForm({ ...transactionForm, service_id: event.target.value })} className={inputClass}>
-                  <option value="">Select service</option>
-                  {services.filter((item) => item.is_active).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className={labelClass}>Amount</label><input type="number" min="0" step="0.01" value={transactionForm.amount} onChange={(event) => setTransactionForm({ ...transactionForm, amount: event.target.value })} className={inputClass} /></div>
-                <div><label className={labelClass}>Currency</label><input maxLength={3} value={transactionForm.currency} onChange={(event) => setTransactionForm({ ...transactionForm, currency: event.target.value })} className={inputClass} /></div>
-              </div>
-              <div><label className={labelClass}>Reference (optional)</label><input maxLength={120} value={transactionForm.reference} onChange={(event) => setTransactionForm({ ...transactionForm, reference: event.target.value })} className={inputClass} /></div>
-              <div><label className={labelClass}>Note (optional)</label><textarea rows={3} maxLength={2000} value={transactionForm.note} onChange={(event) => setTransactionForm({ ...transactionForm, note: event.target.value })} className={inputClass} /></div>
-              <button disabled={!selectedCustomer || !transactionForm.service_id || saving} className="w-full rounded-lg bg-brand px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {saving ? 'Recording...' : 'Record service transaction'}
-              </button>
-              {!selectedCustomer && <p className="text-xs text-amber-700">Select a customer before recording.</p>}
-            </form>
-          </section>
-        </div>
-      )}
-
-      {transactionResult && (
-        <section className="rounded-xl border border-green-200 bg-green-50 p-5">
-          <h3 className="font-bold text-green-800">Transaction recorded</h3>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <div><p className="text-xs text-green-700">Transaction amount</p><p className="mt-1 font-bold text-brand-dark">{money(transactionResult.transaction.amount, transactionResult.transaction.currency)}</p></div>
-            <div><p className="text-xs text-green-700">Referrals qualified</p><p className="mt-1 text-2xl font-extrabold text-brand-dark">{transactionResult.referrals_qualified}</p></div>
-            <div><p className="text-xs text-green-700">Rewards issued</p><p className="mt-1 text-2xl font-extrabold text-brand-dark">{transactionResult.rewards_issued}</p></div>
-          </div>
-        </section>
-      )}
-
       {campaignModal && (
         <Modal title={editingCampaign ? 'Edit campaign' : 'Create campaign'} onClose={() => setCampaignModal(false)}>
           <form onSubmit={(event) => void saveCampaign(event)} className="space-y-4">
@@ -892,17 +554,43 @@ export default function RewardsPage() {
             {campaignForm.campaign_type === 'referral' && (
               <>
                 <div><label className={labelClass}>Successful referrals required</label><input required type="number" min="1" value={campaignForm.referrals_required} onChange={(event) => setCampaignForm({ ...campaignForm, referrals_required: event.target.value })} className={inputClass} /></div>
-                <div><label className={labelClass}>Minimum service amount</label><input type="number" min="0" step="0.01" value={campaignForm.minimum_service_amount} onChange={(event) => setCampaignForm({ ...campaignForm, minimum_service_amount: event.target.value })} className={inputClass} /></div>
                 <div>
-                  <label className={labelClass}>Eligible services *</label>
+                  <label className={labelClass}>Minimum qualifying order amount</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={campaignForm.minimum_qualifying_order_amount}
+                    onChange={(event) => setCampaignForm({
+                      ...campaignForm,
+                      minimum_qualifying_order_amount: event.target.value,
+                    })}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Eligible products (required before activation)</label>
                   <div className="mt-2 grid gap-2 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
-                    {services.filter((item) => item.is_active).map((item) => (
+                    {products.filter((item) => item.is_active).map((item) => (
                       <label key={item.id} className="flex items-center gap-2 text-sm text-slate-700">
-                        <input type="checkbox" checked={campaignForm.eligible_service_ids.includes(item.id)} onChange={(event) => setCampaignForm((current) => ({ ...current, eligible_service_ids: event.target.checked ? [...current.eligible_service_ids, item.id] : current.eligible_service_ids.filter((id) => id !== item.id) }))} />
+                        <input
+                          type="checkbox"
+                          checked={campaignForm.eligible_product_ids.includes(item.id)}
+                          onChange={(event) => setCampaignForm((current) => ({
+                            ...current,
+                            eligible_product_ids: event.target.checked
+                              ? [...current.eligible_product_ids, item.id]
+                              : current.eligible_product_ids.filter((id) => id !== item.id),
+                          }))}
+                        />
                         {item.name}
                       </label>
                     ))}
-                    {services.filter((item) => item.is_active).length === 0 && <p className="text-xs text-amber-700">Create active services before creating a referral campaign.</p>}
+                    {products.filter((item) => item.is_active).length === 0 && (
+                      <p className="text-xs text-amber-700">
+                        Create active products before activating a referral campaign.
+                      </p>
+                    )}
                   </div>
                 </div>
               </>
@@ -923,20 +611,7 @@ export default function RewardsPage() {
         </Modal>
       )}
 
-      {serviceModal && (
-        <Modal title={editingService ? 'Edit service' : 'Add service'} onClose={() => setServiceModal(false)}>
-          <form onSubmit={(event) => void saveService(event)} className="space-y-4">
-            <div><label className={labelClass}>Service name *</label><input required maxLength={150} value={serviceForm.name} onChange={(event) => setServiceForm({ ...serviceForm, name: event.target.value })} className={inputClass} /></div>
-            <div><label className={labelClass}>Description</label><textarea rows={3} value={serviceForm.description} onChange={(event) => setServiceForm({ ...serviceForm, description: event.target.value })} className={inputClass} /></div>
-            <div><label className={labelClass}>Sort order</label><input type="number" min="0" value={serviceForm.sort_order} onChange={(event) => setServiceForm({ ...serviceForm, sort_order: event.target.value })} className={inputClass} /></div>
-            <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={serviceForm.is_active} onChange={(event) => setServiceForm({ ...serviceForm, is_active: event.target.checked })} />Active</label>
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <button type="button" onClick={() => setServiceModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>
-              <button disabled={saving} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving ? 'Saving...' : 'Save service'}</button>
-            </div>
-          </form>
-        </Modal>
-      )}
+
     </div>
   )
 }

@@ -19,27 +19,17 @@ class SmsReceiver : BroadcastReceiver() {
 
         val sender = parts.first().originatingAddress ?: return
 
-        if (!Config.isAllowedSender(sender)) {
-            Log.i(Config.TAG, "TEST RESULT: SMS received from an unapproved sender. Ignored.")
-            return
-        }
-
-        // A long SMS arrives in several parts: join them all, in order. (The text is never logged.)
+        // A long SMS arrives in several parts: join them all, in order.
         val body = parts.joinToString(separator = "") { it.messageBody ?: "" }
         val receivedAtMs = parts.first().timestampMillis
 
-        // Do the database work off the main thread, but keep the broadcast alive until it is done.
+        // Keep the broadcast alive until the database operation is complete.
         val pending = goAsync()
         val appContext = context.applicationContext
+
         Thread {
             try {
-                val queued = SmsQueue.get(appContext).insert(sender, body, receivedAtMs)
-                if (queued) {
-                    Log.i(Config.TAG, "TEST RESULT: SMS received from an allowed sender. Queued for sync.")
-                    SyncScheduler.syncSoon(appContext)
-                } else {
-                    Log.i(Config.TAG, "Duplicate SMS broadcast ignored.")
-                }
+                queueAllowedSms(appContext, sender, body, receivedAtMs)
             } catch (e: Exception) {
                 Log.e(Config.TAG, "Could not queue SMS: ${e.javaClass.simpleName}")
             } finally {
@@ -47,4 +37,36 @@ class SmsReceiver : BroadcastReceiver() {
             }
         }.start()
     }
+}
+
+/**
+ * Filters and queues one parsed SMS.
+ *
+ * The scheduler callback is injectable so instrumentation tests can verify
+ * scheduling behavior without starting real background network work.
+ */
+internal fun queueAllowedSms(
+    context: Context,
+    sender: String?,
+    body: String,
+    receivedAtMs: Long,
+    scheduleSync: (Context) -> Unit = SyncScheduler::syncSoon
+): Boolean {
+    if (!Config.isAllowedSender(sender)) {
+        Log.i(Config.TAG, "SMS from an unapproved sender ignored.")
+        return false
+    }
+
+    val acceptedSender = sender ?: return false
+    val queued = SmsQueue.get(context.applicationContext)
+        .insert(acceptedSender, body, receivedAtMs)
+
+    if (queued) {
+        Log.i(Config.TAG, "Allowed SMS queued for sync.")
+        scheduleSync(context.applicationContext)
+    } else {
+        Log.i(Config.TAG, "Duplicate SMS broadcast ignored.")
+    }
+
+    return queued
 }

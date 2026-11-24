@@ -11,6 +11,14 @@ from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPKMixin
 
 
+reward_campaign_products = Table(
+    "reward_campaign_products",
+    Base.metadata,
+    Column("campaign_id", Uuid, ForeignKey("reward_campaigns.id", ondelete="CASCADE"), primary_key=True),
+    Column("product_id", Uuid, ForeignKey("products.id", ondelete="RESTRICT"), primary_key=True),
+)
+
+
 reward_campaign_services = Table(
     "reward_campaign_services",
     Base.metadata,

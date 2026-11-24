@@ -6,8 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Customer, Service, ServiceTransaction
-from app.models.referral import reward_campaign_services
+from app.models import Customer, Order, OrderItem, Product, Service, ServiceTransaction
 from app.models.rewards import (
     CampaignType,
     Referral,
@@ -18,7 +17,6 @@ from app.models.rewards import (
 )
 from app.schemas.service_transaction import ServiceTransactionCreate
 from app.services.rewards import reserve_budget
-
 
 ACTIVE_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,
@@ -31,7 +29,7 @@ ACTIVE_CLAIM_STATUSES = (
 async def _issue_qualified_referral_rewards(
     db: AsyncSession,
     campaign: RewardCampaign,
-    admin_id: uuid.UUID,
+    admin_id: uuid.UUID | None,
     now: datetime,
 ) -> int:
     """Retry reward issuance for every eligible referrer in this campaign."""
@@ -121,15 +119,12 @@ async def record_service_transaction(
     payload: ServiceTransactionCreate,
     admin_id: uuid.UUID,
 ) -> tuple[ServiceTransaction, int, int]:
-    """Record a completed service and process eligible referral rewards.
+    """Record service evidence without qualifying product referral campaigns.
 
-    Returns:
-        service transaction, number of referrals newly qualified,
-        number of referral rewards issued.
-
+    Referral qualification is exclusively driven by completed product orders.
+    The two zero values preserve the existing route response contract.
     The caller owns the database commit.
     """
-
     customer = await db.get(Customer, payload.customer_id)
     if customer is None:
         raise HTTPException(404, "Customer not found.")
@@ -162,52 +157,80 @@ async def record_service_transaction(
     db.add(transaction)
     await db.flush()
 
-    campaign_ids = (
-        await db.scalars(
-            select(RewardCampaign.id)
-            .join(
-                reward_campaign_services,
-                reward_campaign_services.c.campaign_id == RewardCampaign.id,
+    return transaction, 0, 0
+
+
+async def qualify_referrals_for_completed_order(
+    db: AsyncSession,
+    order: Order,
+) -> tuple[int, int]:
+    """Qualify product referrals and retry reward issuance after completion.
+
+    The caller must invoke this only on a transition into COMPLETED and owns
+    the transaction commit. Qualification and claim issuance are idempotent
+    under the campaign row lock.
+    """
+    from app.models.order import OrderStatus
+
+    if order.status != OrderStatus.COMPLETED:
+        return 0, 0
+
+    customer = await db.get(Customer, order.customer_id)
+    if customer is None or customer.is_blocked:
+        return 0, 0
+
+    purchased_product_ids = set(
+        (
+            await db.scalars(
+                select(Product.id)
+                .join(OrderItem, OrderItem.product_id == Product.id)
+                .where(
+                    OrderItem.order_id == order.id,
+                    OrderItem.product_id.is_not(None),
+                    Product.is_active.is_(True),
+                )
             )
+        ).all()
+    )
+
+    now = datetime.now(UTC)
+    qualified_count = 0
+    rewards_issued = 0
+
+    campaigns = (
+        await db.scalars(
+            select(RewardCampaign)
             .where(
-                reward_campaign_services.c.service_id == service.id,
                 RewardCampaign.campaign_type == CampaignType.REFERRAL,
                 RewardCampaign.is_active.is_(True),
+                RewardCampaign.starts_at <= now,
             )
+            .order_by(RewardCampaign.id)
         )
     ).all()
 
-    qualified_count = 0
-    rewards_issued = 0
-    now = datetime.now(UTC)
-
-    for campaign_id in campaign_ids:
+    for campaign_candidate in campaigns:
         campaign = await db.scalar(
             select(RewardCampaign)
-            .where(RewardCampaign.id == campaign_id)
+            .where(RewardCampaign.id == campaign_candidate.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-
         if campaign is None or not campaign.is_active:
             continue
-
         if campaign.starts_at > now:
             continue
-
         if campaign.ends_at is not None and campaign.ends_at <= now:
             continue
 
-        # A blocked customer may trigger a retry, but can never qualify.
-        # Currency and minimum amount apply to qualification, not retrying
-        # previously qualified referrers.
         if (
-            not customer.is_blocked
-            and payload.currency == campaign.currency
+            customer.is_blocked is False
+            and order.currency == campaign.currency
             and (
-                campaign.minimum_service_amount is None
-                or payload.amount >= campaign.minimum_service_amount
+                campaign.minimum_qualifying_order_amount is None
+                or order.total_amount >= campaign.minimum_qualifying_order_amount
             )
+            and purchased_product_ids.intersection(campaign.eligible_product_ids)
         ):
             referral = await db.scalar(
                 select(Referral)
@@ -220,18 +243,25 @@ async def record_service_transaction(
             )
 
             if referral is not None:
-                referral.status = ReferralStatus.QUALIFIED
-                referral.qualified_at = now
-                referral.qualifying_service_transaction_id = transaction.id
-                qualified_count += 1
+                # qualifying_order_id is globally unique in the existing
+                # schema. Avoid assigning an order already used elsewhere.
+                already_used = await db.scalar(
+                    select(Referral.id).where(
+                        Referral.qualifying_order_id == order.id
+                    )
+                )
+                if already_used is None:
+                    referral.status = ReferralStatus.QUALIFIED
+                    referral.qualified_at = now
+                    referral.qualifying_order_id = order.id
+                    qualified_count += 1
 
-        # This is deliberately independent of whether this transaction
-        # qualified a new referral. It retries all eligible referrers.
+        # Retry issuance even if this order did not qualify a new referral.
         rewards_issued += await _issue_qualified_referral_rewards(
             db,
             campaign,
-            admin_id,
+            None,
             now,
         )
 
-    return transaction, qualified_count, rewards_issued
+    return qualified_count, rewards_issued

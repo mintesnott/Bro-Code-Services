@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import type { AdminRole } from '../types/auth'
@@ -99,6 +99,21 @@ export default function DashboardLayout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [logoutConfirmationOpen, setLogoutConfirmationOpen] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return window.localStorage.getItem('bc5g-admin-theme') === 'dark' ? 'dark' : 'light'
+    } catch {
+      return 'light'
+    }
+  })
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('bc5g-admin-theme', theme)
+    } catch {
+      // The dashboard still works when browser storage is unavailable.
+    }
+  }, [theme])
 
   if (!admin) return null
 
@@ -121,7 +136,7 @@ export default function DashboardLayout() {
     .filter((group) => group.items.length > 0)
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={theme}>
       <aside className="app-sidebar">
         <div className="sidebar-brand">
           <div className="brand-mark">BC</div>
@@ -186,6 +201,26 @@ export default function DashboardLayout() {
             <h1 className="topbar-title">{pageTitle}</h1>
           </div>
           <div className="topbar-actions">
+            <button
+              type="button"
+              className="theme-toggle-button"
+              onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+              aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            >
+              {theme === 'light' ? (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />
+                </svg>
+              )}
+              <span>{theme === 'light' ? 'Light' : 'Dark'}</span>
+            </button>
             <button
               type="button"
               className="mobile-logout-button"

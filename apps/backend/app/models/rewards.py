@@ -18,7 +18,10 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from app.models.referral import reward_campaign_services
+from app.models.referral import (
+    reward_campaign_products,
+    reward_campaign_services,
+)
 
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPKMixin
@@ -162,6 +165,17 @@ class RewardCampaign(UUIDPKMixin, TimestampMixin, Base):
     @property
     def eligible_service_ids(self) -> list[uuid.UUID]:
         return [service.id for service in self.eligible_services]
+
+    minimum_qualifying_order_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2)
+    )
+    eligible_products = relationship(
+        "Product", secondary=reward_campaign_products, lazy="selectin"
+    )
+
+    @property
+    def eligible_product_ids(self) -> list[uuid.UUID]:
+        return [product.id for product in self.eligible_products]
 
     max_claims: Mapped[int | None] = mapped_column(Integer)
     max_winners: Mapped[int | None] = mapped_column(Integer)

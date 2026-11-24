@@ -33,7 +33,7 @@ async def _create_campaign(db, name):
         reward_cost=Decimal("10.00"),
         currency="ETB",
         referrals_required=1,
-        minimum_service_amount=Decimal("5.00"),
+        minimum_qualifying_order_amount=Decimal("5.00"),
         budget_limit=Decimal("100.00"),
         reserved_budget=Decimal("0.00"),
         spent_budget=Decimal("0.00"),

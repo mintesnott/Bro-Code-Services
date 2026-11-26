@@ -169,6 +169,8 @@ class PaymentClaimIn(BaseModel):
 
     @model_validator(mode="after")
     def _needs_identification(self):
+        if self.method == PaymentMethod.WALLET:
+            raise ValueError("Use the wallet payment endpoint for wallet payments")
         if self.reference is None and not (self.pasted_text or "").strip():
             if self.method != PaymentMethod.BANK_TRANSFER:
                 raise ValueError("A transaction reference is required for this payment method")

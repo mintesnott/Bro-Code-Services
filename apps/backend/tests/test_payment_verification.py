@@ -1078,3 +1078,176 @@ async def test_rejecting_discounted_order_releases_reward_reservation(
     await db.refresh(catalog.p5)
     assert catalog.p5.reserved_quantity == 0
     assert catalog.p5.available_quantity == catalog.p5.stock_quantity
+
+
+async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit(
+    client, bot_h, device_h, db
+):
+    from sqlalchemy import select
+    from app.models import (
+        Customer,
+        WalletAccount,
+        WalletDeposit,
+        WalletDepositStatus,
+        WalletTransaction,
+    )
+
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    assert customer is not None
+
+    deposit = WalletDeposit(
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        currency="ETB",
+        method=__import__("app.models", fromlist=["PaymentMethod"]).PaymentMethod.TELEBIRR,
+        claimed_reference="INGEST-WALLET-001",
+    )
+    db.add(deposit)
+    await db.commit()
+
+    result = await ingest(
+        client, device_h, "INGEST-WALLET-001", "75.00"
+    )
+    assert result.status_code == 200
+    assert result.json()["status"] == "matched"
+
+    await db.refresh(deposit)
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    entries = (await db.scalars(
+        select(WalletTransaction).where(
+            WalletTransaction.source_type == "wallet_deposit",
+            WalletTransaction.source_id == deposit.id,
+        )
+    )).all()
+
+    assert deposit.status == WalletDepositStatus.VERIFIED
+    assert wallet is not None
+    assert wallet.balance == Decimal("75.00")
+    assert len(entries) == 1
+
+    duplicate = await ingest(
+        client, device_h, "INGEST-WALLET-001", "75.00"
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+
+    await db.refresh(wallet)
+    assert wallet.balance == Decimal("75.00")
+    assert len(entries) == 1
+
+
+async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
+    client, bot_h, device_h, db
+):
+    from sqlalchemy import select
+    from app.models import (
+        BankTransaction,
+        Customer,
+        Device,
+        PaymentMethod,
+        WalletAccount,
+        WalletDeposit,
+        WalletDepositStatus,
+        WalletTransaction,
+    )
+    from app.schemas.payment import BankTransactionIn
+    from app.services.payments import ingest_transaction
+
+    from app.core.security import hash_device_key
+
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    device = await db.scalar(
+        select(Device).where(
+            Device.key_hash == hash_device_key(device_h["X-Device-Key"])
+        )
+    )
+    assert customer is not None
+    assert device is not None
+    customer_id = customer.id
+
+    deposit = WalletDeposit(
+        customer_id=customer_id,
+        amount=Decimal("80.00"),
+        currency="ETB",
+        method=PaymentMethod.BANK_TRANSFER,
+        claimed_reference="CBE-WALLET-UPGRADE-001",
+    )
+    db.add(deposit)
+    await db.commit()
+
+    first = await ingest(
+        client,
+        device_h,
+        "CBE-WALLET-UPGRADE-001",
+        "80.00",
+        method="bank_transfer",
+    )
+    assert first.status_code == 200
+
+    await db.refresh(deposit)
+    tx = await db.scalar(
+        select(BankTransaction).where(
+            BankTransaction.reference == "CBE-WALLET-UPGRADE-001"
+        )
+    )
+    assert deposit.status == WalletDepositStatus.NEEDS_REVIEW
+    assert tx is not None
+    assert tx.wallet_deposit_id == deposit.id
+
+    payload = BankTransactionIn(
+        method="bank_transfer",
+        reference="CBE-WALLET-UPGRADE-001",
+        amount=Decimal("80.00"),
+        currency="ETB",
+        received_at=datetime.now(timezone.utc),
+        raw_message="duplicate transaction with verified CBE receipt",
+    )
+    evidence = {
+        "source_receipt_id": "wallet-upgrade-receipt-001",
+        "cbe_status": "COMPLETED",
+        "cbe_verified": True,
+        "cbe_credit_account_hint": "1**9029",
+        "cbe_recipient_matches": True,
+        "admin_note": None,
+    }
+
+    enriched_tx, duplicate = await ingest_transaction(
+        db,
+        device,
+        payload,
+        cbe_evidence=evidence,
+    )
+    assert duplicate is True
+
+    await db.refresh(deposit)
+    await db.refresh(enriched_tx)
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer_id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    entries = (await db.scalars(
+        select(WalletTransaction).where(
+            WalletTransaction.source_type == "wallet_deposit",
+            WalletTransaction.source_id == deposit.id,
+        )
+    )).all()
+
+    assert deposit.status == WalletDepositStatus.VERIFIED
+    assert enriched_tx.wallet_deposit_id == deposit.id
+    assert enriched_tx.status.value == "matched"
+    assert enriched_tx.cbe_verified is True
+    assert wallet is not None
+    assert wallet.balance == Decimal("80.00")
+    assert len(entries) == 1

@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Numeric, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -46,7 +46,17 @@ class Device(UUIDPKMixin, TimestampMixin, Base):
 class BankTransaction(UUIDPKMixin, TimestampMixin, Base):
     """A transaction notification received independently via a device. Never customer-supplied."""
     __tablename__ = "bank_transactions"
-    __table_args__ = (UniqueConstraint("method", "reference", name="uq_bank_tx_method_reference"),)
+    __table_args__ = (
+        UniqueConstraint("method", "reference", name="uq_bank_tx_method_reference"),
+        UniqueConstraint(
+            "wallet_deposit_id",
+            name="uq_bank_transactions_wallet_deposit_id",
+        ),
+        CheckConstraint(
+            "payment_id IS NULL OR wallet_deposit_id IS NULL",
+            name="ck_bank_transaction_single_funding_target",
+        ),
+    )
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("devices.id", ondelete="RESTRICT"), index=True
@@ -80,6 +90,14 @@ class BankTransaction(UUIDPKMixin, TimestampMixin, Base):
     # unique: one transaction can never pay two payments (database-level backstop)
     payment_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("payments.id", ondelete="SET NULL"), unique=True
+    )
+    wallet_deposit_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(
+            "wallet_deposits.id",
+            ondelete="SET NULL",
+            name="fk_bank_transactions_wallet_deposit_id_wallet_deposits",
+        ),
     )
     matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     admin_note: Mapped[str | None] = mapped_column(Text)

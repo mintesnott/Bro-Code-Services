@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.models import (
     AdminUser, BankTransaction, BankTransactionStatus, Device, Order, OrderStatus,
     Payment, PaymentStatus, ReceivingAccount, VerificationMethod,
+    WalletDeposit, WalletDepositStatus,
 )
 from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
@@ -21,6 +22,7 @@ from app.services.rewards import (
     settle_order_discount,
 )
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
+from app.services.wallet_deposits import match_wallet_deposit
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
 CLAIMABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.EXPIRED)
@@ -241,6 +243,53 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
 
 
 # ------------------------------------------------------------------ device ingestion
+async def _match_waiting_wallet_deposits(
+    db: AsyncSession,
+    reference: str,
+    *,
+    allow_review_retry: bool = False,
+) -> None:
+    """Retry pending claims; optionally recheck linked review claims after evidence enrichment."""
+    from sqlalchemy import exists
+
+    linked_review_evidence = exists().where(
+        BankTransaction.wallet_deposit_id == WalletDeposit.id,
+        BankTransaction.status == BankTransactionStatus.REVIEW,
+    )
+
+    statuses = [WalletDepositStatus.PENDING]
+    if allow_review_retry:
+        statuses.append(WalletDepositStatus.NEEDS_REVIEW)
+
+    waiting = (await db.scalars(
+        select(WalletDeposit.id)
+        .where(
+            WalletDeposit.status.in_(statuses),
+            WalletDeposit.claimed_reference == reference,
+            (
+                WalletDeposit.status == WalletDepositStatus.PENDING
+                if not allow_review_retry
+                else (
+                    (WalletDeposit.status == WalletDepositStatus.PENDING)
+                    | (
+                        (WalletDeposit.status == WalletDepositStatus.NEEDS_REVIEW)
+                        & linked_review_evidence
+                    )
+                )
+            ),
+        )
+        .order_by(WalletDeposit.created_at)
+    )).all()
+
+    for deposit_id in waiting:
+        await match_wallet_deposit(
+            db,
+            deposit_id,
+            allow_review_retry=allow_review_retry,
+        )
+        await db.commit()
+
+
 async def ingest_transaction(
     db: AsyncSession,
     device: Device,
@@ -393,6 +442,11 @@ async def ingest_transaction(
                 await match_payment(db, payment_id)
                 await db.commit()
 
+            await _match_waiting_wallet_deposits(
+                db,
+                reference,
+                allow_review_retry=True,
+            )
             await db.refresh(existing)
 
         return existing, True  # duplicate delivery; receipt evidence may have been enriched
@@ -420,6 +474,7 @@ async def ingest_transaction(
         await match_payment(db, payment_id)
         await db.commit()
 
+    await _match_waiting_wallet_deposits(db, reference)
     await db.refresh(tx)
     return tx, False
 

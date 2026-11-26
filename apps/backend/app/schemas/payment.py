@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app.models import (
     BankTransactionStatus, MessageStatus, PaymentMethod, PaymentStatus, VerificationMethod,
@@ -13,6 +13,13 @@ from app.schemas.order import CustomerOut, OrderOut, ReceivingAccountPublic
 # ----- receiving accounts -----
 class ReceivingAccountCreate(BaseModel):
     method: PaymentMethod
+
+    @field_validator("method")
+    @classmethod
+    def _receiving_account_must_be_bank_method(cls, value):
+        if value == PaymentMethod.WALLET:
+            raise ValueError("Wallet is not a receiving-account payment method")
+        return value
     label: str = Field(min_length=1, max_length=100)
     account_name: str = Field(min_length=1, max_length=150)
     account_number: str = Field(min_length=1, max_length=50)
@@ -61,6 +68,13 @@ class DeviceCreated(DeviceOut):
 # ----- bank transactions -----
 class BankTransactionIn(BaseModel):
     method: PaymentMethod
+
+    @field_validator("method")
+    @classmethod
+    def _bank_transaction_must_be_external_method(cls, value):
+        if value == PaymentMethod.WALLET:
+            raise ValueError("Wallet payments do not create bank transactions")
+        return value
     reference: str = Field(min_length=4, max_length=100)
     amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3)

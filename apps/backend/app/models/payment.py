@@ -14,6 +14,7 @@ class PaymentMethod(str, enum.Enum):
     TELEBIRR = "telebirr"
     CBE_BIRR = "cbe_birr"
     BANK_TRANSFER = "bank_transfer"  # CBE bank transfers; add a value here when another bank is supported
+    WALLET = "wallet"
 
 
 class PaymentStatus(str, enum.Enum):

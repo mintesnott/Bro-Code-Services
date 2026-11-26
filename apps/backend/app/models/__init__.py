@@ -33,3 +33,5 @@ from app.models.product_notification import (
 )  # noqa: F401
 
 from app.models.cart import Cart, CartItem, SavedRecipient  # noqa: F401
+
+from app.models.wallet import WalletAccount, WalletDeposit, WalletTransaction, WalletDepositStatus, WalletTransactionType  # noqa: F401

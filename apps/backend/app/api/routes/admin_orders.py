@@ -12,6 +12,11 @@ from app.models import (
     AdminUser, Customer, Order, OrderAssignment, OrderStatus, Payment,
     PaymentStatus,
 )
+from app.models.wallet import WalletTransactionType
+from app.services.wallet import (
+    get_or_create_wallet_account,
+    post_wallet_transaction,
+)
 from app.schemas.order import CustomerOut, OrderItemOut, OrderOut
 from app.schemas.payment import (
     AdminIdentityOut, LatestPaymentOut, OrderAdminDetail,
@@ -338,6 +343,62 @@ async def change_status(
             )
 
     previous_status = order.status
+
+    if payload.status == OrderStatus.REFUNDED:
+        verified_payments = list(
+            (
+                await db.scalars(
+                    select(Payment)
+                    .where(
+                        Payment.order_id == order.id,
+                        Payment.status == PaymentStatus.VERIFIED,
+                    )
+                    .with_for_update()
+                )
+            ).all()
+        )
+
+        if len(verified_payments) != 1:
+            raise HTTPException(
+                409,
+                "A refund requires exactly one verified payment for this order.",
+            )
+
+        payment = verified_payments[0]
+        if (
+            payment.amount != order.total_amount
+            or payment.currency.upper() != order.currency.upper()
+        ):
+            raise HTTPException(
+                409,
+                "The verified payment does not match the order total and currency.",
+            )
+
+        try:
+            wallet_account = await get_or_create_wallet_account(
+                db,
+                order.customer_id,
+                order.currency,
+            )
+            await post_wallet_transaction(
+                db,
+                wallet_account_id=wallet_account.id,
+                transaction_type=WalletTransactionType.REFUND,
+                amount=order.total_amount,
+                idempotency_key=f"order-refund:{order.id}",
+                source_type="order_refund",
+                source_id=order.id,
+                note=f"Refund for order {order.order_number}",
+                created_by=admin.id,
+            )
+            order.status = OrderStatus.REFUNDED
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+        return await load_order(db, order.id)
+
     order.status = payload.status
     if payload.status == OrderStatus.CANCELLED:
         from app.services.inventory import release_order_inventory

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
@@ -16,6 +16,9 @@ from app.models import (
     OrderAssignment,
     Payment,
     PaymentStatus,
+    Customer,
+    WalletDeposit,
+    WalletDepositStatus,
 )
 from app.schemas.payment import (
     ApproveIn,
@@ -27,6 +30,15 @@ from app.schemas.payment import (
 )
 from app.services.orders import lock_row
 from app.services.payments import approve_payment, match_payment, reject_payment
+
+
+from app.schemas.wallet import (
+    WalletDepositAdminOut,
+    WalletDepositOut,
+    WalletDepositApproveIn,
+    WalletDepositRejectIn,
+)
+from app.services.wallet_admin import approve_wallet_deposit, reject_wallet_deposit
 
 router = APIRouter(
     prefix="/admin",
@@ -105,6 +117,91 @@ async def list_payments(
         )
         for payment in payments
     ]
+
+
+@router.get("/wallet-deposits", response_model=list[WalletDepositAdminOut])
+async def list_wallet_deposits(
+    db: DbSession,
+    admin: CurrentAdmin,
+    status: WalletDepositStatus | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """List wallet funding claims for admins with payment-review permission."""
+    stmt = (
+        select(WalletDeposit, Customer)
+        .join(Customer, Customer.id == WalletDeposit.customer_id)
+        .order_by(WalletDeposit.created_at.desc())
+    )
+    if status is not None:
+        stmt = stmt.where(WalletDeposit.status == status)
+
+    rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
+    return [
+        WalletDepositAdminOut(
+            **WalletDepositOut.model_validate(deposit).model_dump(),
+            customer_id=customer.id,
+            customer_full_name=customer.full_name,
+            customer_telegram_id=customer.telegram_id,
+            admin_note=deposit.admin_note,
+            reviewed_by=deposit.reviewed_by,
+            reviewed_at=deposit.reviewed_at,
+        )
+        for deposit, customer in rows
+    ]
+
+
+@router.post(
+    "/wallet-deposits/{deposit_id}/approve",
+    response_model=WalletDepositAdminOut,
+)
+async def approve_wallet_deposit_route(
+    deposit_id: uuid.UUID,
+    payload: WalletDepositApproveIn,
+    admin: CurrentAdmin,
+    db: DbSession,
+):
+    deposit = await approve_wallet_deposit(
+        db,
+        deposit_id,
+        admin,
+        payload.bank_transaction_id,
+        payload.note,
+        can_override=has_permission(admin.role, Permission.PAYMENTS_OVERRIDE),
+    )
+    customer = await db.get(Customer, deposit.customer_id)
+    return WalletDepositAdminOut(
+        **WalletDepositOut.model_validate(deposit).model_dump(),
+        customer_id=customer.id,
+        customer_full_name=customer.full_name,
+        customer_telegram_id=customer.telegram_id,
+        admin_note=deposit.admin_note,
+        reviewed_by=deposit.reviewed_by,
+        reviewed_at=deposit.reviewed_at,
+    )
+
+
+@router.post(
+    "/wallet-deposits/{deposit_id}/reject",
+    response_model=WalletDepositAdminOut,
+)
+async def reject_wallet_deposit_route(
+    deposit_id: uuid.UUID,
+    payload: WalletDepositRejectIn,
+    admin: CurrentAdmin,
+    db: DbSession,
+):
+    deposit = await reject_wallet_deposit(db, deposit_id, admin, payload.reason)
+    customer = await db.get(Customer, deposit.customer_id)
+    return WalletDepositAdminOut(
+        **WalletDepositOut.model_validate(deposit).model_dump(),
+        customer_id=customer.id,
+        customer_full_name=customer.full_name,
+        customer_telegram_id=customer.telegram_id,
+        admin_note=deposit.admin_note,
+        reviewed_by=deposit.reviewed_by,
+        reviewed_at=deposit.reviewed_at,
+    )
 
 
 @router.get("/bank-transactions", response_model=list[BankTransactionOut])

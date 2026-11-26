@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+from decimal import Decimal
 from datetime import UTC, datetime, timedelta
 import uuid
 
@@ -24,8 +25,12 @@ from app.models import (
     ProductNotificationEvent,
     ProductNotificationOutbox,
     ReceivingAccount,
+    WalletAccount,
+    WalletDeposit,
+    WalletTransaction,
 )
 from app.models.admin_user import AdminUser
+from app.models.wallet import WalletTransactionType
 from app.models.telegram_link_token import TelegramLinkToken
 from app.models.rewards import (
     CampaignType, Referral, ReferralStatus, RewardCampaign, RewardClaim,
@@ -40,6 +45,12 @@ from app.schemas.order import (
     SavedRecipientCreate, SavedRecipientUpdate, SavedRecipientOut,
 )
 from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
+from app.schemas.wallet import (
+    WalletDepositCreateIn,
+    WalletDepositOut,
+    WalletOut,
+    WalletTransactionOut,
+)
 from app.schemas.rewards import (
     BotCampaignClaimIn, BotCampaignClaimOut, BotCampaignOut,
 )
@@ -54,10 +65,13 @@ from app.services.orders import (
     lock_row, now_utc,
 )
 from app.services.payments import submit_claim
+from app.services.wallet_deposits import create_wallet_deposit, match_wallet_deposit
 from app.services.rewards import (
-    create_customer_claim, release_order_discount,
+    create_customer_claim, release_order_discount, settle_order_discount,
 )
-from app.services.admin_assignments import configured_admin_ids
+from app.services.admin_assignments import configured_admin_ids, assign_paid_order
+from app.services.inventory import commit_order_inventory
+from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
 from app.services.sms_parser import account_tail, extract_reference
 from app.services.cbe_receipts import (
     CBEReceiptInvalid,
@@ -219,6 +233,87 @@ async def info():
 async def receiving_accounts(db: DbSession):
     return (await db.scalars(
         select(ReceivingAccount).where(ReceivingAccount.is_active.is_(True)).order_by(ReceivingAccount.created_at)
+    )).all()
+
+
+@router.get("/wallet", response_model=WalletOut)
+async def my_wallet(telegram_id: int, db: DbSession):
+    customer = await _customer(db, telegram_id)
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    return WalletOut(
+        balance=wallet.balance if wallet is not None else Decimal("0.00"),
+        currency="ETB",
+    )
+
+
+@router.post(
+    "/wallet/deposits",
+    response_model=WalletDepositOut,
+    status_code=201,
+)
+async def create_my_wallet_deposit(payload: WalletDepositCreateIn, db: DbSession):
+    customer = await _customer(db, payload.telegram_id)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=payload.amount,
+        method=PaymentMethod(payload.method),
+        receiving_account_id=payload.receiving_account_id,
+        claimed_reference=payload.reference,
+        payer_name=payload.payer_name,
+        payer_phone=payload.payer_phone,
+        payer_account=payload.payer_account,
+        proof_url=payload.proof_url,
+    )
+    await match_wallet_deposit(db, deposit.id)
+    await db.commit()
+    await db.refresh(deposit)
+    return deposit
+
+
+@router.get("/wallet/deposits", response_model=list[WalletDepositOut])
+async def my_wallet_deposits(
+    telegram_id: int,
+    db: DbSession,
+    limit: int = 10,
+):
+    customer = await _customer(db, telegram_id)
+    return (await db.scalars(
+        select(WalletDeposit)
+        .where(WalletDeposit.customer_id == customer.id)
+        .order_by(WalletDeposit.created_at.desc())
+        .limit(min(max(limit, 1), 50))
+    )).all()
+
+
+@router.get(
+    "/wallet/transactions",
+    response_model=list[WalletTransactionOut],
+)
+async def my_wallet_transactions(
+    telegram_id: int,
+    db: DbSession,
+    limit: int = 20,
+):
+    customer = await _customer(db, telegram_id)
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    if wallet is None:
+        return []
+    return (await db.scalars(
+        select(WalletTransaction)
+        .where(WalletTransaction.wallet_account_id == wallet.id)
+        .order_by(WalletTransaction.created_at.desc())
+        .limit(min(max(limit, 1), 50))
     )).all()
 
 
@@ -987,6 +1082,133 @@ async def submit_payment(order_number: str, payload: PaymentClaimIn, db: DbSessi
     payment = await submit_claim(db, order, payload)
     order = await load_order(db, order.id)
     return PaymentClaimResult(payment=PaymentPublic.model_validate(payment), order_status=order.status)
+
+
+@router.post(
+    "/orders/{order_number}/wallet-payment",
+    response_model=PaymentClaimResult,
+)
+async def pay_order_with_wallet(
+    order_number: str,
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    order = await get_customer_order(db, order_number, telegram_id)
+    order = await lock_row(db, Order, order.id)
+
+    # Expiration and payment are serialized by the same order lock.
+    await expire_if_due(db, order)
+    if order.status == OrderStatus.EXPIRED:
+        await db.commit()
+        raise HTTPException(409, "This order has expired and cannot be paid.")
+
+    # A successful retry returns the original payment, but only if its debit
+    # ledger entry is present and matches the order.
+    if order.status == OrderStatus.PAID:
+        existing_payment = await db.scalar(
+            select(Payment).where(
+                Payment.order_id == order.id,
+                Payment.method == PaymentMethod.WALLET,
+                Payment.status == PaymentStatus.VERIFIED,
+            )
+        )
+        if existing_payment is None:
+            raise HTTPException(409, "This order has already been paid by another method.")
+
+        wallet_account = await db.scalar(
+            select(WalletAccount).where(
+                WalletAccount.customer_id == customer.id,
+                WalletAccount.currency == order.currency,
+            )
+        )
+        ledger_entry = await db.scalar(
+            select(WalletTransaction).where(
+                WalletTransaction.idempotency_key == f"order-payment:{order.id}"
+            )
+        )
+        if (
+            wallet_account is None
+            or ledger_entry is None
+            or ledger_entry.wallet_account_id != wallet_account.id
+            or ledger_entry.transaction_type != WalletTransactionType.DEBIT
+            or ledger_entry.amount != order.total_amount
+            or ledger_entry.currency != order.currency
+            or ledger_entry.source_type != "order_payment"
+            or ledger_entry.source_id != order.id
+            or existing_payment.amount != order.total_amount
+            or existing_payment.currency != order.currency
+        ):
+            raise HTTPException(409, "The wallet payment record could not be validated.")
+
+        return PaymentClaimResult(
+            payment=PaymentPublic.model_validate(existing_payment),
+            order_status=order.status,
+        )
+
+    if order.status != OrderStatus.PENDING_PAYMENT:
+        raise HTTPException(
+            409,
+            f"This order is {order.status.value} and cannot be paid with the wallet.",
+        )
+
+    if order.currency != "ETB":
+        raise HTTPException(409, "Wallet checkout currently supports ETB orders only.")
+
+    # Any existing external claim blocks wallet checkout. The order lock also
+    # serializes this check against submit_claim().
+    existing_payment = await db.scalar(
+        select(Payment.id).where(Payment.order_id == order.id).limit(1)
+    )
+    if existing_payment is not None:
+        raise HTTPException(409, "A payment has already been submitted for this order.")
+
+    try:
+        wallet_account = await get_or_create_wallet_account(
+            db,
+            customer.id,
+            order.currency,
+        )
+        await post_wallet_transaction(
+            db,
+            wallet_account_id=wallet_account.id,
+            transaction_type=WalletTransactionType.DEBIT,
+            amount=order.total_amount,
+            idempotency_key=f"order-payment:{order.id}",
+            source_type="order_payment",
+            source_id=order.id,
+            note=f"Payment for order {order.order_number}",
+        )
+
+        payment = Payment(
+            order_id=order.id,
+            method=PaymentMethod.WALLET,
+            status=PaymentStatus.VERIFIED,
+            amount=order.total_amount,
+            currency=order.currency,
+            verification_method=None,
+            verified_at=now_utc(),
+        )
+        db.add(payment)
+        await db.flush()
+
+        order.status = OrderStatus.PAID
+        await commit_order_inventory(db, order)
+        await settle_order_discount(db, order, payment.id)
+        await assign_paid_order(db, order)
+
+        # One commit: debit, payment, paid status, inventory, reward settlement,
+        # admin assignment and notification outbox are atomic.
+        await db.commit()
+        await db.refresh(payment)
+
+        return PaymentClaimResult(
+            payment=PaymentPublic.model_validate(payment),
+            order_status=order.status,
+        )
+    except Exception:
+        await db.rollback()
+        raise
 
 
 @router.get("/orders/{order_number}/payment", response_model=PaymentPublic)

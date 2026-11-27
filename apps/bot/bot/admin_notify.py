@@ -7,6 +7,7 @@ import time
 from bot import keyboards as kb
 from bot.admin_text import parse_ids, render_admin_card, render_review_alert
 from bot.api import BackendError
+from bot.visual import custom_emoji
 
 log = logging.getLogger("bot.admin")
 _last_attempt: dict[str, float] = {}
@@ -63,6 +64,76 @@ async def deliver_outbox(bot, backend, settings) -> None:
                 "Message sent but outbox acknowledgement failed for %s: %s",
                 outbox_id,
                 type(exc).__name__,
+            )
+
+
+async def deliver_campaign_event_outbox(bot, backend, settings) -> None:
+    """Broadcast durable campaign events to all configured administrators."""
+    try:
+        claimed = await backend.claim_campaign_event_outbox(limit=20)
+    except BackendError as exc:
+        log.warning("Could not claim campaign event outbox: %s", exc.code or exc.status)
+        return
+
+    admin_ids = parse_ids(settings.ADMIN_IDS)
+
+    for item in claimed:
+        outbox_id = item["outbox_id"]
+        lease_token = item["lease_token"]
+        campaign = item["campaign"]
+        event_type = item["event_type"]
+
+        if event_type == "REWARDS_EXHAUSTED":
+            message = (
+                f"{custom_emoji('campaign_complete')} Campaign rewards fully allocated\n\n"
+                f"Campaign: {campaign['name']}\n"
+                f"Type: {campaign['campaign_type']}\n"
+                f"Reward limit: {campaign['max_winners']}\n\n"
+                "The campaign has been automatically deactivated. "
+                "Existing winners' claims are preserved."
+            )
+        else:
+            message = (
+                "Campaign event\n\n"
+                f"Campaign: {campaign['name']}\n"
+                f"Event: {event_type}"
+            )
+
+        if not admin_ids:
+            error = "No administrator Telegram IDs are configured"
+            log.warning("%s; campaign event %s will be retried", error, outbox_id)
+            try:
+                await backend.fail_campaign_event_outbox(outbox_id, lease_token, error)
+            except Exception as exc:
+                log.warning("Could not record campaign event failure %s: %s", outbox_id, type(exc).__name__)
+            continue
+
+        failures = []
+        for admin_id in admin_ids:
+            try:
+                await bot.send_message(admin_id, message)
+            except Exception as exc:
+                failures.append(f"admin {admin_id}: {type(exc).__name__}")
+                log.warning(
+                    "Campaign event %s delivery failed for admin %s: %s",
+                    outbox_id, admin_id, type(exc).__name__,
+                )
+
+        if failures:
+            try:
+                await backend.fail_campaign_event_outbox(
+                    outbox_id, lease_token, "; ".join(failures)
+                )
+            except Exception as exc:
+                log.warning("Could not record campaign event failure %s: %s", outbox_id, type(exc).__name__)
+            continue
+
+        try:
+            await backend.acknowledge_campaign_event_sent(outbox_id, lease_token)
+        except Exception as exc:
+            log.warning(
+                "Campaign event sent but acknowledgement failed for %s: %s",
+                outbox_id, type(exc).__name__,
             )
 
 

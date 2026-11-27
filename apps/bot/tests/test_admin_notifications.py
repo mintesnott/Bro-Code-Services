@@ -62,6 +62,9 @@ class FakeBackend:
     async def claim_admin_outbox(self, limit=20):
         return self.claimed[:limit]
 
+    async def claim_campaign_event_outbox(self, limit=20):
+        return []
+
     async def acknowledge_admin_outbox_sent(self, outbox_id, lease_token):
         self.sent_acks.append((outbox_id, lease_token))
         return {"status": "sent"}

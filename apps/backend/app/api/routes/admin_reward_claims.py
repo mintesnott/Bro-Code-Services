@@ -15,11 +15,14 @@ from app.models.rewards import (
 from app.schemas.reward_claim import (
     RewardClaimAdminOut,
     RewardClaimRejectIn,
+    RewardDeliveryConfirmIn,
+    RewardDeliveryAdminOut,
 )
 from app.services.reward_claims import (
     approve_referral_claim,
     fulfill_referral_claim,
     reject_referral_claim,
+    confirm_reward_delivery,
 )
 
 router = APIRouter(
@@ -96,5 +99,58 @@ async def reject_claim(
 ):
     claim = await reject_referral_claim(
         db, claim_id, admin.id, payload.reason
+    )
+    return await _save_claim(db, claim)
+
+
+@router.get("/deliveries", response_model=list[RewardDeliveryAdminOut])
+async def list_reward_deliveries(
+    db: DbSession,
+    status: str | None = Query(default="pending"),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    from app.models.rewards import RewardDelivery
+
+    stmt = (
+        select(RewardDelivery)
+        .order_by(RewardDelivery.created_at.desc())
+    )
+    if status is not None:
+        if status not in ("pending", "delivered", "cancelled"):
+            raise HTTPException(422, "Invalid delivery status.")
+        stmt = stmt.where(RewardDelivery.status == status)
+
+    return (await db.scalars(stmt.limit(limit).offset(offset))).all()
+
+
+@router.get("/deliveries/{claim_id}", response_model=RewardDeliveryAdminOut)
+async def get_reward_delivery(claim_id: uuid.UUID, db: DbSession):
+    from app.models.rewards import RewardDelivery
+
+    delivery = await db.scalar(
+        select(RewardDelivery).where(RewardDelivery.claim_id == claim_id)
+    )
+    if delivery is None:
+        raise HTTPException(404, "Reward delivery task not found.")
+    return delivery
+
+
+@router.post(
+    "/{claim_id}/confirm-delivery",
+    response_model=RewardClaimAdminOut,
+)
+async def confirm_claim_delivery(
+    claim_id: uuid.UUID,
+    payload: RewardDeliveryConfirmIn,
+    db: DbSession,
+    admin: CurrentAdmin,
+):
+    claim = await confirm_reward_delivery(
+        db,
+        claim_id,
+        admin.id,
+        payload.delivery_reference,
+        payload.delivery_notes,
     )
     return await _save_claim(db, claim)

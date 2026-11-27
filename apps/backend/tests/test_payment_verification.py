@@ -183,6 +183,37 @@ async def test_admin_cannot_cancel_order_with_open_claim(client, bot_h, admin_h,
     assert r.status_code == 409
 
 
+async def test_admin_completion_records_stable_completed_at(
+    client, bot_h, device_h, super_h, db, catalog
+):
+    order_data = await place_order(client, bot_h, catalog.p5.id)
+    await claim(client, bot_h, order_data["order_number"], "COMPLETE001")
+    await ingest(client, device_h, "COMPLETE001", "5.00")
+
+    url = f"{API}/admin/orders/{order_data['order_number']}/status"
+
+    response = await client.post(
+        url, json={"status": "processing"}, headers=super_h
+    )
+    assert response.status_code == 200, response.text
+
+    response = await client.post(
+        url, json={"status": "completed"}, headers=super_h
+    )
+    assert response.status_code == 200, response.text
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == order_data["order_number"])
+    )
+    assert order.completed_at is not None
+    completed_at = order.completed_at
+
+    order.notes = "Edited after completion"
+    await db.commit()
+    await db.refresh(order)
+    assert order.completed_at == completed_at
+
+
 # ------------------------------------------------------------- admin decisions
 async def test_reject_cancels_order_and_releases_inventory(client, bot_h, device_h, admin_h, super_h, db, catalog):
     order = await place_order(client, bot_h, catalog.p5.id)

@@ -147,6 +147,68 @@ async def test_discount_campaign_rejects_duplicate_eligible_products(
     assert response.status_code == 422
 
 
+def _milestone_campaign_payload(**overrides):
+    payload = {
+        "name": "Milestone campaign",
+        "description": "Reward after completed orders",
+        "campaign_type": "milestone",
+        "reward_type": "store_credit",
+        "reward_value": "5.00",
+        "reward_cost": "5.00",
+        "currency": "ETB",
+        "minimum_paid_orders": 1,
+        "referrals_required": 3,
+        "max_winners": 3,
+        "budget_limit": "5.00",
+        "starts_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+    }
+    payload.update(overrides)
+    return payload
+
+
+async def test_milestone_campaign_requires_max_winners(client, admin_h):
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=_milestone_campaign_payload(max_winners=None),
+        headers=admin_h,
+    )
+
+    assert response.status_code == 422, response.text
+
+
+async def test_milestone_campaign_can_have_budget_below_all_potential_rewards(
+    client, admin_h
+):
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=_milestone_campaign_payload(),
+        headers=admin_h,
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["max_winners"] == 3
+    assert Decimal(response.json()["budget_limit"]) == Decimal("5.00")
+
+
+async def test_milestone_campaign_winner_limit_cannot_be_removed(
+    client, admin_h
+):
+    created = await client.post(
+        f"{API}/admin/campaigns",
+        json=_milestone_campaign_payload(),
+        headers=admin_h,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.patch(
+        f"{API}/admin/campaigns/{created.json()['id']}",
+        json={"max_winners": None},
+        headers=admin_h,
+    )
+
+    assert response.status_code == 422, response.text
+
+
 async def test_non_discount_campaign_rejects_eligible_products(
     client, catalog, admin_h
 ):
@@ -160,6 +222,7 @@ async def test_non_discount_campaign_rejects_eligible_products(
         "currency": "ETB",
         "minimum_paid_orders": 1,
         "referrals_required": 3,
+        "max_winners": 3,
         "eligible_product_ids": [str(catalog.p5.id)],
         "budget_limit": "100.00",
         "starts_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),

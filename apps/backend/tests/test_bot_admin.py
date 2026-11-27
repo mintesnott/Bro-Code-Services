@@ -81,6 +81,13 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
     assert (await get_order(client, bot_h, number))["status"] == "completed"
 
     order = await db.scalar(select(Order).where(Order.order_number == number))
+    assert order.completed_at is not None
+    completed_at = order.completed_at
+    order.notes = "Edited after completion"
+    await db.commit()
+    await db.refresh(order)
+    assert order.completed_at == completed_at
+
     assignment = await db.scalar(
         select(OrderAssignment).where(OrderAssignment.order_id == order.id)
     )

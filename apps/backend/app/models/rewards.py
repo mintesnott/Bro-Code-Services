@@ -18,6 +18,7 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
 from app.models.referral import (
     reward_campaign_products,
     reward_campaign_services,
@@ -49,6 +50,7 @@ class RewardClaimStatus(str, enum.Enum):
     LATE_RESERVED = "late_reserved"
     LATE_REDEEMED = "late_redeemed"
     APPROVED = "approved"
+    AWARDED = "awarded"
     REDEEMED = "redeemed"
     FULFILLED = "fulfilled"
     REJECTED = "rejected"
@@ -98,6 +100,10 @@ class RewardCampaign(UUIDPKMixin, TimestampMixin, Base):
             name="ck_reward_campaign_reward_cost_nonnegative",
         ),
         CheckConstraint(
+            "reward_quantity >= 1",
+            name="ck_reward_campaign_reward_quantity_positive",
+        ),
+        CheckConstraint(
             "max_discount_amount IS NULL OR max_discount_amount >= 0",
             name="ck_reward_campaign_max_discount_nonnegative",
         ),
@@ -118,12 +124,29 @@ class RewardCampaign(UUIDPKMixin, TimestampMixin, Base):
             name="ck_reward_campaign_max_winners_positive",
         ),
         CheckConstraint(
-            "max_winners IS NULL OR max_claims IS NULL OR max_winners <= max_claims",
+            """
+            campaign_type <> 'LUCKY_DRAW'
+            OR max_claims IS NULL
+            OR max_winners IS NULL
+            OR max_winners <= max_claims
+            """,
             name="ck_reward_campaign_winners_within_claims",
+        ),
+        CheckConstraint(
+            "campaign_type <> 'REFERRAL' OR max_winners IS NOT NULL",
+            name="ck_reward_campaign_referral_winner_limit",
+        ),
+        CheckConstraint(
+            "campaign_type <> 'REFERRAL' OR ends_at IS NOT NULL",
+            name="ck_reward_campaign_referral_end_required",
         ),
         CheckConstraint(
             "campaign_type <> 'LUCKY_DRAW' OR max_winners IS NOT NULL",
             name="ck_reward_campaign_lucky_draw_winner_limit",
+        ),
+        CheckConstraint(
+            "campaign_type <> 'MILESTONE' OR max_winners IS NOT NULL",
+            name="ck_reward_campaign_milestone_winner_limit",
         ),
         CheckConstraint(
             "minimum_paid_orders >= 0",
@@ -153,6 +176,12 @@ class RewardCampaign(UUIDPKMixin, TimestampMixin, Base):
         Numeric(12, 2), default=Decimal("0.00")
     )
     currency: Mapped[str] = mapped_column(String(3), default="ETB")
+    reward_product_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("products.id", ondelete="RESTRICT"), nullable=True
+    )
+    reward_quantity: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
 
     max_discount_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     minimum_purchase_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
@@ -205,7 +234,7 @@ class RewardClaim(UUIDPKMixin, TimestampMixin, Base):
             "customer_id",
             unique=True,
             postgresql_where=text(
-                "status IN ('RESERVED', 'APPROVED', 'REDEEMED', 'FULFILLED')"
+                "status IN ('RESERVED', 'LATE_RESERVED', 'APPROVED', 'AWARDED', 'REDEEMED', 'LATE_REDEEMED', 'FULFILLED')"
             ),
         ),
         CheckConstraint(
@@ -269,6 +298,173 @@ class RewardClaim(UUIDPKMixin, TimestampMixin, Base):
     rejection_reason: Mapped[str | None] = mapped_column(Text)
 
 
+class RewardDelivery(UUIDPKMixin, TimestampMixin, Base):
+    """Manual fulfillment record for a digital campaign reward."""
+
+    __tablename__ = "reward_deliveries"
+    __table_args__ = (
+        CheckConstraint("quantity >= 1", name="ck_reward_delivery_quantity_positive"),
+        CheckConstraint(
+            "status IN ('pending', 'delivered', 'cancelled')",
+            name="ck_reward_delivery_status_valid",
+        ),
+        Index("ix_reward_deliveries_status_created", "status", "created_at"),
+    )
+
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("reward_claims.id", ondelete="RESTRICT"),
+        unique=True, nullable=False,
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("products.id", ondelete="RESTRICT"), nullable=False
+    )
+    product_name_snapshot: Mapped[str] = mapped_column(String(150), nullable=False)
+    product_details_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    product_input_fields_snapshot: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    customer_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    delivery_reference: Mapped[str | None] = mapped_column(String(255))
+    delivery_notes: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("admin_users.id", ondelete="SET NULL")
+    )
+
+
+class RewardDeliveryOutbox(UUIDPKMixin, TimestampMixin, Base):
+    """Durable admin notification work for manual reward delivery."""
+
+    __tablename__ = "reward_delivery_outbox"
+    __table_args__ = (
+        Index("ix_reward_delivery_outbox_due", "status", "next_attempt_at"),
+    )
+
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("reward_claims.id", ondelete="CASCADE"),
+        unique=True, nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class RewardCampaignEventOutbox(UUIDPKMixin, TimestampMixin, Base):
+    """Durable notifications for campaign-level events."""
+
+    __tablename__ = "reward_campaign_event_outbox"
+    __table_args__ = (
+        UniqueConstraint(
+            "campaign_id",
+            "event_type",
+            name="uq_reward_campaign_event_outbox_campaign_event",
+        ),
+        Index(
+            "ix_reward_campaign_event_outbox_due",
+            "status",
+            "next_attempt_at",
+        ),
+    )
+
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("reward_campaigns.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_token: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+
+class RewardCampaignDraw(UUIDPKMixin, TimestampMixin, Base):
+    """Immutable audit record for the single draw executed for a campaign."""
+
+    __tablename__ = "reward_campaign_draws"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", name="uq_reward_campaign_draw_campaign"),
+        CheckConstraint(
+            "eligible_entries_count >= 0",
+            name="ck_reward_campaign_draw_entries_nonnegative",
+        ),
+        CheckConstraint(
+            "winner_count >= 0 AND winner_count <= eligible_entries_count",
+            name="ck_reward_campaign_draw_winner_count_valid",
+        ),
+        CheckConstraint(
+            "selection_method <> ''",
+            name="ck_reward_campaign_draw_selection_method_nonempty",
+        ),
+        Index("ix_reward_campaign_draws_executed_at", "executed_at"),
+    )
+
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("reward_campaigns.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    executed_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("admin_users.id", ondelete="SET NULL")
+    )
+    executed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    eligible_entries_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    winner_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    selection_method: Mapped[str] = mapped_column(
+        String(40), nullable=False, server_default="secure_random_v1"
+    )
+
+
+class RewardCampaignDrawWinner(UUIDPKMixin, TimestampMixin, Base):
+    """A permanently recorded winner in a campaign draw."""
+
+    __tablename__ = "reward_campaign_draw_winners"
+    __table_args__ = (
+        UniqueConstraint(
+            "draw_id", "claim_id",
+            name="uq_reward_campaign_draw_winner_claim",
+        ),
+        UniqueConstraint(
+            "draw_id", "position",
+            name="uq_reward_campaign_draw_winner_position",
+        ),
+        CheckConstraint("position >= 1", name="ck_reward_campaign_draw_winner_position_positive"),
+        Index("ix_reward_campaign_draw_winners_claim_id", "claim_id"),
+    )
+
+    draw_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("reward_campaign_draws.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("reward_claims.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class Referral(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "referrals"
     __table_args__ = (
@@ -299,8 +495,8 @@ class Referral(UUIDPKMixin, TimestampMixin, Base):
         Uuid, ForeignKey("customers.id", ondelete="RESTRICT"), index=True
     )
 
-    # Kept for historical compatibility; new referral qualification uses
-    # admin-recorded service transactions instead of ordinary product orders.
+    # Product orders qualify referrals. The service transaction field remains
+    # for historical database compatibility only.
     qualifying_order_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("orders.id", ondelete="SET NULL"), unique=True
     )

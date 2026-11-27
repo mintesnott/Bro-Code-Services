@@ -19,6 +19,7 @@ log = logging.getLogger("bot.notifier")
 async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     # Process paid-order assignments even when no customer orders are being watched.
     await admin_notify.deliver_outbox(bot, backend, settings)
+    await admin_notify.deliver_campaign_event_outbox(bot, backend, settings)
     await product_notify.deliver_outbox(bot, backend, store)
 
     watched = await store.watched()

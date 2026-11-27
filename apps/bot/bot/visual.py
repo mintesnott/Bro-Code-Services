@@ -10,6 +10,7 @@ from html import escape
 # The fallback is used in Telegram HTML and on clients without custom emoji.
 EMOJI = {
     "brand": ("5456140674028019486", "⚡️"),
+    "campaign_complete": ("4969862428075491925", "🏁"),
     "store": ("5373052667671093676", "🛍"),
     "products": ("5278717082563780965", "📦"),
     "categories": ("5332586662629227075", "🗂"),

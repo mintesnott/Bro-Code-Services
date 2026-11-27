@@ -15,6 +15,8 @@ class RewardCampaignCreate(BaseModel):
     reward_value: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     reward_cost: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3)
+    reward_product_id: uuid.UUID | None = None
+    reward_quantity: int = Field(default=1, ge=1)
     max_discount_amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     minimum_paid_orders: int = Field(default=0, ge=0)
@@ -29,6 +31,25 @@ class RewardCampaignCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_campaign_configuration(self):
+        product_delivery_types = (
+            RewardType.FREE_ADDON,
+            RewardType.PHYSICAL_GIFT,
+        )
+        if (
+            self.reward_type in product_delivery_types
+            and self.reward_product_id is None
+        ):
+            raise ValueError(
+                "Free add-on and physical-gift rewards require reward_product_id"
+            )
+        if (
+            self.reward_type not in product_delivery_types
+            and self.reward_product_id is not None
+        ):
+            raise ValueError(
+                "reward_product_id is only valid for free_addon or physical_gift rewards"
+            )
+
         if self.starts_at.tzinfo is None or self.starts_at.utcoffset() is None:
             raise ValueError("starts_at must include a timezone")
 
@@ -104,6 +125,15 @@ class RewardCampaignCreate(BaseModel):
                 )
             if self.reward_value <= 0:
                 raise ValueError("Referral reward value must be greater than zero")
+            if self.max_winners is None:
+                raise ValueError("Referral campaigns require max_winners")
+            if self.ends_at is None:
+                raise ValueError("Referral campaigns require ends_at")
+            required_reward_budget = self.max_winners * self.reward_cost
+            if required_reward_budget > self.budget_limit:
+                raise ValueError(
+                    "Campaign budget cannot cover all potential referral rewards"
+                )
             if (
                 self.reward_type == RewardType.STORE_CREDIT
                 and self.reward_cost < self.reward_value
@@ -115,12 +145,16 @@ class RewardCampaignCreate(BaseModel):
                 raise ValueError("Milestone rewards cannot be draw entries")
             if self.minimum_paid_orders < 1:
                 raise ValueError("Milestone campaigns require at least one paid order")
+            if self.max_winners is None:
+                raise ValueError("Milestone campaigns require max_winners")
 
         return self
 
 
 class RewardCampaignUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    reward_product_id: uuid.UUID | None = None
+    reward_quantity: int | None = Field(default=None, ge=1)
 
     name: str | None = Field(default=None, min_length=1, max_length=150)
     description: str | None = None
@@ -143,6 +177,8 @@ class RewardCampaignUpdate(BaseModel):
 
 class RewardCampaignOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    reward_product_id: uuid.UUID | None
+    reward_quantity: int
 
     id: uuid.UUID
     name: str

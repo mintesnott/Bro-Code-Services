@@ -355,8 +355,11 @@ async def create_customer_claim(
 
     active_statuses = (
         RewardClaimStatus.RESERVED,
+        RewardClaimStatus.LATE_RESERVED,
         RewardClaimStatus.APPROVED,
+        RewardClaimStatus.AWARDED,
         RewardClaimStatus.REDEEMED,
+        RewardClaimStatus.LATE_REDEEMED,
         RewardClaimStatus.FULFILLED,
     )
 

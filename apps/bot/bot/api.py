@@ -211,6 +211,32 @@ class Backend:
             json={"lease_token": lease_token, "error": error[:1000]},
         )
 
+    # ---- durable campaign event notification outbox
+    async def claim_campaign_event_outbox(self, limit: int = 20) -> list[dict]:
+        return await self._request(
+            "POST",
+            "/bot/admin/campaign-events/outbox/claim",
+            params={"limit": limit},
+        )
+
+    async def acknowledge_campaign_event_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/admin/campaign-events/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_campaign_event_outbox(
+        self, outbox_id: str, lease_token: str, error: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/admin/campaign-events/outbox/{outbox_id}/failed",
+            json={"lease_token": lease_token, "error": error[:1000]},
+        )
+
     # ---- durable product notification outbox
     async def claim_product_notification_outbox(self, limit: int = 20) -> list[dict]:
         return await self._request(

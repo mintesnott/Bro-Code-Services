@@ -23,7 +23,7 @@ from app.schemas.payment import (
     OrderAdminListOut, OrderAdminPageOut, PaymentAdminOut,
 )
 from app.services.orders import (
-    ALLOWED_TRANSITIONS, expire_if_due, expire_stale_orders, load_order, lock_row,
+    ALLOWED_TRANSITIONS, expire_if_due, expire_stale_orders, load_order, lock_row, now_utc,
 )
 from app.services.rewards import release_order_discount
 
@@ -400,6 +400,12 @@ async def change_status(
         return await load_order(db, order.id)
 
     order.status = payload.status
+    if (
+        payload.status == OrderStatus.COMPLETED
+        and previous_status != OrderStatus.COMPLETED
+    ):
+        order.completed_at = now_utc()
+
     if payload.status == OrderStatus.CANCELLED:
         from app.services.inventory import release_order_inventory
         await release_order_inventory(db, order)

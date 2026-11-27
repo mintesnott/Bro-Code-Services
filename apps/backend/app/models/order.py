@@ -50,6 +50,9 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
         default=OrderStatus.PENDING_PAYMENT,
         index=True,
     )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     subtotal_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00")
     )

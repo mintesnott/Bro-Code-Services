@@ -34,7 +34,7 @@ from app.models.wallet import WalletTransactionType
 from app.models.telegram_link_token import TelegramLinkToken
 from app.models.rewards import (
     CampaignType, Referral, ReferralStatus, RewardCampaign, RewardClaim,
-    RewardClaimStatus, RewardType,
+    RewardCampaignEventOutbox, RewardClaimStatus, RewardType,
 )
 from app.models.referral import ReferralInvite
 from app.schemas.order import (
@@ -1421,6 +1421,11 @@ async def admin_set_status(
 
     previous_status = order.status
     order.status = payload.status
+    if (
+        payload.status == OrderStatus.COMPLETED
+        and previous_status != OrderStatus.COMPLETED
+    ):
+        order.completed_at = now_utc()
 
     if payload.status == OrderStatus.COMPLETED:
         assignment.fulfilled_by_telegram_id = admin_telegram_id
@@ -1564,6 +1569,131 @@ async def acknowledge_admin_outbox_failed(
     }
 
 
+
+
+# ------------------------------------------------------------------ campaign event notification outbox
+async def _locked_campaign_event_outbox(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> RewardCampaignEventOutbox:
+    row = await db.scalar(
+        select(RewardCampaignEventOutbox)
+        .where(RewardCampaignEventOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(409, "Campaign event outbox lease is invalid or expired")
+
+    return row
+
+
+@router.post("/admin/campaign-events/outbox/claim")
+async def claim_campaign_event_outbox(db: DbSession, limit: int = 20):
+    """Claim due campaign events for Telegram admin notification."""
+    now = now_utc()
+    stmt = (
+        select(RewardCampaignEventOutbox, RewardCampaign)
+        .join(
+            RewardCampaign,
+            RewardCampaign.id == RewardCampaignEventOutbox.campaign_id,
+        )
+        .where(
+            RewardCampaignEventOutbox.status == "pending",
+            RewardCampaignEventOutbox.next_attempt_at <= now,
+            or_(
+                RewardCampaignEventOutbox.locked_until.is_(None),
+                RewardCampaignEventOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            RewardCampaignEventOutbox.next_attempt_at,
+            RewardCampaignEventOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(
+            skip_locked=True,
+            of=RewardCampaignEventOutbox,
+        )
+    )
+
+    rows = (await db.execute(stmt)).all()
+    claimed = []
+
+    for outbox, campaign in rows:
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+        claimed.append((outbox, campaign, token))
+
+    await db.commit()
+
+    return [
+        {
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "event_type": outbox.event_type,
+            "attempts": outbox.attempts,
+            "campaign": {
+                "id": str(campaign.id),
+                "name": campaign.name,
+                "campaign_type": campaign.campaign_type.value,
+                "max_winners": campaign.max_winners,
+            },
+        }
+        for outbox, campaign, token in claimed
+    ]
+
+
+@router.post("/admin/campaign-events/outbox/{outbox_id}/sent")
+async def acknowledge_campaign_event_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_campaign_event_outbox(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/admin/campaign-events/outbox/{outbox_id}/failed")
+async def acknowledge_campaign_event_failed(
+    outbox_id: uuid.UUID,
+    payload: OutboxFailureIn,
+    db: DbSession,
+):
+    row = await _locked_campaign_event_outbox(
+        db, outbox_id, payload.lease_token
+    )
+    delay_seconds = min(
+        1800, 30 * (2 ** min(max(row.attempts - 1, 0), 10))
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+    await db.commit()
+    return {
+        "status": "pending",
+        "retry_after_seconds": delay_seconds,
+    }
 
 
 # ------------------------------------------------------------------ product notification outbox

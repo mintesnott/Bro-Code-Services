@@ -6,14 +6,17 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models import AdminUser
+from app.models import AdminUser, Customer
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
+    RewardClaim,
+    RewardClaimStatus,
     RewardTransaction,
     RewardTransactionType,
+    RewardType,
 )
-from app.services.rewards import reserve_budget
+from app.services.rewards import create_customer_claim, reserve_budget
 
 
 async def _create_campaign(db, name):
@@ -34,6 +37,7 @@ async def _create_campaign(db, name):
         currency="ETB",
         referrals_required=1,
         minimum_qualifying_order_amount=Decimal("5.00"),
+        max_winners=10,
         budget_limit=Decimal("100.00"),
         reserved_budget=Decimal("0.00"),
         spent_budget=Decimal("0.00"),
@@ -238,3 +242,84 @@ async def test_concurrent_cross_campaign_key_reuse_is_serialized(
         Decimal("0.00"),
         Decimal("10.00"),
     ]
+
+
+
+async def _create_claim_capacity_case(db, existing_status):
+    now = datetime.now(UTC)
+
+    campaign = RewardCampaign(
+        name=f"Claim Capacity {existing_status.value}",
+        campaign_type=CampaignType.DISCOUNT,
+        reward_type=RewardType.FIXED_AMOUNT,
+        reward_value=Decimal("1.00"),
+        reward_cost=Decimal("0.00"),
+        currency="ETB",
+        minimum_paid_orders=0,
+        referrals_required=1,
+        max_claims=1,
+        budget_limit=Decimal("100.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=30),
+        is_active=True,
+    )
+
+    existing_customer = Customer(full_name="Existing Claim Customer")
+    new_customer = Customer(full_name="New Claim Customer")
+
+    db.add_all([campaign, existing_customer, new_customer])
+    await db.flush()
+
+    existing_claim = RewardClaim(
+        campaign_id=campaign.id,
+        customer_id=existing_customer.id,
+        status=existing_status,
+        reserved_cost=Decimal("0.00"),
+        actual_cost=Decimal("0.00"),
+        claimed_at=now,
+    )
+    db.add(existing_claim)
+    await db.flush()
+
+    return campaign, new_customer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "existing_status",
+    [
+        RewardClaimStatus.AWARDED,
+        RewardClaimStatus.LATE_RESERVED,
+        RewardClaimStatus.LATE_REDEEMED,
+    ],
+)
+async def test_customer_claim_capacity_includes_allocated_statuses(
+    db,
+    existing_status,
+):
+    campaign, new_customer = await _create_claim_capacity_case(
+        db, existing_status
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await create_customer_claim(db, campaign.id, new_customer.id)
+
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "This campaign has reached its claim limit."
+
+
+@pytest.mark.asyncio
+async def test_cancelled_claim_does_not_consume_customer_claim_capacity(db):
+    campaign, new_customer = await _create_claim_capacity_case(
+        db, RewardClaimStatus.CANCELLED
+    )
+
+    new_claim, raw_code = await create_customer_claim(
+        db, campaign.id, new_customer.id
+    )
+
+    assert new_claim.status == RewardClaimStatus.RESERVED
+    assert new_claim.code_hash is not None
+    assert raw_code

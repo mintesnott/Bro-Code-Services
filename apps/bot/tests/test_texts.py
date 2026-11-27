@@ -169,3 +169,34 @@ def test_help_support_and_policies_explain_campaign_rules():
         "is listed as eligible" in policies_en
     )
 
+
+
+def test_help_support_and_policies_explain_campaign_and_referral_rules():
+    en = TEXTS["en"]
+    am = TEXTS["am"]
+
+    assert "Discount Campaigns" in en["help"]
+    assert "Referral Campaigns" in en["help"]
+    assert "register through your campaign invite link" in en["help"]
+    assert "Registration alone does not qualify" in en["help"]
+    assert "Airtime or data purchases count only if" in en["help"]
+
+    assert "የቅናሽ ዘመቻዎች" in am["help"]
+    assert "የሪፈራል ዘመቻዎች" in am["help"]
+    assert "መመዝገብ ብቻውን በቂ አይደለም" in am["help"]
+    assert "ብቁ ተብሎ ከተዘረዘረ" in am["help"]
+
+    assert "minimum purchase" in en["policies"]
+    assert "minimum number of paid orders" in en["policies"]
+    assert "maximum discount" in en["policies"]
+    assert "limited number of claims" in en["policies"]
+    assert "service listed as eligible" in en["policies"]
+
+    assert "ዝቅተኛ የግዢ መጠን" in am["policies"]
+    assert "ከፍተኛ የቅናሽ ገደብ" in am["policies"]
+    assert "ብቁ ተብሎ ከተዘረዘረ" in am["policies"]
+
+    assert "transaction reference" in en["support"]
+    assert "Please do not send passwords, PINs" in en["support"]
+    assert "የግብይት ቁጥሩን" in am["support"]
+    assert "PIN" in am["support"]

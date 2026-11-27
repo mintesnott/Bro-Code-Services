@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
 from app.models.catalog import Product
-from app.models.rewards import CampaignType, RewardCampaign, RewardTransaction
+from app.models.rewards import CampaignType, RewardCampaign, RewardTransaction, RewardType
 from app.schemas.rewards import (
     RewardCampaignCreate,
     RewardCampaignOut,
@@ -55,6 +55,30 @@ async def _resolve_eligible_products(
 
     return products
 
+async def _resolve_reward_product(
+    db: DbSession,
+    reward_type: RewardType,
+    reward_product_id: uuid.UUID | None,
+) -> Product | None:
+    if reward_type == RewardType.FREE_ADDON:
+        if reward_product_id is None:
+            raise HTTPException(422, "Free add-on rewards require a reward product")
+
+        product = await db.scalar(
+            select(Product).where(
+                Product.id == reward_product_id,
+                Product.is_active.is_(True),
+            )
+        )
+        if product is None:
+            raise HTTPException(422, "Reward product does not exist or is inactive")
+        return product
+
+    if reward_product_id is not None:
+        raise HTTPException(422, "A reward product can only be selected for free_addon")
+    return None
+
+
 async def _lock_campaign(db: DbSession, campaign_id: uuid.UUID) -> RewardCampaign:
     campaign = await db.scalar(
         select(RewardCampaign)
@@ -77,6 +101,9 @@ async def create_campaign(
     data["currency"] = payload.currency.upper()
     eligible_products = await _resolve_eligible_products(
         db, payload.campaign_type, payload.eligible_product_ids
+    )
+    await _resolve_reward_product(
+        db, payload.reward_type, payload.reward_product_id
     )
 
     campaign = RewardCampaign(
@@ -162,6 +189,10 @@ async def update_campaign(
     except Exception as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    await _resolve_reward_product(
+        db, validated.reward_type, validated.reward_product_id
+    )
+
     for field, value in validated.model_dump(exclude={"eligible_product_ids"}).items():
         setattr(campaign, field, value)
 
@@ -200,6 +231,15 @@ async def activate_campaign(
             raise HTTPException(
                 409, "All eligible referral products must be active"
             )
+
+    if campaign.reward_type == RewardType.FREE_ADDON:
+        await _resolve_reward_product(
+            db, campaign.reward_type, campaign.reward_product_id
+        )
+
+    if campaign.campaign_type == CampaignType.MILESTONE:
+        if campaign.max_winners is None or campaign.max_winners < 1:
+            raise HTTPException(409, "Milestone campaigns require a valid winner limit")
 
     if campaign.campaign_type == CampaignType.LUCKY_DRAW:
         if campaign.max_winners is None or campaign.max_winners < 1:

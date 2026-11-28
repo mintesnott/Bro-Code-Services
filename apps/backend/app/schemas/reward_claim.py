@@ -7,17 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.rewards import RewardClaimStatus
 
 
-class RewardClaimRejectIn(BaseModel):
-    reason: str = Field(min_length=1, max_length=1000)
-
-    @field_validator("reason", mode="before")
-    @classmethod
-    def normalize_reason(cls, value):
-        if isinstance(value, str):
-            return value.strip()
-        return value
-
-
 class RewardClaimAdminOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

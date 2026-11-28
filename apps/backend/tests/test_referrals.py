@@ -26,6 +26,7 @@ async def _setup_referral_case(
     *,
     budget=Decimal("100.00"),
     max_claims=None,
+    max_winners=10,
     referrals_required=1,
 ):
     admin = AdminUser(
@@ -46,13 +47,14 @@ async def _setup_referral_case(
     campaign = RewardCampaign(
         name="Referral Test Campaign",
         campaign_type=CampaignType.REFERRAL,
-        reward_type=RewardType.FREE_ADDON,
+        reward_type=RewardType.STORE_CREDIT,
         reward_value=Decimal("1.00"),
         reward_cost=Decimal("10.00"),
         currency="ETB",
         referrals_required=referrals_required,
         minimum_qualifying_order_amount=Decimal("5.00"),
         max_claims=max_claims,
+        max_winners=max_winners,
         budget_limit=budget,
         reserved_budget=Decimal("0.00"),
         spent_budget=Decimal("0.00"),
@@ -192,13 +194,14 @@ async def test_qualifying_transaction_qualifies_referral_and_issues_reward(db):
 
     assert qualified == 1
     assert issued == 1
-    assert case["referral"].status == ReferralStatus.QUALIFIED
+    assert case["referral"].status == ReferralStatus.REWARDED
     assert case["referral"].qualified_at is not None
     assert case["referral"].qualifying_order_id == transaction.id
     assert claim is not None
-    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.status == RewardClaimStatus.FULFILLED
     assert claim.reserved_cost == Decimal("10.00")
-    assert case["campaign"].reserved_budget == Decimal("10.00")
+    assert case["campaign"].reserved_budget == Decimal("0.00")
+    assert case["campaign"].spent_budget == Decimal("10.00")
 
 
 @pytest.mark.asyncio
@@ -238,11 +241,13 @@ async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
     assert qualified_again == 0
     assert issued_again == 1
     assert claim is not None
-    assert case["campaign"].reserved_budget == Decimal("10.00")
+    assert claim.status == RewardClaimStatus.FULFILLED
+    assert case["campaign"].reserved_budget == Decimal("0.00")
+    assert case["campaign"].spent_budget == Decimal("10.00")
 
 
 @pytest.mark.asyncio
-async def test_claim_limit_blocked_reward_is_retried_when_capacity_opens(db):
+async def test_max_claims_does_not_limit_referral_rewards(db):
     case = await _setup_referral_case(
         db,
         budget=Decimal("100.00"),
@@ -267,16 +272,6 @@ async def test_claim_limit_blocked_reward_is_retried_when_capacity_opens(db):
     )
 
     await db.refresh(case["referral"])
-    assert qualified == 1
-    assert issued == 0
-    assert case["referral"].status == ReferralStatus.QUALIFIED
-
-    other_claim.status = RewardClaimStatus.CANCELLED
-    await db.flush()
-
-    _, qualified_again, issued_again = await _record_order(
-        db, case, case["unrelated"]
-    )
 
     claim = await db.scalar(
         __import__("sqlalchemy").select(RewardClaim).where(
@@ -285,11 +280,13 @@ async def test_claim_limit_blocked_reward_is_retried_when_capacity_opens(db):
         )
     )
 
-    assert qualified_again == 0
-    assert issued_again == 1
+    assert case["campaign"].max_claims == 1
+    assert case["campaign"].max_winners == 10
+    assert qualified == 1
+    assert issued == 1
+    assert case["referral"].status == ReferralStatus.REWARDED
     assert claim is not None
-    assert claim.status == RewardClaimStatus.RESERVED
-
+    assert claim.status == RewardClaimStatus.FULFILLED
 
 @pytest.mark.asyncio
 async def test_blocked_customer_cannot_qualify_own_referral(db):
@@ -346,20 +343,18 @@ async def test_unrelated_customer_order_can_trigger_existing_reward_retry(db):
     assert qualified_again == 0
     assert issued_again == 1
     assert claim is not None
-    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.status == RewardClaimStatus.FULFILLED
 
 
 @pytest.mark.asyncio
-async def test_referral_becomes_rewarded_only_after_claim_fulfillment(db):
-    from app.services.reward_claims import (
-        approve_referral_claim,
-        fulfill_referral_claim,
-    )
+async def test_automatic_referral_reward_is_idempotent(db):
     from sqlalchemy import select
+    from app.models.wallet import WalletAccount, WalletTransaction
+    from app.services.referrals import qualify_referrals_for_completed_order
 
     case = await _setup_referral_case(db)
 
-    _, qualified, issued = await _record_order(
+    order, qualified, issued = await _record_order(
         db, case, case["referred"]
     )
 
@@ -373,153 +368,45 @@ async def test_referral_becomes_rewarded_only_after_claim_fulfillment(db):
         )
     )
     assert claim is not None
+    assert claim.status == RewardClaimStatus.FULFILLED
 
     await db.refresh(case["referral"])
-    assert case["referral"].status == ReferralStatus.QUALIFIED
-
-    await approve_referral_claim(
-        db,
-        claim.id,
-        case["admin"].id,
-    )
-
-    await db.refresh(case["referral"])
-    assert case["referral"].status == ReferralStatus.QUALIFIED
-
-    await fulfill_referral_claim(
-        db,
-        claim.id,
-        case["admin"].id,
-    )
-
-    await db.refresh(case["referral"])
+    await db.refresh(case["campaign"])
     assert case["referral"].status == ReferralStatus.REWARDED
+    assert case["campaign"].reserved_budget == Decimal("0.00")
+    assert case["campaign"].spent_budget == Decimal("10.00")
 
-
-@pytest.mark.asyncio
-async def test_rejected_referral_claim_can_be_reissued_with_history_preserved(db):
-    from sqlalchemy import select
-    from app.services.reward_claims import reject_referral_claim
-
-    case = await _setup_referral_case(db)
-
-    _, qualified, issued = await _record_order(
-        db, case, case["referred"]
-    )
-    assert qualified == 1
-    assert issued == 1
-
-    first_claim = await db.scalar(
-        select(RewardClaim).where(
-            RewardClaim.campaign_id == case["campaign"].id,
-            RewardClaim.customer_id == case["referrer"].id,
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == case["referrer"].id,
+            WalletAccount.currency == "ETB",
         )
     )
-    assert first_claim is not None
+    assert wallet is not None
+    assert wallet.balance == Decimal("1.00")
 
-    await reject_referral_claim(
-        db,
-        first_claim.id,
-        case["admin"].id,
-        "First claim rejected for testing.",
-    )
-
-    _, _, second_issued = await _record_order(
-        db,
-        case,
-        case["unrelated"],
-        amount="1.00",
-        currency="USD",
-    )
-    assert second_issued == 1
-
-    claims = list(
+    wallet_entries = list(
         (
             await db.scalars(
-                select(RewardClaim).where(
-                    RewardClaim.campaign_id == case["campaign"].id,
-                    RewardClaim.customer_id == case["referrer"].id,
+                select(WalletTransaction).where(
+                    WalletTransaction.wallet_account_id == wallet.id,
+                    WalletTransaction.source_type == "campaign_reward",
+                    WalletTransaction.source_id == claim.id,
                 )
             )
         ).all()
     )
+    assert len(wallet_entries) == 1
+    assert wallet_entries[0].amount == Decimal("1.00")
 
-    assert len(claims) == 2
-
-    second_claim = next(
-        claim for claim in claims if claim.id != first_claim.id
+    # Retrying qualification for the same completed order must not
+    # create another claim or wallet credit.
+    qualified_again, issued_again = await qualify_referrals_for_completed_order(
+        db, order
     )
-    assert first_claim.status == RewardClaimStatus.REJECTED
-    assert second_claim.status == RewardClaimStatus.RESERVED
+    assert qualified_again == 0
+    assert issued_again == 0
 
-    await reject_referral_claim(
-        db,
-        second_claim.id,
-        case["admin"].id,
-        "Second claim rejected for testing.",
-    )
-
-    _, _, third_issued = await _record_order(
-        db,
-        case,
-        case["unrelated"],
-        amount="1.00",
-        currency="USD",
-    )
-    assert third_issued == 1
-
-    claims = list(
-        (
-            await db.scalars(
-                select(RewardClaim).where(
-                    RewardClaim.campaign_id == case["campaign"].id,
-                    RewardClaim.customer_id == case["referrer"].id,
-                )
-            )
-        ).all()
-    )
-
-    assert len(claims) == 3
-    assert sum(
-        claim.status == RewardClaimStatus.REJECTED
-        for claim in claims
-    ) == 2
-    assert sum(
-        claim.status == RewardClaimStatus.RESERVED
-        for claim in claims
-    ) == 1
-
-
-@pytest.mark.asyncio
-async def test_fulfilled_referral_claim_cannot_be_reissued(db):
-    from sqlalchemy import select
-    from app.services.reward_claims import (
-        approve_referral_claim,
-        fulfill_referral_claim,
-    )
-
-    case = await _setup_referral_case(db)
-
-    _, qualified, issued = await _record_order(
-        db, case, case["referred"]
-    )
-    assert qualified == 1
-    assert issued == 1
-
-    claim = await db.scalar(
-        select(RewardClaim).where(
-            RewardClaim.campaign_id == case["campaign"].id,
-            RewardClaim.customer_id == case["referrer"].id,
-        )
-    )
-    assert claim is not None
-
-    await approve_referral_claim(
-        db, claim.id, case["admin"].id
-    )
-    await fulfill_referral_claim(
-        db, claim.id, case["admin"].id
-    )
 
     _, _, issued_again = await _record_order(
         db,
@@ -528,6 +415,7 @@ async def test_fulfilled_referral_claim_cannot_be_reissued(db):
         amount="1.00",
         currency="USD",
     )
+    assert issued_again == 0
 
     claims = list(
         (
@@ -539,10 +427,11 @@ async def test_fulfilled_referral_claim_cannot_be_reissued(db):
             )
         ).all()
     )
-
-    assert issued_again == 0
     assert len(claims) == 1
     assert claims[0].status == RewardClaimStatus.FULFILLED
+
+    await db.refresh(wallet)
+    assert wallet.balance == Decimal("1.00")
 
 
 @pytest.mark.asyncio
@@ -695,7 +584,7 @@ async def test_referrals_required_counts_distinct_referred_customers(db):
         )
     )
     assert claim is not None
-    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.status == RewardClaimStatus.FULFILLED
 
 
 @pytest.mark.asyncio
@@ -757,3 +646,260 @@ async def test_ineligible_product_does_not_qualify_referral(db):
     assert qualified == 0
     assert issued == 0
     assert case["referral"].status == ReferralStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_final_referral_reward_deactivates_campaign_and_enqueues_one_event(db):
+    from sqlalchemy import func, select
+    from app.models.rewards import RewardCampaignEventOutbox
+
+    case = await _setup_referral_case(db, max_winners=1)
+    second_referrer = Customer(full_name="Second Referrer")
+    second_referred = Customer(full_name="Second Referred")
+    db.add_all([second_referrer, second_referred])
+    await db.flush()
+
+    second_referral = Referral(
+        campaign_id=case["campaign"].id,
+        referrer_customer_id=second_referrer.id,
+        referred_customer_id=second_referred.id,
+        status=ReferralStatus.PENDING,
+    )
+    db.add(second_referral)
+    await db.flush()
+
+    original_end = case["campaign"].ends_at
+
+    _, qualified, issued = await _record_order(
+        db, case, case["referred"]
+    )
+
+    await db.refresh(case["campaign"])
+    await db.refresh(case["referral"])
+
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["referrer"].id,
+        )
+    )
+    event_count = await db.scalar(
+        select(func.count(RewardCampaignEventOutbox.id)).where(
+            RewardCampaignEventOutbox.campaign_id == case["campaign"].id,
+            RewardCampaignEventOutbox.event_type == "REWARDS_EXHAUSTED",
+        )
+    )
+
+    assert qualified == 1
+    assert issued == 1
+    assert case["campaign"].is_active is False
+    assert case["campaign"].ends_at == original_end
+    assert claim is not None
+    assert claim.status == RewardClaimStatus.FULFILLED
+    assert case["referral"].status == ReferralStatus.REWARDED
+    assert event_count == 1
+
+    # A later qualifying order cannot allocate another reward or duplicate
+    # the campaign exhaustion event.
+    _, later_qualified, later_issued = await _record_order(
+        db, case, second_referred
+    )
+    await db.refresh(second_referral)
+
+    total_claims = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.status.in_(
+                (
+                    RewardClaimStatus.RESERVED,
+                    RewardClaimStatus.APPROVED,
+                    RewardClaimStatus.AWARDED,
+                    RewardClaimStatus.REDEEMED,
+                    RewardClaimStatus.FULFILLED,
+                )
+            ),
+        )
+    )
+    event_count_after = await db.scalar(
+        select(func.count(RewardCampaignEventOutbox.id)).where(
+            RewardCampaignEventOutbox.campaign_id == case["campaign"].id,
+            RewardCampaignEventOutbox.event_type == "REWARDS_EXHAUSTED",
+        )
+    )
+
+    assert later_qualified == 0
+    assert later_issued == 0
+    assert second_referral.status == ReferralStatus.PENDING
+    assert total_claims == 1
+    assert event_count_after == 1
+
+
+@pytest.mark.asyncio
+async def test_referral_reward_slots_follow_first_qualification_time(db):
+    from sqlalchemy import select
+    from app.models.rewards import RewardCampaignEventOutbox
+
+    case = await _setup_referral_case(db, max_winners=1)
+    now = datetime.now(UTC)
+
+    # The original referrer qualified first.
+    case["referral"].status = ReferralStatus.QUALIFIED
+    case["referral"].qualified_at = now - timedelta(minutes=2)
+
+    second_referrer = Customer(full_name="Later Referrer")
+    db.add(second_referrer)
+    await db.flush()
+
+    later_referral = Referral(
+        campaign_id=case["campaign"].id,
+        referrer_customer_id=second_referrer.id,
+        referred_customer_id=case["unrelated"].id,
+        status=ReferralStatus.QUALIFIED,
+        qualified_at=now - timedelta(minutes=1),
+    )
+    db.add(later_referral)
+    await db.flush()
+
+    # This order triggers allocation retries without qualifying a new referral.
+    _, qualified, issued = await _record_order(
+        db, case, case["referred"]
+    )
+
+    first_claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["referrer"].id,
+        )
+    )
+    later_claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == second_referrer.id,
+        )
+    )
+    event = await db.scalar(
+        select(RewardCampaignEventOutbox).where(
+            RewardCampaignEventOutbox.campaign_id == case["campaign"].id,
+            RewardCampaignEventOutbox.event_type == "REWARDS_EXHAUSTED",
+        )
+    )
+
+    assert qualified == 0
+    assert issued == 1
+    assert first_claim is not None
+    assert first_claim.status == RewardClaimStatus.FULFILLED
+    assert later_claim is None
+    assert event is not None
+    assert case["campaign"].is_active is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_referral_allocations_respect_max_winners(
+    db, session_factory
+):
+    import asyncio
+    import uuid
+
+    from sqlalchemy import func, select
+    from app.models.rewards import RewardCampaignEventOutbox
+    from app.services.referrals import qualify_referrals_for_completed_order
+
+    case = await _setup_referral_case(db, max_winners=1)
+
+    second_referrer = Customer(full_name="Concurrent Referrer")
+    second_referred = Customer(full_name="Concurrent Referred")
+    db.add_all([second_referrer, second_referred])
+    await db.flush()
+
+    db.add(
+        Referral(
+            campaign_id=case["campaign"].id,
+            referrer_customer_id=second_referrer.id,
+            referred_customer_id=second_referred.id,
+            status=ReferralStatus.PENDING,
+        )
+    )
+    await db.flush()
+
+    campaign_id = case["campaign"].id
+    product_id = case["product"].id
+    customer_ids = [case["referred"].id, second_referred.id]
+
+    # Persist shared setup before opening independent transactions.
+    await db.commit()
+
+    barrier = asyncio.Barrier(2)
+
+    async def complete_order(customer_id):
+        async with session_factory() as session:
+            customer = await session.get(Customer, customer_id)
+            product = await session.get(Product, product_id)
+
+            now = datetime.now(UTC)
+            order = Order(
+                order_number=f"CR-{uuid.uuid4().hex[:12]}",
+                customer_id=customer.id,
+                status=OrderStatus.COMPLETED,
+                subtotal_amount=Decimal("10.00"),
+                discount_amount=Decimal("0.00"),
+                total_amount=Decimal("10.00"),
+                expires_at=now + timedelta(days=1),
+                inventory_status=InventoryStatus.NOT_APPLICABLE,
+                currency="ETB",
+            )
+            session.add(order)
+            await session.flush()
+
+            session.add(
+                OrderItem(
+                    order_id=order.id,
+                    product_id=product.id,
+                    product_name=product.name,
+                    unit_price=product.price,
+                    quantity=1,
+                )
+            )
+            await session.flush()
+
+            # Both transactions reach this point before competing for
+            # the campaign row lock.
+            await barrier.wait()
+
+            result = await qualify_referrals_for_completed_order(
+                session, order
+            )
+            await session.commit()
+            return result
+
+    results = await asyncio.gather(
+        *(complete_order(customer_id) for customer_id in customer_ids)
+    )
+
+    assert sum(issued for _, issued in results) == 1
+
+    await db.refresh(case["campaign"])
+    assert case["campaign"].is_active is False
+
+    claim_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == campaign_id,
+            RewardClaim.status.in_(
+                (
+                    RewardClaimStatus.RESERVED,
+                    RewardClaimStatus.APPROVED,
+                    RewardClaimStatus.AWARDED,
+                    RewardClaimStatus.REDEEMED,
+                    RewardClaimStatus.FULFILLED,
+                )
+            ),
+        )
+    )
+    event_count = await db.scalar(
+        select(func.count(RewardCampaignEventOutbox.id)).where(
+            RewardCampaignEventOutbox.campaign_id == campaign_id,
+            RewardCampaignEventOutbox.event_type == "REWARDS_EXHAUSTED",
+        )
+    )
+
+    assert claim_count == 1
+    assert event_count == 1

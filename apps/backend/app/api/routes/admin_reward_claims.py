@@ -14,16 +14,10 @@ from app.models.rewards import (
 )
 from app.schemas.reward_claim import (
     RewardClaimAdminOut,
-    RewardClaimRejectIn,
     RewardDeliveryConfirmIn,
     RewardDeliveryAdminOut,
 )
-from app.services.reward_claims import (
-    approve_referral_claim,
-    fulfill_referral_claim,
-    reject_referral_claim,
-    confirm_reward_delivery,
-)
+from app.services.reward_claims import confirm_reward_delivery
 
 router = APIRouter(
     prefix="/admin/reward-claims",
@@ -68,39 +62,6 @@ async def _save_claim(db: DbSession, claim: RewardClaim):
         ) from exc
 
     return claim
-
-
-@router.post("/{claim_id}/approve", response_model=RewardClaimAdminOut)
-async def approve_claim(
-    claim_id: uuid.UUID,
-    db: DbSession,
-    admin: CurrentAdmin,
-):
-    claim = await approve_referral_claim(db, claim_id, admin.id)
-    return await _save_claim(db, claim)
-
-
-@router.post("/{claim_id}/fulfill", response_model=RewardClaimAdminOut)
-async def fulfill_claim(
-    claim_id: uuid.UUID,
-    db: DbSession,
-    admin: CurrentAdmin,
-):
-    claim = await fulfill_referral_claim(db, claim_id, admin.id)
-    return await _save_claim(db, claim)
-
-
-@router.post("/{claim_id}/reject", response_model=RewardClaimAdminOut)
-async def reject_claim(
-    claim_id: uuid.UUID,
-    payload: RewardClaimRejectIn,
-    db: DbSession,
-    admin: CurrentAdmin,
-):
-    claim = await reject_referral_claim(
-        db, claim_id, admin.id, payload.reason
-    )
-    return await _save_claim(db, claim)
 
 
 @router.get("/deliveries", response_model=list[RewardDeliveryAdminOut])

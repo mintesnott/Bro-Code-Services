@@ -3,7 +3,7 @@ from decimal import Decimal
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Customer, Order, OrderItem, Product, Service, ServiceTransaction
@@ -13,105 +13,193 @@ from app.models.rewards import (
     ReferralStatus,
     RewardCampaign,
     RewardClaim,
+    RewardCampaignEventOutbox,
     RewardClaimStatus,
+    RewardType,
 )
 from app.schemas.service_transaction import ServiceTransactionCreate
-from app.services.rewards import reserve_budget
+from app.services.rewards import reserve_budget, spend_budget
+from app.models.wallet import WalletTransactionType
+from app.services.wallet import (
+    get_or_create_wallet_account,
+    post_wallet_transaction,
+)
+from app.services.reward_claims import create_reward_delivery
 
-ACTIVE_CLAIM_STATUSES = (
+ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,
     RewardClaimStatus.APPROVED,
+    RewardClaimStatus.AWARDED,
     RewardClaimStatus.REDEEMED,
     RewardClaimStatus.FULFILLED,
 )
 
 
-async def _issue_qualified_referral_rewards(
+async def _deactivate_campaign_if_exhausted(
     db: AsyncSession,
     campaign: RewardCampaign,
-    admin_id: uuid.UUID | None,
+) -> bool:
+    """Deactivate a capped campaign and enqueue its admin event exactly once."""
+    if campaign.max_winners is None:
+        return False
+
+    allocated_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == campaign.id,
+            RewardClaim.status.in_(ALLOCATED_CLAIM_STATUSES),
+        )
+    )
+
+    if allocated_count < campaign.max_winners:
+        return False
+
+    campaign.is_active = False
+
+    existing_event = await db.scalar(
+        select(RewardCampaignEventOutbox.id).where(
+            RewardCampaignEventOutbox.campaign_id == campaign.id,
+            RewardCampaignEventOutbox.event_type == "REWARDS_EXHAUSTED",
+        )
+    )
+    if existing_event is None:
+        db.add(
+            RewardCampaignEventOutbox(
+                campaign_id=campaign.id,
+                event_type="REWARDS_EXHAUSTED",
+                status="pending",
+                attempts=0,
+            )
+        )
+
+    await db.flush()
+    return True
+
+
+async def _issue_qualified_referral_reward(
+    db: AsyncSession,
+    campaign: RewardCampaign,
+    referrer_id: uuid.UUID,
     now: datetime,
 ) -> int:
-    """Retry reward issuance for every eligible referrer in this campaign."""
+    """Award one referrer immediately when their referral threshold is reached."""
 
-    referrer_ids = (
-        await db.scalars(
-            select(Referral.referrer_customer_id)
+    qualified_count = await db.scalar(
+        select(func.count(Referral.id)).where(
+            Referral.campaign_id == campaign.id,
+            Referral.referrer_customer_id == referrer_id,
+            Referral.status.in_(
+                (ReferralStatus.QUALIFIED, ReferralStatus.REWARDED)
+            ),
+        )
+    )
+
+    if qualified_count < campaign.referrals_required:
+        return 0
+
+    existing_claim = await db.scalar(
+        select(RewardClaim.id).where(
+            RewardClaim.campaign_id == campaign.id,
+            RewardClaim.customer_id == referrer_id,
+        )
+    )
+    if existing_claim is not None:
+        return 0
+
+    # Historical rejected/cancelled/expired claims do not consume reward slots.
+    # Legacy reserved/approved claims still count as allocated to avoid
+    # exceeding the cap while older claims are being resolved.
+    allocated_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == campaign.id,
+            RewardClaim.status.in_(ALLOCATED_CLAIM_STATUSES),
+        )
+    )
+    if campaign.max_winners is None:
+        return 0
+    if allocated_count >= campaign.max_winners:
+        await _deactivate_campaign_if_exhausted(db, campaign)
+        return 0
+
+    if campaign.reward_type not in (
+        RewardType.STORE_CREDIT,
+        RewardType.FREE_ADDON,
+        RewardType.PHYSICAL_GIFT,
+    ):
+        return 0
+
+    reward_cost = campaign.reward_cost
+    available_budget = (
+        campaign.budget_limit
+        - campaign.reserved_budget
+        - campaign.spent_budget
+    )
+    if reward_cost > available_budget:
+        return 0
+
+    claim = RewardClaim(
+        campaign_id=campaign.id,
+        customer_id=referrer_id,
+        code_hash=None,
+        status=RewardClaimStatus.AWARDED,
+        reserved_cost=reward_cost,
+        actual_cost=reward_cost,
+        claimed_at=now,
+        expires_at=campaign.ends_at,
+    )
+    db.add(claim)
+    await db.flush()
+
+    await reserve_budget(
+        db,
+        campaign.id,
+        reward_cost,
+        claim_id=claim.id,
+        customer_id=referrer_id,
+        idempotency_key=f"referral-claim:{claim.id}:reserve",
+        note="First-come-first-served referral reward allocation",
+    )
+    await spend_budget(
+        db,
+        campaign.id,
+        reward_cost,
+        claim_id=claim.id,
+        customer_id=referrer_id,
+        idempotency_key=f"referral-claim:{claim.id}:spend",
+        note="Referral reward allocated",
+    )
+
+    if campaign.reward_type == RewardType.STORE_CREDIT:
+        wallet = await get_or_create_wallet_account(
+            db, referrer_id, campaign.currency
+        )
+        await post_wallet_transaction(
+            db,
+            wallet_account_id=wallet.id,
+            transaction_type=WalletTransactionType.CREDIT,
+            amount=campaign.reward_value,
+            idempotency_key=f"reward-claim:{claim.id}:wallet-credit",
+            source_type="campaign_reward",
+            source_id=claim.id,
+            note=f"Referral reward for campaign: {campaign.name}",
+        )
+        claim.status = RewardClaimStatus.FULFILLED
+        claim.fulfilled_at = now
+        await db.execute(
+            update(Referral)
             .where(
                 Referral.campaign_id == campaign.id,
-                Referral.status.in_(
-                    (ReferralStatus.QUALIFIED, ReferralStatus.REWARDED)
-                ),
+                Referral.referrer_customer_id == referrer_id,
+                Referral.status == ReferralStatus.QUALIFIED,
             )
-            .group_by(Referral.referrer_customer_id)
-            .having(func.count(Referral.id) >= campaign.referrals_required)
-            .order_by(Referral.referrer_customer_id)
+            .values(status=ReferralStatus.REWARDED)
         )
-    ).all()
+    else:
+        await create_reward_delivery(db, campaign, claim)
 
-    issued = 0
-
-    for referrer_id in referrer_ids:
-        existing_claim = await db.scalar(
-            select(RewardClaim.id).where(
-                RewardClaim.campaign_id == campaign.id,
-                RewardClaim.customer_id == referrer_id,
-                RewardClaim.status.in_(ACTIVE_CLAIM_STATUSES),
-            )
-        )
-        if existing_claim is not None:
-            continue
-
-        claim_count = await db.scalar(
-            select(func.count(RewardClaim.id)).where(
-                RewardClaim.campaign_id == campaign.id,
-                RewardClaim.status.in_(ACTIVE_CLAIM_STATUSES),
-            )
-        )
-
-        if (
-            campaign.max_claims is not None
-            and claim_count >= campaign.max_claims
-        ):
-            break
-
-        reward_cost = campaign.reward_cost
-        available_budget = (
-            campaign.budget_limit
-            - campaign.reserved_budget
-            - campaign.spent_budget
-        )
-
-        if reward_cost > available_budget:
-            break
-
-        claim = RewardClaim(
-            campaign_id=campaign.id,
-            customer_id=referrer_id,
-            code_hash=None,
-            status=RewardClaimStatus.RESERVED,
-            reserved_cost=reward_cost,
-            actual_cost=Decimal("0.00"),
-            claimed_at=now,
-            expires_at=campaign.ends_at,
-        )
-        db.add(claim)
-        await db.flush()
-
-        await reserve_budget(
-            db,
-            campaign.id,
-            reward_cost,
-            claim_id=claim.id,
-            customer_id=referrer_id,
-            created_by=admin_id,
-            idempotency_key=f"referral-claim:{claim.id}:reserve",
-            note="Referral campaign reward reservation",
-        )
-
-        issued += 1
-
-    return issued
+    # The claim is now allocated. Deactivate immediately if this used
+    # the final reward slot; the scheduled end date remains unchanged.
+    await _deactivate_campaign_if_exhausted(db, campaign)
+    return 1
 
 
 async def record_service_transaction(
@@ -256,12 +344,32 @@ async def qualify_referrals_for_completed_order(
                     referral.qualifying_order_id = order.id
                     qualified_count += 1
 
-        # Retry issuance even if this order did not qualify a new referral.
-        rewards_issued += await _issue_qualified_referral_rewards(
-            db,
-            campaign,
-            None,
-            now,
-        )
+        # Retry allocation independently of whether this order qualified
+        # a new referral. This allows previously qualified referrals to
+        # receive their reward when campaign budget becomes available.
+        qualified_referrers = (
+            await db.scalars(
+                select(Referral.referrer_customer_id)
+                .where(
+                    Referral.campaign_id == campaign.id,
+                    Referral.status == ReferralStatus.QUALIFIED,
+                )
+                .group_by(Referral.referrer_customer_id)
+                .order_by(
+                    func.min(Referral.qualified_at),
+                    Referral.referrer_customer_id,
+                )
+            )
+        ).all()
+
+        for referrer_id in qualified_referrers:
+            rewards_issued += await _issue_qualified_referral_reward(
+                db,
+                campaign,
+                referrer_id,
+                now,
+            )
+            if not campaign.is_active:
+                break
 
     return qualified_count, rewards_issued

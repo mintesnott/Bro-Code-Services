@@ -13,10 +13,12 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.schemas.reward_claim import (
+    PersonalGiftAssignIn,
     RewardClaimAdminOut,
-    RewardDeliveryConfirmIn,
     RewardDeliveryAdminOut,
+    RewardDeliveryConfirmIn,
 )
+from app.services.personal_gifts import assign_personal_gift
 from app.services.reward_claims import confirm_reward_delivery
 
 router = APIRouter(
@@ -98,6 +100,25 @@ async def get_reward_delivery(claim_id: uuid.UUID, db: DbSession):
 
 
 @router.post(
+    "/personal-gifts/{campaign_id}/assign",
+    response_model=RewardClaimAdminOut,
+)
+async def assign_personal_gift_to_customer(
+    campaign_id: uuid.UUID,
+    payload: PersonalGiftAssignIn,
+    db: DbSession,
+    admin: CurrentAdmin,
+):
+    claim = await assign_personal_gift(
+        db,
+        campaign_id=campaign_id,
+        customer_id=payload.customer_id,
+        admin_id=admin.id,
+    )
+    return await _save_claim(db, claim)
+
+
+@router.post(
     "/{claim_id}/confirm-delivery",
     response_model=RewardClaimAdminOut,
 )
@@ -113,5 +134,6 @@ async def confirm_claim_delivery(
         admin.id,
         payload.delivery_reference,
         payload.delivery_notes,
+        payload.delivery_details,
     )
     return await _save_claim(db, claim)

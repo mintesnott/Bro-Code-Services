@@ -27,9 +27,33 @@ class RewardClaimAdminOut(BaseModel):
     rejection_reason: str | None
 
 
+class PersonalGiftAssignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: uuid.UUID
+
+
 class RewardDeliveryConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     delivery_reference: str | None = Field(default=None, max_length=255)
     delivery_notes: str | None = Field(default=None, max_length=2000)
+    delivery_details: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("delivery_details")
+    @classmethod
+    def normalize_delivery_details(cls, value):
+        normalized = {}
+        for key, item in value.items():
+            key = key.strip()
+            item = item.strip()
+            if not key:
+                raise ValueError("Delivery detail keys cannot be blank.")
+            if key in normalized:
+                raise ValueError(f"Duplicate delivery detail field: {key}.")
+            if item:
+                normalized[key] = item
+        return normalized
 
     @field_validator("delivery_reference", "delivery_notes", mode="before")
     @classmethod
@@ -62,6 +86,7 @@ class RewardDeliveryAdminOut(BaseModel):
     status: str
     delivery_reference: str | None
     delivery_notes: str | None
+    delivery_details: dict[str, str]
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

@@ -186,6 +186,9 @@ async def test_draw_selects_one_winner_and_creates_manual_delivery(
         claims[1].id,
         admin.id,
         delivery_reference="TEST-DELIVERY-001",
+        delivery_details={
+            delivery.product_input_fields_snapshot[0]["key"]: "+251911000000",
+        },
     )
     assert fulfilled.status == RewardClaimStatus.FULFILLED
 

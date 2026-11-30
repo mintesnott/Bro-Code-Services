@@ -1,6 +1,6 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import uuid
 
 import pytest
 from fastapi import HTTPException
@@ -528,12 +528,18 @@ async def test_manual_delivery_confirmation_is_idempotent(db, catalog):
         order_id=case["order"].id,
     )
 
+    phone_field = next(
+        field
+        for field in catalog.p5.input_fields
+        if field.get("required", True)
+    )
     confirmed = await confirm_reward_delivery(
         db,
         claim_id=claim.id,
         admin_id=case["admin"].id,
         delivery_reference="MANUAL-DELIVERY-001",
         delivery_notes="Handed over by administrator.",
+        delivery_details={phone_field["key"]: "+251911123456"},
     )
     first_fulfilled_at = confirmed.fulfilled_at
 

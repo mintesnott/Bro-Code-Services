@@ -102,6 +102,7 @@ async def confirm_reward_delivery(
     admin_id: uuid.UUID,
     delivery_reference: str | None = None,
     delivery_notes: str | None = None,
+    delivery_details: dict[str, str] | None = None,
 ) -> RewardClaim:
     """Confirm actual manual delivery; never infer fulfillment from notification."""
     from app.models.rewards import RewardDelivery
@@ -155,10 +156,37 @@ async def confirm_reward_delivery(
     if delivery.status != "pending" or claim.status != RewardClaimStatus.AWARDED:
         raise HTTPException(409, "This reward is not awaiting delivery.")
 
+    supplied_details = delivery_details or {}
+    allowed_keys = {
+        field["key"]
+        for field in delivery.product_input_fields_snapshot
+        if isinstance(field, dict) and isinstance(field.get("key"), str)
+    }
+    unknown_keys = set(supplied_details) - allowed_keys
+    if unknown_keys:
+        raise HTTPException(
+            422,
+            f"Unknown delivery detail field(s): {', '.join(sorted(unknown_keys))}.",
+        )
+
+    normalized_details: dict[str, str] = {}
+    for field in delivery.product_input_fields_snapshot:
+        if not isinstance(field, dict) or not isinstance(field.get("key"), str):
+            continue
+
+        key = field["key"]
+        value = supplied_details.get(key, "").strip()
+        if field.get("required", True) and not value:
+            label = field.get("label") or key
+            raise HTTPException(422, f"'{label}' is required to complete delivery.")
+        if value:
+            normalized_details[key] = value
+
     now = datetime.now(UTC)
     delivery.status = "delivered"
     delivery.delivery_reference = delivery_reference
     delivery.delivery_notes = delivery_notes
+    delivery.delivery_details = normalized_details
 
     claim.status = RewardClaimStatus.FULFILLED
     claim.fulfilled_by = admin_id

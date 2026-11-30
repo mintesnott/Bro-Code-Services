@@ -13,19 +13,19 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    text,
     UniqueConstraint,
     Uuid,
+    text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.models.mixins import TimestampMixin, UUIDPKMixin
 from app.models.referral import (
     reward_campaign_products,
     reward_campaign_services,
 )
-
-from app.db.base import Base
-from app.models.mixins import TimestampMixin, UUIDPKMixin
 
 
 class CampaignType(str, enum.Enum):
@@ -328,6 +328,9 @@ class RewardDelivery(UUIDPKMixin, TimestampMixin, Base):
     )
     delivery_reference: Mapped[str | None] = mapped_column(String(255))
     delivery_notes: Mapped[str | None] = mapped_column(Text)
+    delivery_details: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("admin_users.id", ondelete="SET NULL")
     )

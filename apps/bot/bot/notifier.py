@@ -20,6 +20,7 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     # Process paid-order assignments even when no customer orders are being watched.
     await admin_notify.deliver_outbox(bot, backend, settings)
     await admin_notify.deliver_campaign_event_outbox(bot, backend, settings)
+    await admin_notify.deliver_reward_delivery_outbox(bot, backend, settings)
     await product_notify.deliver_outbox(bot, backend, store)
 
     watched = await store.watched()
@@ -78,6 +79,6 @@ async def notify_loop(bot: Bot, backend: Backend, store: Store, settings, interv
             await run_once(bot, backend, store, settings)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # keep the loop alive whatever happens
+        except Exception as exc:  # noqa: BLE001 — keep the background loop alive
             log.warning("Notifier round failed: %s", type(exc).__name__)
         await asyncio.sleep(interval)

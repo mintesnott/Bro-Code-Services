@@ -3,9 +3,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 from app.models import AdminUser, Customer
 from app.models.order import Order, OrderStatus
 from app.models.rewards import (
@@ -23,6 +20,8 @@ from app.models.wallet import WalletAccount, WalletTransaction
 from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.reward_allocation import allocate_automatic_reward
 from app.services.reward_claims import confirm_reward_delivery
+from fastapi import HTTPException
+from sqlalchemy import func, select
 
 
 async def _setup_case(

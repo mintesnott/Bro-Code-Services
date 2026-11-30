@@ -3,9 +3,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.models import AdminUser, Customer
 from app.models.rewards import (
     CampaignType,
@@ -13,10 +10,11 @@ from app.models.rewards import (
     RewardClaim,
     RewardClaimStatus,
     RewardTransaction,
-    RewardTransactionType,
     RewardType,
 )
 from app.services.rewards import create_customer_claim, reserve_budget
+from fastapi import HTTPException
+from sqlalchemy import select
 
 
 async def _create_campaign(db, name):

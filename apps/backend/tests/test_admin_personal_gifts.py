@@ -2,11 +2,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 import app.services.personal_gifts as personal_gift_service
+import pytest
 from app.models import Customer
 from app.models.rewards import (
     CampaignType,
@@ -18,6 +15,9 @@ from app.models.rewards import (
     RewardTransaction,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
 from tests.helpers import API
 
 

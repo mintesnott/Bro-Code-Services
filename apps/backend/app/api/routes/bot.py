@@ -42,6 +42,8 @@ from app.models.rewards import (
     RewardCampaignEventOutbox,
     RewardClaim,
     RewardClaimStatus,
+    RewardDelivery,
+    RewardDeliveryOutbox,
     RewardType,
 )
 from app.models.telegram_link_token import TelegramLinkToken
@@ -1809,6 +1811,143 @@ async def acknowledge_campaign_event_failed(
     db: DbSession,
 ):
     row = await _locked_campaign_event_outbox(
+        db, outbox_id, payload.lease_token
+    )
+    delay_seconds = min(
+        1800, 30 * (2 ** min(max(row.attempts - 1, 0), 10))
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+    await db.commit()
+    return {
+        "status": "pending",
+        "retry_after_seconds": delay_seconds,
+    }
+
+
+@router.post("/admin/reward-deliveries/outbox/claim")
+async def claim_reward_delivery_outbox(db: DbSession, limit: int = 20):
+    """Claim due manual reward-delivery alerts for Telegram administrators."""
+    now = now_utc()
+    stmt = (
+        select(
+            RewardDeliveryOutbox,
+            RewardClaim,
+            RewardCampaign,
+            RewardDelivery,
+        )
+        .join(RewardClaim, RewardClaim.id == RewardDeliveryOutbox.claim_id)
+        .join(RewardCampaign, RewardCampaign.id == RewardClaim.campaign_id)
+        .outerjoin(RewardDelivery, RewardDelivery.claim_id == RewardClaim.id)
+        .where(
+            RewardDeliveryOutbox.status == "pending",
+            RewardDeliveryOutbox.next_attempt_at <= now,
+            or_(
+                RewardDeliveryOutbox.locked_until.is_(None),
+                RewardDeliveryOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            RewardDeliveryOutbox.next_attempt_at,
+            RewardDeliveryOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(skip_locked=True, of=RewardDeliveryOutbox)
+    )
+
+    rows = (await db.execute(stmt)).all()
+    claimed = []
+
+    for outbox, claim, campaign, delivery in rows:
+        if delivery is None or delivery.status != "pending":
+            outbox.status = "sent"
+            outbox.sent_at = now
+            outbox.locked_until = None
+            outbox.lease_token = None
+            outbox.last_error = None
+            continue
+
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+
+        claimed.append({
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "attempts": outbox.attempts,
+            "claim_id": str(claim.id),
+            "campaign": {
+                "id": str(campaign.id),
+                "name": campaign.name,
+                "campaign_type": campaign.campaign_type.value,
+                "reward_type": campaign.reward_type.value,
+            },
+            "delivery": {
+                "product_name": delivery.product_name_snapshot,
+                "quantity": delivery.quantity,
+                "customer": delivery.customer_snapshot,
+            },
+        })
+
+    await db.commit()
+    return claimed
+
+
+async def _locked_reward_delivery_outbox(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> RewardDeliveryOutbox:
+    row = await db.scalar(
+        select(RewardDeliveryOutbox)
+        .where(RewardDeliveryOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(
+            409, "Reward delivery outbox lease is invalid or expired"
+        )
+
+    return row
+
+
+@router.post("/admin/reward-deliveries/outbox/{outbox_id}/sent")
+async def acknowledge_reward_delivery_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_reward_delivery_outbox(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/admin/reward-deliveries/outbox/{outbox_id}/failed")
+async def acknowledge_reward_delivery_failed(
+    outbox_id: uuid.UUID,
+    payload: OutboxFailureIn,
+    db: DbSession,
+):
+    row = await _locked_reward_delivery_outbox(
         db, outbox_id, payload.lease_token
     )
     delay_seconds = min(

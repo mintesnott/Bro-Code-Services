@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.rewards import (
+    CampaignType,
     Referral,
     ReferralStatus,
     RewardCampaign,
@@ -29,6 +30,10 @@ async def create_reward_delivery(
     if campaign.reward_type not in (
         RewardType.FREE_ADDON,
         RewardType.PHYSICAL_GIFT,
+        RewardType.DRAW_ENTRY,
+    ) or (
+        campaign.reward_type == RewardType.DRAW_ENTRY
+        and campaign.campaign_type != CampaignType.LUCKY_DRAW
     ):
         raise HTTPException(
             409,
@@ -125,6 +130,10 @@ async def confirm_reward_delivery(
     if campaign.reward_type not in (
         RewardType.FREE_ADDON,
         RewardType.PHYSICAL_GIFT,
+        RewardType.DRAW_ENTRY,
+    ) or (
+        campaign.reward_type == RewardType.DRAW_ENTRY
+        and campaign.campaign_type != CampaignType.LUCKY_DRAW
     ):
         raise HTTPException(
             409,

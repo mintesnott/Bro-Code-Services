@@ -8,12 +8,19 @@ from sqlalchemy import select
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
 from app.models.catalog import Product
-from app.models.rewards import CampaignType, RewardCampaign, RewardTransaction, RewardType
+from app.models.rewards import (
+    CampaignType,
+    RewardCampaign,
+    RewardTransaction,
+    RewardType,
+)
 from app.schemas.rewards import (
     RewardCampaignCreate,
+    RewardCampaignDrawOut,
     RewardCampaignOut,
     RewardCampaignUpdate,
 )
+from app.services.lucky_draws import execute_lucky_draw
 from app.services.rewards import reserve_budget
 
 router = APIRouter(
@@ -57,26 +64,45 @@ async def _resolve_eligible_products(
 
 async def _resolve_reward_product(
     db: DbSession,
+    campaign_type: CampaignType,
     reward_type: RewardType,
     reward_product_id: uuid.UUID | None,
+    reward_quantity: int = 1,
 ) -> Product | None:
-    if reward_type == RewardType.FREE_ADDON:
-        if reward_product_id is None:
-            raise HTTPException(422, "Free add-on rewards require a reward product")
+    needs_product = reward_type in (
+        RewardType.FREE_ADDON,
+        RewardType.PHYSICAL_GIFT,
+    ) or (
+        campaign_type == CampaignType.LUCKY_DRAW
+        and reward_type == RewardType.DRAW_ENTRY
+    )
 
-        product = await db.scalar(
-            select(Product).where(
-                Product.id == reward_product_id,
-                Product.is_active.is_(True),
-            )
+    if not needs_product:
+        if reward_product_id is not None:
+            raise HTTPException(422, "This reward type cannot select a product")
+        return None
+
+    if reward_product_id is None:
+        raise HTTPException(422, "This reward requires a reward product")
+
+    product = await db.scalar(
+        select(Product)
+        .where(
+            Product.id == reward_product_id,
+            Product.is_active.is_(True),
         )
-        if product is None:
-            raise HTTPException(422, "Reward product does not exist or is inactive")
-        return product
+        .with_for_update()
+    )
+    if product is None:
+        raise HTTPException(422, "Reward product does not exist or is inactive")
 
-    if reward_product_id is not None:
-        raise HTTPException(422, "A reward product can only be selected for free_addon")
-    return None
+    if campaign_type == CampaignType.LUCKY_DRAW:
+        if reward_quantity != 1:
+            raise HTTPException(422, "Lucky-draw prize quantity must be 1")
+        if product.available_quantity < 1:
+            raise HTTPException(409, "Lucky-draw prize product is out of stock")
+
+    return product
 
 
 async def _lock_campaign(db: DbSession, campaign_id: uuid.UUID) -> RewardCampaign:
@@ -103,7 +129,11 @@ async def create_campaign(
         db, payload.campaign_type, payload.eligible_product_ids
     )
     await _resolve_reward_product(
-        db, payload.reward_type, payload.reward_product_id
+        db,
+        payload.campaign_type,
+        payload.reward_type,
+        payload.reward_product_id,
+        payload.reward_quantity,
     )
 
     campaign = RewardCampaign(
@@ -190,7 +220,11 @@ async def update_campaign(
         raise HTTPException(422, str(exc)) from exc
 
     await _resolve_reward_product(
-        db, validated.reward_type, validated.reward_product_id
+        db,
+        validated.campaign_type,
+        validated.reward_type,
+        validated.reward_product_id,
+        validated.reward_quantity,
     )
 
     for field, value in validated.model_dump(exclude={"eligible_product_ids"}).items():
@@ -232,22 +266,33 @@ async def activate_campaign(
                 409, "All eligible referral products must be active"
             )
 
-    if campaign.reward_type == RewardType.FREE_ADDON:
+    if campaign.reward_type in (
+        RewardType.FREE_ADDON,
+        RewardType.PHYSICAL_GIFT,
+    ) or campaign.campaign_type == CampaignType.LUCKY_DRAW:
         await _resolve_reward_product(
-            db, campaign.reward_type, campaign.reward_product_id
+            db,
+            campaign.campaign_type,
+            campaign.reward_type,
+            campaign.reward_product_id,
+            campaign.reward_quantity,
         )
 
-    if campaign.campaign_type == CampaignType.MILESTONE:
-        if campaign.max_winners is None or campaign.max_winners < 1:
-            raise HTTPException(409, "Milestone campaigns require a valid winner limit")
+    if (
+        campaign.campaign_type == CampaignType.MILESTONE
+        and (campaign.max_winners is None or campaign.max_winners < 1)
+    ):
+        raise HTTPException(409, "Milestone campaigns require a valid winner limit")
 
     if campaign.campaign_type == CampaignType.LUCKY_DRAW:
-        if campaign.max_winners is None or campaign.max_winners < 1:
-            raise HTTPException(409, "Lucky draw requires a valid winner limit")
+        if campaign.max_winners != 1:
+            raise HTTPException(409, "Lucky draws must have exactly one winner")
+        if campaign.ends_at is None:
+            raise HTTPException(409, "Lucky draws require an end date")
+        if campaign.reward_quantity != 1:
+            raise HTTPException(409, "Lucky-draw prize quantity must be 1")
 
-        prize_reserve = (
-            Decimal(campaign.max_winners) * campaign.reward_cost
-        ).quantize(Decimal("0.01"))
+        prize_reserve = campaign.reward_cost.quantize(Decimal("0.01"))
 
         await reserve_budget(
             db,
@@ -262,6 +307,33 @@ async def activate_campaign(
     await db.commit()
     await db.refresh(campaign)
     return campaign
+
+
+@router.post(
+    "/{campaign_id}/draw",
+    response_model=RewardCampaignDrawOut,
+)
+async def draw_lucky_campaign_winner(
+    campaign_id: uuid.UUID,
+    db: DbSession,
+    admin: CurrentAdmin,
+):
+    draw, winner_claim_id = await execute_lucky_draw(
+        db,
+        campaign_id,
+        admin.id,
+    )
+    await db.commit()
+    await db.refresh(draw)
+    return RewardCampaignDrawOut(
+        draw_id=draw.id,
+        campaign_id=draw.campaign_id,
+        eligible_entries_count=draw.eligible_entries_count,
+        winner_count=draw.winner_count,
+        selection_method=draw.selection_method,
+        executed_at=draw.executed_at,
+        winner_claim_id=winner_claim_id,
+    )
 
 
 @router.post("/{campaign_id}/deactivate", response_model=RewardCampaignOut)

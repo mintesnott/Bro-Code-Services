@@ -1,8 +1,8 @@
 import hashlib
 import secrets
-from decimal import Decimal
-from datetime import UTC, datetime, timedelta
 import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -13,8 +13,9 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
-    Cart, CartItem, Product, SavedRecipient,
     AdminNotificationOutbox,
+    Cart,
+    CartItem,
     Customer,
     Order,
     OrderAssignment,
@@ -22,67 +23,101 @@ from app.models import (
     Payment,
     PaymentMethod,
     PaymentStatus,
+    Product,
     ProductNotificationEvent,
     ProductNotificationOutbox,
     ReceivingAccount,
+    SavedRecipient,
     WalletAccount,
     WalletDeposit,
     WalletTransaction,
 )
 from app.models.admin_user import AdminUser
-from app.models.wallet import WalletTransactionType
-from app.models.telegram_link_token import TelegramLinkToken
-from app.models.rewards import (
-    CampaignType, Referral, ReferralStatus, RewardCampaign, RewardClaim,
-    RewardCampaignEventOutbox, RewardClaimStatus, RewardType,
-)
 from app.models.referral import ReferralInvite
+from app.models.rewards import (
+    CampaignType,
+    Referral,
+    ReferralStatus,
+    RewardCampaign,
+    RewardCampaignEventOutbox,
+    RewardClaim,
+    RewardClaimStatus,
+    RewardType,
+)
+from app.models.telegram_link_token import TelegramLinkToken
+from app.models.wallet import WalletTransactionType
 from app.schemas.order import (
-    ActiveOrderOut, BotInfo, BotProfile, CustomerOut, CustomerUpsert, OrderCreate, OrderCreated, OrderOut,
-    PaymentClaimIn, PaymentClaimResult, PaymentPublic, ReceivingAccountPublic,
-    CartItemAddIn, CartItemUpdateIn, CartItemOut, CartOut,
-    CartCheckoutIn, OrderItemIn,
-    SavedRecipientCreate, SavedRecipientUpdate, SavedRecipientOut,
+    ActiveOrderOut,
+    BotInfo,
+    BotProfile,
+    CartCheckoutIn,
+    CartItemAddIn,
+    CartItemOut,
+    CartItemUpdateIn,
+    CartOut,
+    CustomerOut,
+    CustomerUpsert,
+    OrderCreate,
+    OrderCreated,
+    OrderItemIn,
+    OrderOut,
+    PaymentClaimIn,
+    PaymentClaimResult,
+    PaymentPublic,
+    ReceivingAccountPublic,
+    SavedRecipientCreate,
+    SavedRecipientOut,
+    SavedRecipientUpdate,
 )
 from app.schemas.payment import OrderAdminDetail, PaymentAdminOut
-from app.schemas.wallet import (
-    WalletDepositCreateIn,
-    WalletDepositOut,
-    WalletOut,
-    WalletTransactionOut,
-)
-from app.schemas.rewards import (
-    BotCampaignClaimIn, BotCampaignClaimOut, BotCampaignOut,
-)
 from app.schemas.referral import (
     BotReferralCampaignOut,
     BotReferralInviteCreate,
     BotReferralInviteOut,
     BotReferralProgressOut,
 )
-from app.services.orders import (
-    ALLOWED_TRANSITIONS, create_order, expire_if_due, expire_stale_orders, get_customer_order, load_order,
-    lock_row, now_utc,
+from app.schemas.rewards import (
+    BotCampaignClaimIn,
+    BotCampaignClaimOut,
+    BotCampaignOut,
+    BotLuckyDrawEntryOut,
+    BotLuckyDrawOut,
 )
-from app.services.payments import submit_claim
-from app.services.wallet_deposits import create_wallet_deposit, match_wallet_deposit
-from app.services.rewards import (
-    create_customer_claim, release_order_discount, settle_order_discount,
+from app.schemas.wallet import (
+    WalletDepositCreateIn,
+    WalletDepositOut,
+    WalletOut,
+    WalletTransactionOut,
 )
-from app.services.admin_assignments import configured_admin_ids, assign_paid_order
-from app.services.inventory import commit_order_inventory
-from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
-from app.services.sms_parser import account_tail, extract_reference
+from app.services.admin_assignments import assign_paid_order, configured_admin_ids
 from app.services.cbe_receipts import (
     CBEReceiptInvalid,
     CBEReceiptUnavailable,
     extract_cbe_receipt_id_from_text,
     fetch_cbe_receipt,
 )
-
+from app.services.inventory import commit_order_inventory
 from app.services.milestones import qualify_milestone_rewards_for_completed_order
+from app.services.orders import (
+    ALLOWED_TRANSITIONS,
+    create_order,
+    expire_if_due,
+    expire_stale_orders,
+    get_customer_order,
+    load_order,
+    lock_row,
+    now_utc,
+)
+from app.services.payments import submit_claim
 from app.services.referrals import qualify_referrals_for_completed_order
-
+from app.services.rewards import (
+    create_customer_claim,
+    release_order_discount,
+    settle_order_discount,
+)
+from app.services.sms_parser import account_tail, extract_reference
+from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
+from app.services.wallet_deposits import create_wallet_deposit, match_wallet_deposit
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -417,6 +452,100 @@ async def claim_discount_campaign(
     )
 
 
+
+
+@router.get("/lucky-draws", response_model=list[BotLuckyDrawOut])
+async def list_lucky_draws(db: DbSession):
+    now = now_utc()
+    active_statuses = (
+        RewardClaimStatus.RESERVED,
+        RewardClaimStatus.APPROVED,
+        RewardClaimStatus.AWARDED,
+        RewardClaimStatus.REDEEMED,
+        RewardClaimStatus.FULFILLED,
+    )
+
+    rows = (await db.execute(
+        select(
+            RewardCampaign,
+            Product.name.label("prize_product_name"),
+            func.count(RewardClaim.id).label("entry_count"),
+        )
+        .join(Product, Product.id == RewardCampaign.reward_product_id)
+        .outerjoin(
+            RewardClaim,
+            and_(
+                RewardClaim.campaign_id == RewardCampaign.id,
+                RewardClaim.status.in_(active_statuses),
+            ),
+        )
+        .where(
+            RewardCampaign.campaign_type == CampaignType.LUCKY_DRAW,
+            RewardCampaign.reward_type == RewardType.DRAW_ENTRY,
+            RewardCampaign.is_active.is_(True),
+            RewardCampaign.starts_at <= now,
+            RewardCampaign.ends_at > now,
+            Product.is_active.is_(True),
+            Product.stock_quantity - Product.reserved_quantity >= 1,
+        )
+        .group_by(RewardCampaign.id, Product.name)
+        .order_by(RewardCampaign.ends_at.asc())
+    )).all()
+
+    result = []
+    for campaign, prize_product_name, entry_count in rows:
+        remaining = (
+            None
+            if campaign.max_claims is None
+            else max(campaign.max_claims - entry_count, 0)
+        )
+        if remaining == 0:
+            continue
+        result.append(
+            BotLuckyDrawOut(
+                id=campaign.id,
+                name=campaign.name,
+                description=campaign.description,
+                prize_product_name=prize_product_name,
+                currency=campaign.currency,
+                starts_at=campaign.starts_at,
+                ends_at=campaign.ends_at,
+                remaining_entries=remaining,
+            )
+        )
+    return result
+
+
+@router.post(
+    "/lucky-draws/{campaign_id}/enter",
+    response_model=BotLuckyDrawEntryOut,
+)
+async def enter_lucky_draw(
+    campaign_id: uuid.UUID,
+    payload: BotCampaignClaimIn,
+    db: DbSession,
+):
+    customer = await _customer(db, payload.telegram_id)
+    campaign = await db.get(RewardCampaign, campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Lucky draw not found")
+    if campaign.campaign_type != CampaignType.LUCKY_DRAW:
+        raise HTTPException(409, "This campaign is not a lucky draw")
+
+    claim, _ = await create_customer_claim(
+        db,
+        campaign_id,
+        customer.id,
+    )
+    await db.commit()
+
+    return BotLuckyDrawEntryOut(
+        entry_id=claim.id,
+        campaign_id=campaign_id,
+        status=claim.status.value,
+        entered_at=claim.claimed_at,
+        draw_at=campaign.ends_at,
+    )
 
 
 @router.get(
@@ -944,7 +1073,6 @@ async def delete_saved_recipient(
         raise HTTPException(404, "Saved recipient not found")
     await db.delete(recipient)
     await db.commit()
-    return None
 
 
 @router.post("/orders", response_model=OrderCreated, status_code=201)

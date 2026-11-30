@@ -15,8 +15,8 @@ from app.models.rewards import (
     RewardClaimStatus,
     RewardTransaction,
     RewardTransactionType,
+    RewardType,
 )
-
 
 CENT = Decimal("0.01")
 
@@ -337,11 +337,26 @@ async def create_customer_claim(
             "This reward is not directly claimable by customers.",
         )
 
-    if (
-        campaign.campaign_type == CampaignType.LUCKY_DRAW
-        and campaign.max_winners is None
-    ):
-        raise HTTPException(409, "This lucky draw has no winner limit.")
+    if campaign.campaign_type == CampaignType.LUCKY_DRAW:
+        from app.models.catalog import Product
+
+        if (
+            campaign.reward_type != RewardType.DRAW_ENTRY
+            or campaign.max_winners != 1
+            or campaign.ends_at is None
+            or campaign.reward_quantity != 1
+            or campaign.reward_product_id is None
+        ):
+            raise HTTPException(409, "This lucky draw is not correctly configured.")
+
+        prize_product = await db.scalar(
+            select(Product).where(
+                Product.id == campaign.reward_product_id,
+                Product.is_active.is_(True),
+            )
+        )
+        if prize_product is None or prize_product.available_quantity < 1:
+            raise HTTPException(409, "The lucky-draw prize is currently unavailable.")
 
     existing_claim = await db.scalar(
         select(RewardClaim).where(

@@ -27,6 +27,7 @@ from app.services.orders import (
 )
 from app.services.rewards import release_order_discount
 
+from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.referrals import qualify_referrals_for_completed_order
 
 
@@ -415,6 +416,7 @@ async def change_status(
         and previous_status != OrderStatus.COMPLETED
     ):
         await qualify_referrals_for_completed_order(db, order)
+        await qualify_milestone_rewards_for_completed_order(db, order)
 
     await db.commit()
     return await load_order(db, order.id)

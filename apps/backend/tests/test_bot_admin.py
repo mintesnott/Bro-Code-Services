@@ -1,8 +1,12 @@
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
 import pytest_asyncio
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.models import Order, OrderAssignment
+from app.models.rewards import CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus
+from app.models.wallet import WalletAccount, WalletTransaction
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
 
 
@@ -232,3 +236,90 @@ async def test_admin_endpoints_still_require_the_bot_key(client):
         json={"status": "processing"},
         params=_admin_params(),
     )).status_code == 401
+
+
+async def test_telegram_admin_completion_triggers_milestone_reward(
+    client, bot_h, device_h, catalog, db
+):
+    first = await _paid_order(client, bot_h, device_h, catalog, "MILESTONEBOT001")
+    second = await _paid_order(client, bot_h, device_h, catalog, "MILESTONEBOT002")
+
+    now = datetime.now(UTC)
+    campaign = RewardCampaign(
+        name="Telegram admin route milestone test",
+        campaign_type=CampaignType.MILESTONE,
+        reward_type="STORE_CREDIT",
+        reward_value=Decimal("25.00"),
+        reward_cost=Decimal("10.00"),
+        currency="ETB",
+        minimum_paid_orders=2,
+        max_winners=1,
+        budget_limit=Decimal("10.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=1),
+        is_active=True,
+    )
+    db.add(campaign)
+    await db.commit()
+
+    # Complete the first order through the established admin route.
+    first_assignment = await db.scalar(
+        select(OrderAssignment).join(Order).where(Order.order_number == first)
+    )
+    first_admin_id = first_assignment.assigned_admin_telegram_id
+    first_url = f"{API}/bot/admin/orders/{first}/status"
+    for status in ("processing", "completed"):
+        response = await client.post(
+            first_url,
+            json={"status": status},
+            headers=bot_h,
+            params=_admin_params(first_admin_id),
+        )
+        assert response.status_code == 200, response.text
+
+    # Complete the second order using the admin to whom it was assigned.
+    second_assignment = await db.scalar(
+        select(OrderAssignment).join(Order).where(Order.order_number == second)
+    )
+    second_admin_id = second_assignment.assigned_admin_telegram_id
+    second_url = f"{API}/bot/admin/orders/{second}/status"
+    for status in ("processing", "completed"):
+        response = await client.post(
+            second_url,
+            json={"status": status},
+            headers=bot_h,
+            params=_admin_params(second_admin_id),
+        )
+        assert response.status_code == 200, response.text
+
+    claims = list(
+        (
+            await db.scalars(
+                select(RewardClaim).where(RewardClaim.campaign_id == campaign.id)
+            )
+        ).all()
+    )
+    assert len(claims) == 1
+    assert claims[0].status == RewardClaimStatus.FULFILLED
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == claims[0].customer_id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    assert wallet is not None
+    assert wallet.balance == Decimal("25.00")
+
+    transactions = list(
+        (
+            await db.scalars(
+                select(WalletTransaction).where(
+                    WalletTransaction.source_id == claims[0].id
+                )
+            )
+        ).all()
+    )
+    assert len(transactions) == 1

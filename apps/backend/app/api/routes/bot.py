@@ -80,6 +80,7 @@ from app.services.cbe_receipts import (
     fetch_cbe_receipt,
 )
 
+from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.referrals import qualify_referrals_for_completed_order
 
 
@@ -1436,6 +1437,7 @@ async def admin_set_status(
         and previous_status != OrderStatus.COMPLETED
     ):
         await qualify_referrals_for_completed_order(db, order)
+        await qualify_milestone_rewards_for_completed_order(db, order)
 
     await db.commit()
     return await _admin_detail(db, await load_order(db, order_id))

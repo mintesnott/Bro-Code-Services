@@ -20,6 +20,7 @@ from app.models.rewards import (
     RewardType,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.reward_allocation import allocate_automatic_reward
 from app.services.reward_claims import confirm_reward_delivery
 
@@ -568,3 +569,285 @@ async def test_manual_delivery_confirmation_is_idempotent(db, catalog):
     assert delivery.delivery_notes == "Handed over by administrator."
     assert delivery_count == 1
     assert outbox_count == 1
+
+
+async def test_milestone_reward_is_issued_only_after_completed_order_threshold(db):
+    case = await _setup_case(db, max_winners=1)
+    first_order = case["order"]
+
+    # The customer's first completed order must not reach a threshold of two.
+    first_result = await qualify_milestone_rewards_for_completed_order(db, first_order)
+    assert first_result == 0
+
+    claims_before = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == case["campaign"].id
+        )
+    )
+    assert claims_before == 0
+
+    # Their second completed order reaches the milestone.
+    second_order = Order(
+        order_number=f"AL2{uuid.uuid4().hex[:10]}",
+        customer_id=case["customer"].id,
+        status=OrderStatus.COMPLETED,
+        completed_at=case["now"],
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=case["now"] + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(second_order)
+    await db.flush()
+
+    second_result = await qualify_milestone_rewards_for_completed_order(
+        db, second_order
+    )
+    assert second_result == 1
+
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["customer"].id,
+        )
+    )
+    assert claim is not None
+    assert claim.order_id == second_order.id
+    assert claim.status == RewardClaimStatus.FULFILLED
+
+    wallet_transactions = list(
+        (
+            await db.scalars(
+                select(WalletTransaction).where(WalletTransaction.source_id == claim.id)
+            )
+        ).all()
+    )
+    assert len(wallet_transactions) == 1
+
+    await db.refresh(case["campaign"])
+    assert case["campaign"].is_active is False
+    assert case["campaign"].spent_budget == Decimal("10.00")
+
+
+@pytest.mark.asyncio
+async def test_milestone_ignores_paid_orders_until_they_are_completed(db):
+    case = await _setup_case(db, max_winners=1)
+
+    paid_order = Order(
+        order_number=f"PAID{uuid.uuid4().hex[:10]}",
+        customer_id=case["customer"].id,
+        status=OrderStatus.PAID,
+        completed_at=None,
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=case["now"] + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(paid_order)
+    await db.flush()
+
+    # A PAID order does not count as the customer's second completed order.
+    result = await qualify_milestone_rewards_for_completed_order(db, case["order"])
+    assert result == 0
+
+    claim_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == case["campaign"].id
+        )
+    )
+    assert claim_count == 0
+
+    # Only after the order actually becomes COMPLETED does the threshold qualify.
+    paid_order.status = OrderStatus.COMPLETED
+    paid_order.completed_at = case["now"]
+
+    result = await qualify_milestone_rewards_for_completed_order(db, paid_order)
+    assert result == 1
+
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["customer"].id,
+        )
+    )
+    assert claim is not None
+    assert claim.order_id == paid_order.id
+
+
+@pytest.mark.asyncio
+async def test_milestone_allocates_rewards_in_first_come_first_served_order(db):
+    case = await _setup_case(db, max_winners=2)
+    now = case["now"]
+    campaign = case["campaign"]
+
+    # The fixture customer reaches the threshold first.
+    first_customer = case["customer"]
+    first_qualifying_order = Order(
+        order_number=f"FCFS1{uuid.uuid4().hex[:8]}",
+        customer_id=first_customer.id,
+        status=OrderStatus.COMPLETED,
+        completed_at=now - timedelta(minutes=40),
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=now + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(first_qualifying_order)
+
+    second_customer = Customer(full_name="FCFS Second Customer")
+    third_customer = Customer(full_name="FCFS Third Customer")
+    db.add_all([second_customer, third_customer])
+    await db.flush()
+
+    async def add_completed_order(customer_id, suffix, completed_at):
+        order = Order(
+            order_number=f"FCFS{suffix}{uuid.uuid4().hex[:8]}",
+            customer_id=customer_id,
+            status=OrderStatus.COMPLETED,
+            completed_at=completed_at,
+            subtotal_amount=Decimal("10.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("10.00"),
+            expires_at=now + timedelta(days=1),
+            currency="ETB",
+        )
+        db.add(order)
+        await db.flush()
+        return order
+
+    # Each new customer has an earlier first order and a later qualifying order.
+    await add_completed_order(second_customer.id, "2A", now - timedelta(minutes=50))
+    second_qualifying_order = await add_completed_order(
+        second_customer.id, "2B", now - timedelta(minutes=20)
+    )
+
+    await add_completed_order(third_customer.id, "3A", now - timedelta(minutes=30))
+    third_qualifying_order = await add_completed_order(
+        third_customer.id, "3B", now - timedelta(minutes=10)
+    )
+
+    await db.flush()
+
+    # Processing the latest completion must still allocate earlier qualifiers first.
+    result = await qualify_milestone_rewards_for_completed_order(
+        db, third_qualifying_order
+    )
+    assert result == 2
+
+    claims = list(
+        (
+            await db.scalars(
+                select(RewardClaim)
+                .where(RewardClaim.campaign_id == campaign.id)
+                .order_by(RewardClaim.created_at, RewardClaim.id)
+            )
+        ).all()
+    )
+
+    assert len(claims) == 2
+    assert {claim.customer_id for claim in claims} == {
+        first_customer.id,
+        second_customer.id,
+    }
+    assert {claim.order_id for claim in claims} == {
+        first_qualifying_order.id,
+        second_qualifying_order.id,
+    }
+
+    await db.refresh(campaign)
+    assert campaign.is_active is False
+
+
+@pytest.mark.asyncio
+async def test_milestone_excludes_blocked_customers(db):
+    case = await _setup_case(db, max_winners=1)
+    customer = case["customer"]
+    customer.is_blocked = True
+
+    second_order = Order(
+        order_number=f"BLK{uuid.uuid4().hex[:10]}",
+        customer_id=customer.id,
+        status=OrderStatus.COMPLETED,
+        completed_at=case["now"],
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=case["now"] + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(second_order)
+    await db.flush()
+
+    result = await qualify_milestone_rewards_for_completed_order(db, second_order)
+    assert result == 0
+
+    claim_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == case["campaign"].id
+        )
+    )
+    assert claim_count == 0
+
+    await db.refresh(case["campaign"])
+    assert case["campaign"].is_active is True
+
+
+@pytest.mark.asyncio
+async def test_milestone_respects_campaign_window_and_currency(db):
+    case = await _setup_case(db, max_winners=1)
+    campaign = case["campaign"]
+    customer = case["customer"]
+    now = case["now"]
+
+    # Move the fixture order outside the campaign window.
+    case["order"].completed_at = campaign.starts_at - timedelta(seconds=1)
+
+    # A second completed order in the campaign window but another currency
+    # must not combine with the outside-window order.
+    wrong_currency_order = Order(
+        order_number=f"CUR{uuid.uuid4().hex[:10]}",
+        customer_id=customer.id,
+        status=OrderStatus.COMPLETED,
+        completed_at=now,
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=now + timedelta(days=1),
+        currency="USD",
+    )
+    db.add(wrong_currency_order)
+    await db.flush()
+
+    result = await qualify_milestone_rewards_for_completed_order(
+        db, wrong_currency_order
+    )
+    assert result == 0
+
+    # Even a second ETB order cannot qualify because the first order is outside
+    # the campaign's start boundary.
+    valid_currency_order = Order(
+        order_number=f"WIN{uuid.uuid4().hex[:10]}",
+        customer_id=customer.id,
+        status=OrderStatus.COMPLETED,
+        completed_at=now + timedelta(minutes=1),
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=now + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(valid_currency_order)
+    await db.flush()
+
+    result = await qualify_milestone_rewards_for_completed_order(
+        db, valid_currency_order
+    )
+    assert result == 0
+
+    claim_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(RewardClaim.campaign_id == campaign.id)
+    )
+    assert claim_count == 0

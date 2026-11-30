@@ -1,10 +1,13 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select, update
 
 from app.models import Order
 from app.models.admin_assignment import OrderAssignment
+from app.models.rewards import CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus
+from app.models.wallet import WalletAccount, WalletTransaction
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer, pending_review
 
 
@@ -372,3 +375,74 @@ async def test_admin_cannot_update_order_assigned_to_another_admin(
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "Order not found"
+
+
+async def test_regular_admin_completion_triggers_milestone_reward(
+    client, bot_h, device_h, catalog, super_h, db
+):
+    await register_customer(client, bot_h)
+    first = await place_order(client, bot_h, catalog.p5.id)
+    second = await place_order(client, bot_h, catalog.p5.id)
+
+    for order, reference in ((first, "MILESTONEADMIN01"), (second, "MILESTONEADMIN02")):
+        await claim(client, bot_h, order["order_number"], reference)
+        await ingest(client, device_h, reference, "5.00")
+
+    now = datetime.now(UTC)
+    campaign = RewardCampaign(
+        name="Regular admin route milestone test",
+        campaign_type=CampaignType.MILESTONE,
+        reward_type="STORE_CREDIT",
+        reward_value=Decimal("25.00"),
+        reward_cost=Decimal("10.00"),
+        currency="ETB",
+        minimum_paid_orders=2,
+        max_winners=1,
+        budget_limit=Decimal("10.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=1),
+        is_active=True,
+    )
+    db.add(campaign)
+    await db.commit()
+
+    for order in (first, second):
+        url = f"{API}/admin/orders/{order['order_number']}/status"
+        response = await client.post(
+            url, json={"status": "processing"}, headers=super_h
+        )
+        assert response.status_code == 200, response.text
+        response = await client.post(url, json={"status": "completed"}, headers=super_h)
+        assert response.status_code == 200, response.text
+
+    claims = list(
+        (
+            await db.scalars(
+                select(RewardClaim).where(RewardClaim.campaign_id == campaign.id)
+            )
+        ).all()
+    )
+    assert len(claims) == 1
+    assert claims[0].status == RewardClaimStatus.FULFILLED
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == claims[0].customer_id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    assert wallet is not None
+    assert wallet.balance == Decimal("25.00")
+
+    transactions = list(
+        (
+            await db.scalars(
+                select(WalletTransaction).where(
+                    WalletTransaction.source_id == claims[0].id
+                )
+            )
+        ).all()
+    )
+    assert len(transactions) == 1

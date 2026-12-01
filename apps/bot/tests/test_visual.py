@@ -1,6 +1,7 @@
 import pytest
 
 from bot.keyboards import (
+    cart_kb,
     admin_kb,
     campaigns_kb,
     categories_kb,
@@ -16,6 +17,7 @@ from bot.keyboards import (
     profile_kb,
     support_kb,
 )
+from bot.texts import t
 from bot.visual import (
     EMOJI,
     EMOJI_ALTERNATIVES,
@@ -34,15 +36,14 @@ def test_main_menu_uses_registered_custom_icons_without_duplicate_unicode(lang):
 
     expected = {
         "menu:shop": "store",
+        "menu:cart": "cart",
         "menu:orders": "orders",
-        "menu:pending": "pending",
+        "menu:wallet": "welcome_wallet",
         "menu:profile": "profile",
-        "menu:support": "support",
         "menu:help": "help",
         "menu:language": "language",
         "menu:policies": "document",
         "menu:campaigns": "featured",
-        "menu:referrals": "rewards",
     }
 
     buttons = {
@@ -155,7 +156,7 @@ def test_help_links_keep_their_urls(lang):
         "reviews": "https://t.me/example_reviews",
         "logs": "https://t.me/example_logs",
     })
-    buttons = _buttons(markup)
+    buttons = [button for button in _buttons(markup) if button.url]
 
     assert [button.url for button in buttons] == [
         "https://t.me/example_channel",
@@ -172,15 +173,22 @@ def test_phase2_action_buttons_use_registered_icons_and_styles(lang):
     assert claim.style == "success"
     assert claim.text == button_text(claim.text)
 
-    order = _buttons(product_kb(lang, {
+    product_buttons = _buttons(product_kb(lang, {
         "id": 25,
         "category_id": 3,
         "available_quantity": 5,
-    }))[0]
-    assert order.callback_data == "buy:25"
-    assert order.icon_custom_emoji_id == emoji_id("store")
-    assert order.style == "primary"
-    assert order.text == button_text(order.text)
+    }))
+    add_to_cart, buy_now = product_buttons[:2]
+
+    assert add_to_cart.callback_data == "cartadd:25"
+    assert add_to_cart.icon_custom_emoji_id == emoji_id("cart")
+    assert add_to_cart.style == "success"
+    assert add_to_cart.text == button_text(add_to_cart.text)
+
+    assert buy_now.callback_data == "buy:25"
+    assert buy_now.icon_custom_emoji_id == emoji_id("store")
+    assert buy_now.style == "primary"
+    assert buy_now.text == button_text(buy_now.text)
 
     payment_buttons = _buttons(
         methods_kb(lang, "ORD-001", ["telebirr", "cbe_birr", "bank_transfer"])
@@ -397,4 +405,42 @@ def test_custom_emoji_fallback_is_html_escaped(monkeypatch):
     assert rendered == (
         '<tg-emoji emoji-id="123456789">&lt;&amp;&gt;</tg-emoji>'
     )
+
+
+def test_cart_keyboard_shows_increment_when_stock_is_available():
+    markup = cart_kb("en", [{"id": 10, "quantity": 2, "available_quantity": 5}])
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "cartinc:10" in callbacks
+    assert "cartdec:10" in callbacks
+
+
+def test_cart_keyboard_hides_increment_when_stock_is_exhausted():
+    markup = cart_kb("en", [{"id": 10, "quantity": 5, "available_quantity": 5}])
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "cartinc:10" not in callbacks
+    assert "cartdec:10" in callbacks
+
+
+def test_cart_keyboard_allows_increment_for_unlimited_stock():
+    markup = cart_kb("en", [{"id": 10, "quantity": 2, "available_quantity": None}])
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "cartinc:10" in callbacks
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+@pytest.mark.parametrize("key", ["cart_title", "cart_empty"])
+def test_cart_translations_use_real_line_breaks(lang, key):
+    rendered = t(
+        lang,
+        key,
+        items="Product × 2",
+        subtotal="100.00",
+        currency="ETB",
+    )
+
+    assert "\\n" not in rendered
+    assert "\n" in rendered
 

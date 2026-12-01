@@ -57,6 +57,7 @@ from app.schemas.order import (
     CartItemOut,
     CartItemUpdateIn,
     CartOut,
+    CartRewardPreviewIn,
     CustomerOut,
     CustomerUpsert,
     OrderCreate,
@@ -67,6 +68,7 @@ from app.schemas.order import (
     PaymentClaimResult,
     PaymentPublic,
     ReceivingAccountPublic,
+    RewardPreviewOut,
     SavedRecipientCreate,
     SavedRecipientOut,
     SavedRecipientUpdate,
@@ -92,6 +94,7 @@ from app.schemas.wallet import (
     WalletTransactionOut,
 )
 from app.services.admin_assignments import assign_paid_order, configured_admin_ids
+from app.services.catalog import category_chain_active
 from app.services.cbe_receipts import (
     CBEReceiptInvalid,
     CBEReceiptUnavailable,
@@ -102,6 +105,7 @@ from app.services.inventory import commit_order_inventory
 from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.orders import (
     ALLOWED_TRANSITIONS,
+    calculate_reward_discount,
     create_order,
     expire_if_due,
     expire_stale_orders,
@@ -818,6 +822,51 @@ async def _get_or_create_cart(db, customer: Customer) -> Cart:
     return cart
 
 
+async def _resolve_gift_recipient(
+    db,
+    customer: Customer,
+    *,
+    is_gift: bool,
+    recipient_data: dict[str, str] | None,
+    saved_recipient_id: uuid.UUID | None,
+) -> dict[str, str] | None:
+    has_data = recipient_data is not None
+    has_saved_id = saved_recipient_id is not None
+
+    if not is_gift:
+        if has_data or has_saved_id:
+            raise HTTPException(422, "Recipient details are only allowed for gift items")
+        return None
+
+    if has_data == has_saved_id:
+        raise HTTPException(422, "A gift requires exactly one recipient source")
+
+    if has_saved_id:
+        recipient = await db.scalar(
+            select(SavedRecipient).where(
+                SavedRecipient.id == saved_recipient_id,
+                SavedRecipient.customer_id == customer.id,
+            )
+        )
+        if recipient is None:
+            raise HTTPException(404, "Saved recipient not found")
+        source = recipient.recipient_data
+    else:
+        source = recipient_data
+
+    normalized = {
+        key.strip(): value.strip()
+        for key, value in (source or {}).items()
+        if isinstance(key, str)
+        and key.strip()
+        and isinstance(value, str)
+        and value.strip()
+    }
+    if not normalized:
+        raise HTTPException(422, "Gift recipient details cannot be empty")
+    return normalized
+
+
 def _cart_response(cart: Cart) -> CartOut:
     items = []
     subtotal = 0
@@ -837,8 +886,15 @@ def _cart_response(cart: Cart) -> CartOut:
             currency=product.currency,
             quantity=line.quantity,
             customer_input=line.customer_input or {},
+            is_gift=line.is_gift,
+            recipient_data=line.recipient_data,
             input_fields=product.input_fields or [],
             stock_quantity=product.stock_quantity,
+            available_quantity=(
+                None if product.stock_quantity is None else max(
+                    product.stock_quantity - (product.reserved_quantity or 0), 0
+                )
+            ),
         ))
 
     currencies = {item.currency for item in items}
@@ -877,6 +933,65 @@ async def get_cart(telegram_id: int, db: DbSession):
     return _cart_response(cart)
 
 
+@router.post("/cart/reward-preview", response_model=RewardPreviewOut)
+async def preview_cart_reward(payload: CartRewardPreviewIn, db: DbSession):
+    customer = await _customer(db, payload.telegram_id)
+    cart = await db.scalar(
+        select(Cart)
+        .options(selectinload(Cart.items).selectinload(CartItem.product))
+        .where(Cart.customer_id == customer.id)
+    )
+    if cart is None or not cart.items:
+        raise HTTPException(409, "Your cart is empty.")
+
+    products = [line.product for line in cart.items]
+    for product in products:
+        if (
+            product is None
+            or not product.is_active
+            or not await category_chain_active(db, product.category_id)
+        ):
+            raise HTTPException(
+                422, "One or more products in your cart are unavailable."
+            )
+
+    currencies = {product.currency for product in products}
+    if len(currencies) != 1:
+        raise HTTPException(
+            422, "All items in one cart must use the same currency"
+        )
+    currency = currencies.pop()
+    subtotal = sum(
+        (line.product.price * line.quantity for line in cart.items),
+        Decimal("0.00"),
+    )
+
+    try:
+        _claim, eligible_subtotal, discount = await calculate_reward_discount(
+            db, customer, payload.reward_code, currency, cart.items
+        )
+    except HTTPException as exc:
+        return RewardPreviewOut(
+            is_valid=False,
+            message=str(exc.detail),
+            subtotal_amount=subtotal,
+            eligible_subtotal_amount=Decimal("0.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=subtotal,
+            currency=currency,
+        )
+
+    return RewardPreviewOut(
+        is_valid=True,
+        message="Reward code applied. The discount will be revalidated at checkout.",
+        subtotal_amount=subtotal,
+        eligible_subtotal_amount=eligible_subtotal,
+        discount_amount=discount,
+        total_amount=subtotal - discount,
+        currency=currency,
+    )
+
+
 @router.post("/cart/items", response_model=CartOut, status_code=201)
 async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession):
     customer = await _customer(db, telegram_id)
@@ -887,6 +1002,13 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
         raise HTTPException(404, "Product not found or unavailable")
 
     customer_input = _validated_product_input(product, payload.customer_input)
+    recipient_data = await _resolve_gift_recipient(
+        db,
+        customer,
+        is_gift=payload.is_gift,
+        recipient_data=payload.recipient_data,
+        saved_recipient_id=payload.saved_recipient_id,
+    )
     cart = await _get_or_create_cart(db, customer)
 
     if any(line.product.currency != product.currency for line in cart.items if line.product):
@@ -897,6 +1019,8 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
             line for line in cart.items
             if line.product_id == product.id
             and (line.customer_input or {}) == customer_input
+            and line.is_gift == payload.is_gift
+            and (line.recipient_data or {}) == (recipient_data or {})
         ),
         None,
     )
@@ -916,6 +1040,8 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
             product_id=product.id,
             quantity=payload.quantity,
             customer_input=customer_input,
+            is_gift=payload.is_gift,
+            recipient_data=recipient_data,
         ))
 
     await db.commit()
@@ -954,6 +1080,23 @@ async def update_cart_item(
         line.customer_input = _validated_product_input(
             line.product, payload.customer_input
         )
+
+    if payload.saved_recipient_id is not None or payload.recipient_data is not None:
+        if payload.is_gift is not True:
+            raise HTTPException(422, "Set is_gift=true when changing gift recipient details")
+        line.is_gift = True
+        line.recipient_data = await _resolve_gift_recipient(
+            db,
+            customer,
+            is_gift=True,
+            recipient_data=payload.recipient_data,
+            saved_recipient_id=payload.saved_recipient_id,
+        )
+    elif payload.is_gift is False:
+        line.is_gift = False
+        line.recipient_data = None
+    elif payload.is_gift is True and not line.is_gift:
+        raise HTTPException(422, "Provide recipient_data or saved_recipient_id when enabling a gift")
 
     await db.commit()
     cart = await _get_or_create_cart(db, customer)
@@ -1080,7 +1223,25 @@ async def delete_saved_recipient(
 @router.post("/orders", response_model=OrderCreated, status_code=201)
 async def place_order(payload: OrderCreate, db: DbSession):
     customer = await _customer(db, payload.telegram_id)
-    order = await create_order(db, customer, payload)
+    resolved_items = []
+    for line in payload.items:
+        recipient_data = await _resolve_gift_recipient(
+            db,
+            customer,
+            is_gift=line.is_gift,
+            recipient_data=line.recipient_data,
+            saved_recipient_id=line.saved_recipient_id,
+        )
+        resolved_items.append(
+            line.model_copy(
+                update={
+                    "recipient_data": recipient_data,
+                    "saved_recipient_id": None,
+                }
+            )
+        )
+    resolved_payload = payload.model_copy(update={"items": resolved_items})
+    order = await create_order(db, customer, resolved_payload)
     accounts = (await db.scalars(
         select(ReceivingAccount).where(ReceivingAccount.is_active.is_(True))
     )).all()
@@ -1115,6 +1276,8 @@ async def checkout_cart(payload: CartCheckoutIn, db: DbSession):
                 product_id=line.product_id,
                 quantity=line.quantity,
                 customer_input=line.customer_input or {},
+                is_gift=line.is_gift,
+                recipient_data=line.recipient_data if line.is_gift else None,
             )
             for line in cart.items
         ],

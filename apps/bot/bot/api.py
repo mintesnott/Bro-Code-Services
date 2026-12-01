@@ -128,6 +128,82 @@ class Backend:
                   "items": [{"product_id": product_id, "quantity": 1, "customer_input": answers}]},
         )
 
+    # ---- customer cart
+    async def cart(self, telegram_id: int) -> dict:
+        return await self._request(
+            "GET", "/bot/cart", params={"telegram_id": telegram_id}
+        )
+
+    async def add_cart_item(
+        self,
+        telegram_id: int,
+        product_id: str,
+        quantity: int = 1,
+        customer_input: dict[str, str] | None = None,
+        is_gift: bool = False,
+        recipient_data: dict[str, str] | None = None,
+        saved_recipient_id: str | None = None,
+    ) -> dict:
+        payload = {
+            "product_id": product_id,
+            "quantity": quantity,
+            "customer_input": customer_input or {},
+            "is_gift": is_gift,
+        }
+        if recipient_data is not None:
+            payload["recipient_data"] = recipient_data
+        if saved_recipient_id is not None:
+            payload["saved_recipient_id"] = saved_recipient_id
+        return await self._request(
+            "POST",
+            "/bot/cart/items",
+            params={"telegram_id": telegram_id},
+            json=payload,
+        )
+
+    async def update_cart_item(
+        self,
+        telegram_id: int,
+        item_id: str,
+        quantity: int | None = None,
+        customer_input: dict[str, str] | None = None,
+        is_gift: bool | None = None,
+        recipient_data: dict[str, str] | None = None,
+        saved_recipient_id: str | None = None,
+    ) -> dict:
+        payload = {}
+        if quantity is not None:
+            payload["quantity"] = quantity
+        if customer_input is not None:
+            payload["customer_input"] = customer_input
+        if is_gift is not None:
+            payload["is_gift"] = is_gift
+        if recipient_data is not None:
+            payload["recipient_data"] = recipient_data
+        if saved_recipient_id is not None:
+            payload["saved_recipient_id"] = saved_recipient_id
+        return await self._request(
+            "PATCH",
+            f"/bot/cart/items/{item_id}",
+            params={"telegram_id": telegram_id},
+            json=payload,
+        )
+
+    async def remove_cart_item(self, telegram_id: int, item_id: str) -> dict:
+        return await self._request(
+            "DELETE",
+            f"/bot/cart/items/{item_id}",
+            params={"telegram_id": telegram_id},
+        )
+
+    async def checkout_cart(
+        self, telegram_id: int, reward_code: str | None = None
+    ) -> dict:
+        payload = {"telegram_id": telegram_id}
+        if reward_code is not None:
+            payload["reward_code"] = reward_code
+        return await self._request("POST", "/bot/cart/checkout", json=payload)
+
     async def order(self, order_number: str, telegram_id: int) -> dict:
         return await self._request("GET", f"/bot/orders/{order_number}", params={"telegram_id": telegram_id})
 

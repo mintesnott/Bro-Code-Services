@@ -3,7 +3,18 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, Numeric, String, Text, Uuid
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    Uuid,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -92,6 +103,10 @@ class OrderItem(UUIDPKMixin, Base):
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     customer_input: Mapped[dict | None] = mapped_column(JSONB)
+    is_gift: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    recipient_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     fulfillment_status: Mapped[FulfillmentStatus] = mapped_column(
         Enum(FulfillmentStatus, native_enum=False, length=20),
         default=FulfillmentStatus.PENDING,

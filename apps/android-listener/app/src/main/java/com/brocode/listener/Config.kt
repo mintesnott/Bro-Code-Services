@@ -13,7 +13,7 @@ object Config {
     // With `adb reverse tcp:8000 tcp:8000` the phone reaches the laptop backend at 127.0.0.1.
     // In production use your https:// address (and remove the cleartext exception in
     // res/xml/network_security_config.xml).
-    const val DEFAULT_SERVER_URL = "http://10.42.41.30:8000"
+    const val DEFAULT_SERVER_URL = "http://172.28.207.30:8000"
 
     // Keep in sync with SMS_ALLOWED_SENDERS in the backend .env.
     // REMOVE the two test phone numbers when testing is finished.

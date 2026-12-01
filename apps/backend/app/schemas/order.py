@@ -31,6 +31,23 @@ class OrderItemIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
     customer_input: dict[str, str] = Field(default_factory=dict)
+    is_gift: bool = False
+    recipient_data: dict[str, str] | None = None
+    saved_recipient_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_gift_recipient(self):
+        has_data = self.recipient_data is not None
+        has_saved_id = self.saved_recipient_id is not None
+        if has_data and not self.recipient_data:
+            raise ValueError("recipient_data cannot be empty")
+        if self.is_gift and has_data == has_saved_id:
+            raise ValueError(
+                "A gift requires either recipient_data or saved_recipient_id"
+            )
+        if not self.is_gift and (has_data or has_saved_id):
+            raise ValueError("Recipient details are only allowed for gift items")
+        return self
 
 
 class OrderCreate(BaseModel):
@@ -49,6 +66,8 @@ class OrderItemOut(BaseModel):
     unit_price: Decimal
     quantity: int
     customer_input: dict | None
+    is_gift: bool
+    recipient_snapshot: dict | None
     fulfillment_status: FulfillmentStatus
 
 
@@ -89,20 +108,66 @@ class CartCheckoutIn(BaseModel):
     reward_code: str | None = Field(default=None, min_length=1, max_length=128)
 
 
+class CartRewardPreviewIn(BaseModel):
+    telegram_id: int
+    reward_code: str = Field(min_length=1, max_length=128)
+
+
+class RewardPreviewOut(BaseModel):
+    is_valid: bool
+    message: str | None = None
+    subtotal_amount: Decimal
+    eligible_subtotal_amount: Decimal
+    discount_amount: Decimal
+    total_amount: Decimal
+    currency: str
+    provisional: bool = True
+
+
 class CartItemAddIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
     customer_input: dict[str, str] = Field(default_factory=dict)
+    is_gift: bool = False
+    recipient_data: dict[str, str] | None = None
+    saved_recipient_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _validate_gift_recipient(self):
+        has_data = self.recipient_data is not None
+        has_saved_id = self.saved_recipient_id is not None
+        if has_data and not self.recipient_data:
+            raise ValueError("recipient_data cannot be empty")
+        if self.is_gift and has_data == has_saved_id:
+            raise ValueError(
+                "A gift requires either recipient_data or saved_recipient_id"
+            )
+        if not self.is_gift and (has_data or has_saved_id):
+            raise ValueError("Recipient details are only allowed for gift items")
+        return self
 
 
 class CartItemUpdateIn(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=20)
     customer_input: dict[str, str] | None = None
+    is_gift: bool | None = None
+    recipient_data: dict[str, str] | None = None
+    saved_recipient_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _requires_an_update(self):
-        if self.quantity is None and self.customer_input is None:
-            raise ValueError("Provide quantity or customer_input to update")
+        if all(value is None for value in (
+            self.quantity,
+            self.customer_input,
+            self.is_gift,
+            self.recipient_data,
+            self.saved_recipient_id,
+        )):
+            raise ValueError("Provide at least one cart item field to update")
+        if self.recipient_data is not None and not self.recipient_data:
+            raise ValueError("recipient_data cannot be empty")
+        if self.recipient_data is not None and self.saved_recipient_id is not None:
+            raise ValueError("Provide recipient_data or saved_recipient_id, not both")
         return self
 
 
@@ -114,8 +179,11 @@ class CartItemOut(BaseModel):
     currency: str
     quantity: int
     customer_input: dict[str, str]
+    is_gift: bool
+    recipient_data: dict[str, str] | None
     input_fields: list[dict]
     stock_quantity: int | None
+    available_quantity: int | None
 
 
 class CartOut(BaseModel):

@@ -233,3 +233,102 @@ async def test_empty_eligible_products_means_all_products(
     assert Decimal(order["subtotal_amount"]) == Decimal("15.00")
     assert Decimal(order["discount_amount"]) == Decimal("7.50")
     assert Decimal(order["total_amount"]) == Decimal("7.50")
+
+
+@pytest.mark.asyncio
+async def test_cart_reward_preview_calculates_discount_without_mutating_claim(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7101)
+    code = await _create_discount_claim(db, 7101, code="PREVIEW-VALID")
+
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 7101},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 2,
+            "customer_input": {"phone_number": "0911000001"},
+        },
+    )
+    assert added.status_code == 201, added.text
+
+    response = await client.post(
+        f"{API}/bot/cart/reward-preview",
+        headers=bot_h,
+        json={"telegram_id": 7101, "reward_code": code},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is True
+    assert result["provisional"] is True
+    assert Decimal(result["subtotal_amount"]) == Decimal("10.00")
+    assert Decimal(result["eligible_subtotal_amount"]) == Decimal("10.00")
+    assert Decimal(result["discount_amount"]) == Decimal("5.00")
+    assert Decimal(result["total_amount"]) == Decimal("5.00")
+
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.code_hash == hashlib.sha256(code.encode()).hexdigest()
+        )
+    )
+    assert claim is not None
+    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.order_id is None
+    assert claim.reserved_cost == Decimal("100.00")
+
+
+@pytest.mark.asyncio
+async def test_cart_reward_preview_does_not_disclose_claim_ownership(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7101)
+    await register_customer(client, bot_h, 7102)
+    owned_code = await _create_discount_claim(
+        db, 7101, code="PREVIEW-OTHER-CUSTOMER"
+    )
+
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 7102},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 1,
+            "customer_input": {"phone_number": "0911000002"},
+        },
+    )
+    assert added.status_code == 201, added.text
+
+    unknown = await client.post(
+        f"{API}/bot/cart/reward-preview",
+        headers=bot_h,
+        json={"telegram_id": 7102, "reward_code": "UNKNOWN-PREVIEW-CODE"},
+    )
+    another_customer = await client.post(
+        f"{API}/bot/cart/reward-preview",
+        headers=bot_h,
+        json={"telegram_id": 7102, "reward_code": owned_code},
+    )
+
+    assert unknown.status_code == another_customer.status_code == 200
+    assert unknown.json()["is_valid"] is False
+    assert another_customer.json()["is_valid"] is False
+    assert unknown.json()["message"] == another_customer.json()["message"]
+    assert Decimal(another_customer.json()["discount_amount"]) == Decimal("0.00")
+    assert Decimal(another_customer.json()["total_amount"]) == Decimal("5.00")
+
+
+@pytest.mark.asyncio
+async def test_cart_reward_preview_rejects_empty_cart(client, bot_h):
+    await register_customer(client, bot_h, 7101)
+
+    response = await client.post(
+        f"{API}/bot/cart/reward-preview",
+        headers=bot_h,
+        json={"telegram_id": 7101, "reward_code": "ANY-CODE"},
+    )
+
+    assert response.status_code == 409

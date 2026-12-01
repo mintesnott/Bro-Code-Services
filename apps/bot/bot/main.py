@@ -4,12 +4,13 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, MenuButtonCommands
 
+from bot.admin_handlers import router as admin_router
 from bot.api import Backend
 from bot.config import get_settings
-from bot.admin_handlers import router as admin_router
 from bot.handlers import router
 from bot.notifier import notify_loop
 from bot.store import Store
@@ -19,33 +20,31 @@ log = logging.getLogger("bot")
 COMMANDS = {
     "en": [
         ("start", "Start the bot"),
-        ("menu", "Main menu"),
-        ("shop", "Browse the shop"),
-        ("orders", "My orders"),
-        ("pending", "Pending orders"),
-        ("profile", "My profile"),
-        ("support", "Contact support"),
-        ("policies", "View policies"),
-        ("campaigns", "Discount campaigns"),
-        ("referrals", "Referral rewards"),
+        ("menu", "Open the main menu"),
+        ("shop", "Browse products"),
+        ("cart", "View your cart"),
+        ("orders", "View your orders"),
+        ("wallet", "Wallet (coming soon)"),
+        ("profile", "View your profile"),
+        ("help", "Help and support"),
         ("language", "Change language"),
-        ("help", "Help"),
+        ("policies", "View policies"),
+        ("campaigns", "Campaigns and referrals"),
         ("cancel", "Cancel current action"),
     ],
     "am": [
         ("start", "ቦቱን ጀምር"),
         ("menu", "ዋና ምናሌ"),
-        ("shop", "ሱቅ ይመልከቱ"),
-        ("orders", "ትዕዛዞቼ"),
-        ("pending", "በመጠባበቅ ላይ ያሉ ትዕዛዞች"),
-        ("profile", "የእኔ መገለጫ"),
-        ("support", "ድጋፍ ያግኙ"),
-        ("policies", "ፖሊሲዎች"),
-        ("campaigns", "የቅናሽ ዘመቻዎች"),
-        ("referrals", "የሪፈራል ሽልማቶች"),
-        ("language", "ቋንቋ ቀይር"),
-        ("help", "እገዛ"),
-        ("cancel", "ያለውን ተግባር ሰርዝ"),
+        ("shop", "ምርቶችን ይመልከቱ"),
+        ("cart", "የግዢ ጋሪዎን ይመልከቱ"),
+        ("orders", "ትዕዛዞቼን ይመልከቱ"),
+        ("wallet", "ዋሌት (በቅርቡ)"),
+        ("profile", "መገለጫዬ"),
+        ("help", "እገዛ እና ድጋፍ"),
+        ("language", "ቋንቋ ይቀይሩ"),
+        ("policies", "ፖሊሲዎችን ይመልከቱ"),
+        ("campaigns", "ዘመቻዎች እና ሪፈራሎች"),
+        ("cancel", "አሁን ያለውን ተግባር ይሰርዙ"),
     ],
 }
 DESCRIPTION = {
@@ -71,7 +70,7 @@ async def configure_profile(bot: Bot) -> None:
             await bot.set_my_short_description(SHORT_DESCRIPTION[lang], language_code=lang)
         await bot.set_my_description(DESCRIPTION["en"])
         await bot.set_my_short_description(SHORT_DESCRIPTION["en"])
-    except Exception as exc:
+    except TelegramAPIError as exc:
         log.warning("Could not update the bot profile: %s", type(exc).__name__)
 
 

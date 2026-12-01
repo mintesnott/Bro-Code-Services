@@ -1,8 +1,17 @@
 import string
 
 from bot.texts import (
-    LANGS, MENU_LABELS, METHODS, TEXTS, category_icon, instruction_text, money, order_items_text,
-    progress_line, status_label, t,
+    LANGS,
+    MENU_LABELS,
+    METHODS,
+    TEXTS,
+    category_icon,
+    instruction_text,
+    money,
+    order_items_text,
+    progress_line,
+    status_label,
+    t,
 )
 from bot.visual import emoji_id
 
@@ -175,8 +184,8 @@ def test_help_support_and_policies_explain_campaign_and_referral_rules():
     en = TEXTS["en"]
     am = TEXTS["am"]
 
-    assert "Discount Campaigns" in en["help"]
-    assert "Referral Campaigns" in en["help"]
+    assert "discount campaigns" in en["help"]
+    assert "referral campaigns" in en["help"]
     assert "register through your campaign invite link" in en["help"]
     assert "Registration alone does not qualify" in en["help"]
     assert "Airtime or data purchases count only if" in en["help"]

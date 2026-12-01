@@ -1,19 +1,32 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from datetime import UTC, datetime, timedelta, timezone
 
 from sqlalchemy import select, update
 
 from app.models import Order
 from app.models.admin_assignment import OrderAssignment
-from app.models.rewards import CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus
+from app.models.rewards import (
+    CampaignType,
+    RewardCampaign,
+    RewardClaim,
+    RewardClaimStatus,
+)
 from app.models.wallet import WalletAccount, WalletTransaction
-from tests.helpers import API, claim, get_order, ingest, place_order, register_customer, pending_review
+from tests.helpers import (
+    API,
+    claim,
+    get_order,
+    ingest,
+    pending_review,
+    place_order,
+    register_customer,
+)
 
 
 async def _expire(db, order_number: str):
     await db.execute(update(Order).where(Order.order_number == order_number)
-                     .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
+                     .values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
     await db.commit()
 
 
@@ -223,7 +236,7 @@ async def test_duplicate_product_lines_reserve_their_combined_quantity(client, b
 
 async def test_admin_cannot_reduce_stock_below_reserved_quantity(client, bot_h, super_h, db, catalog):
     await register_customer(client, bot_h)
-    order = await place_order(client, bot_h, catalog.p5.id, quantity=5)
+    await place_order(client, bot_h, catalog.p5.id, quantity=5)
 
     r = await client.patch(
         f"{API}/admin/products/{catalog.p5.id}",
@@ -446,3 +459,35 @@ async def test_regular_admin_completion_triggers_milestone_reward(
         ).all()
     )
     assert len(transactions) == 1
+
+
+
+async def test_direct_order_preserves_gift_recipient_snapshot(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(catalog.p5.id),
+                "quantity": 1,
+                "customer_input": {"phone_number": "0911000001"},
+                "is_gift": True,
+                "recipient_data": {
+                    "phone_number": "0911222001",
+                    "full_name": "Gift Recipient",
+                },
+            }],
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    item = response.json()["items"][0]
+    assert item["is_gift"] is True
+    assert item["recipient_snapshot"] == {
+        "phone_number": "0911222001",
+        "full_name": "Gift Recipient",
+    }
+    assert item["customer_input"] == {"phone_number": "0911000001"}

@@ -3,7 +3,8 @@ from __future__ import annotations
 import logging
 import math
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote
 
@@ -12,16 +13,30 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message, ReplyKeyboardRemove, User
+from aiogram.types import (
+    BufferedInputFile,
+    CallbackQuery,
+    FSInputFile,
+    Message,
+    User,
+)
 
-from bot import admin_notify, keyboards as kb, logs
+from bot import admin_notify, logs
+from bot import keyboards as kb
 from bot.api import Backend, BackendError
 from bot.catalog_image import render_catalog_image
 from bot.config import Settings
 from bot.events import state_key
 from bot.store import Store
 from bot.texts import (
-    MENU_LABELS, esc, instruction_text, money, order_items_text, progress_line, status_label, t,
+    MENU_LABELS,
+    esc,
+    instruction_text,
+    money,
+    order_items_text,
+    progress_line,
+    status_label,
+    t,
 )
 from bot.visual import custom_emoji, format_product_name, visual_key_for_name
 
@@ -98,7 +113,7 @@ def _methods(accounts: list[dict]) -> list[str]:
 def _minutes_left(expires_at: str | None, fallback: int) -> int:
     try:
         expires = datetime.fromisoformat(expires_at)  # type: ignore[arg-type]
-        seconds = (expires - datetime.now(timezone.utc)).total_seconds()
+        seconds = (expires - datetime.now(UTC)).total_seconds()
         return max(1, math.ceil(seconds / 60))
     except (TypeError, ValueError):
         return fallback
@@ -223,6 +238,24 @@ async def cmd_shop(message: Message, state: FSMContext, store: Store, backend: B
     await show_shop(message, await _lang(store, message.from_user.id), backend)
 
 
+@router.message(Command("cart"))
+async def cmd_cart(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_cart(message, lang, backend, message.from_user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+
+
+@router.message(Command("wallet"))
+async def cmd_wallet(message: Message, state: FSMContext, store: Store) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "wallet_coming_soon"))
+
+
 @router.message(Command("orders"))
 async def cmd_orders(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
     await state.clear()
@@ -308,6 +341,15 @@ async def btn_pending(message: Message, state: FSMContext, store: Store, backend
     await show_pending(message, await _lang(store, message.from_user.id), backend, message.from_user.id)
 
 
+@router.message(F.text.in_(MENU_LABELS["wallet"]))
+async def btn_wallet(message: Message, state: FSMContext, store: Store) -> None:
+    await state.clear()
+    await message.answer(
+        t(await _lang(store, message.from_user.id), "wallet_coming_soon"),
+        parse_mode="HTML",
+    )
+
+
 @router.message(F.text.in_(MENU_LABELS["profile"]))
 async def btn_profile(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
     await state.clear()
@@ -324,6 +366,17 @@ async def btn_support(message: Message, state: FSMContext, store: Store, backend
 async def btn_shop(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
     await state.clear()
     await show_shop(message, await _lang(store, message.from_user.id), backend)
+
+
+@router.message(F.text.in_(MENU_LABELS["cart"]))
+async def btn_cart(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+    await state.clear()
+    lang = await _lang(store, message.from_user.id)
+    try:
+        await _ensure_customer(backend, message.from_user)
+        await show_cart(message, lang, backend, message.from_user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
 
 
 @router.message(F.text.in_(MENU_LABELS["orders"]))
@@ -359,10 +412,18 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await _home(call, lang)
     elif target == "shop":
         await show_shop(call, lang, backend)
+    elif target == "cart":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_cart(call, lang, backend, call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
     elif target == "orders":
         await show_orders(call, lang, backend, call.from_user.id)
     elif target == "pending":
         await show_pending(call, lang, backend, call.from_user.id)
+    elif target == "wallet":
+        await _send(call, t(lang, "wallet_coming_soon"))
     elif target == "profile":
         await show_profile(call, lang, backend, call.from_user)
     elif target == "support":
@@ -387,6 +448,119 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_help(call, lang, settings)
     else:
         await call.answer()
+
+
+@router.callback_query(F.data == "cartview")
+async def cart_view_callback(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    try:
+        await _ensure_customer(backend, call.from_user)
+        await show_cart(call, lang, backend, call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+
+
+@router.callback_query(F.data.startswith("cartinc:") | F.data.startswith("cartdec:"))
+async def cart_quantity_callback(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    action, item_id = call.data.split(":", 1)
+
+    try:
+        await _ensure_customer(backend, call.from_user)
+        cart = await backend.cart(call.from_user.id)
+        item = next(
+            (entry for entry in cart.get("items", []) if str(entry["id"]) == item_id),
+            None,
+        )
+        if item is None:
+            await _send(call, t(lang, "cart_item_missing"), kb.cart_kb(lang, cart.get("items", [])))
+            return
+
+        quantity = int(item["quantity"])
+        new_quantity = quantity + 1 if action == "cartinc" else quantity - 1
+        if new_quantity < 1 or new_quantity > 20:
+            await show_cart(call, lang, backend, call.from_user.id)
+            return
+
+        await backend.update_cart_item(
+            call.from_user.id,
+            item_id,
+            quantity=new_quantity,
+        )
+        await show_cart(call, lang, backend, call.from_user.id)
+    except BackendError as exc:
+        if exc.status == 409:
+            await _send(call, t(lang, "cart_stock_changed"), kb.cart_kb(lang, []))
+        else:
+            await _error(call, lang, exc)
+
+
+@router.callback_query(F.data.startswith("cartdel:"))
+async def cart_remove_callback(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    item_id = call.data.split(":", 1)[1]
+    try:
+        await _ensure_customer(backend, call.from_user)
+        await backend.remove_cart_item(call.from_user.id, item_id)
+        await show_cart(call, lang, backend, call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+
+
+@router.callback_query(F.data == "cartcheckout")
+async def cart_checkout_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+    settings: Settings,
+    bot: Bot,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    try:
+        await _ensure_customer(backend, call.from_user)
+        order = await backend.checkout_cart(call.from_user.id)
+    except BackendError as exc:
+        if exc.status == 409:
+            await _send(
+                call,
+                t(lang, "cart_checkout_unavailable"),
+                kb.cart_kb(lang, []),
+            )
+        else:
+            await _error(call, lang, exc)
+        return
+
+    await state.clear()
+    await store.watch(
+        order["order_number"],
+        call.from_user.id,
+        state_key(order["status"], None),
+    )
+    await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
+
+    methods = _methods(order["payment_accounts"])
+    if not methods:
+        await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
+        return
+
+    await _send(
+        call,
+        t(lang, "order_created", order=order["order_number"]),
+        kb.methods_kb(lang, order["order_number"], methods),
+    )
 
 
 @router.callback_query(F.data.startswith("refinvite:"))
@@ -590,6 +764,50 @@ async def show_policies(target: Message | CallbackQuery, lang: str) -> None:
     await _send(target, t(lang, "policies"), kb.back_menu_kb(lang))
 
 
+async def show_cart(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    telegram_id: int,
+) -> None:
+    try:
+        cart = await backend.cart(telegram_id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+
+    items = cart.get("items") or []
+    if not items:
+        await _send(target, t(lang, "cart_empty"), kb.cart_kb(lang, []))
+        return
+
+    lines = []
+    for item in items:
+        quantity = int(item["quantity"])
+        unit_price = Decimal(str(item["unit_price"]))
+        currency = esc(item.get("currency") or cart.get("currency") or "")
+        line_total = unit_price * quantity
+        lines.append(
+            f"• <b>{esc(item['product_name'])}</b>\n"
+            f"  {quantity} × {money(unit_price)} {currency} "
+            f"= <b>{money(line_total)} {currency}</b>"
+        )
+
+    subtotal = money(cart.get("subtotal_amount", 0))
+    currency = esc(cart.get("currency") or "")
+    if not currency:
+        currency = "—"
+
+    message = t(
+        lang,
+        "cart_title",
+        items="\n\n".join(lines),
+        subtotal=subtotal,
+        currency=currency,
+    )
+    await _send(target, message, kb.cart_kb(lang, items))
+
+
 # ------------------------------------------------------------------ browsing
 async def show_shop(target: Message | CallbackQuery, lang: str, backend: Backend) -> None:
     try:
@@ -766,14 +984,20 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
         name=format_product_name(data["product_name"]),
         price=money(data["price"]), details=details,
     )
-    await _send(target, text, kb.confirm_kb(lang))
+    await _send(
+        target,
+        text,
+        kb.confirm_kb(lang, add_to_cart=data.get("purchase_mode") == "cart"),
+    )
 
 
-@router.callback_query(F.data.startswith("buy:"))
+@router.callback_query(F.data.startswith("buy:") | F.data.startswith("cartadd:"))
 async def buy(call: CallbackQuery, state: FSMContext, store: Store, backend: Backend) -> None:
     lang = await _lang(store, call.from_user.id)
+    purchase_mode = "cart" if call.data.startswith("cartadd:") else "buy_now"
+    product_id = call.data.split(":", 1)[1]
     try:
-        product = await backend.product(call.data[4:])
+        product = await backend.product(product_id)
     except BackendError as exc:
         await _error(call, lang, exc)
         return
@@ -784,7 +1008,7 @@ async def buy(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
     await state.clear()
     await state.update_data(
         product_id=product["id"], product_name=product["name"], price=str(product["price"]),
-        fields=fields, answers={}, index=0,
+        fields=fields, answers={}, index=0, purchase_mode=purchase_mode,
     )
     if fields:
         await state.set_state(Flow.field)
@@ -830,7 +1054,26 @@ async def confirm(
         return
     try:
         await _ensure_customer(backend, call.from_user)
-        order = await backend.create_order(call.from_user.id, data["product_id"], data.get("answers", {}))
+        if data.get("purchase_mode") == "cart":
+            await backend.add_cart_item(
+                call.from_user.id,
+                data["product_id"],
+                1,
+                data.get("answers", {}),
+            )
+            await state.clear()
+            await _send(
+                call,
+                t(lang, "cart_item_added", name=esc(data["product_name"])),
+                kb.cart_added_kb(lang),
+            )
+            return
+
+        order = await backend.create_order(
+            call.from_user.id,
+            data["product_id"],
+            data.get("answers", {}),
+        )
     except BackendError as exc:
         if exc.status == 409:
             await state.clear()

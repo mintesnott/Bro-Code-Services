@@ -266,3 +266,244 @@ async def test_cart_update_stock_limit_counts_other_recipient_lines(
 
     assert updated.status_code == 409
     assert "available" in updated.json()["detail"].lower()
+
+
+
+async def test_gift_cart_merges_only_for_the_same_recipient(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+
+    async def add_gift(phone, quantity):
+        return await client.post(
+            f"{API}/bot/cart/items",
+            params={"telegram_id": 1001},
+            headers=bot_h,
+            json={
+                "product_id": str(catalog.p5.id),
+                "quantity": quantity,
+                "customer_input": {"phone_number": "0911000001"},
+                "is_gift": True,
+                "recipient_data": {"phone_number": phone},
+            },
+        )
+
+    first = await add_gift("0911222001", 2)
+    assert first.status_code == 201, first.text
+
+    same_recipient = await add_gift("0911222001", 3)
+    assert same_recipient.status_code == 201, same_recipient.text
+
+    other_recipient = await add_gift("0911222002", 1)
+    assert other_recipient.status_code == 201, other_recipient.text
+
+    items = other_recipient.json()["items"]
+    assert len(items) == 2
+    assert sorted(item["quantity"] for item in items) == [1, 5]
+    assert {
+        item["recipient_data"]["phone_number"] for item in items
+    } == {"0911222001", "0911222002"}
+
+
+async def test_cart_gift_recipient_can_be_updated_or_cleared(client, bot_h, catalog):
+    await register_customer(client, bot_h)
+
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "customer_input": {"phone_number": "0911000001"},
+            "is_gift": True,
+            "recipient_data": {"phone_number": "0911222001"},
+        },
+    )
+    assert added.status_code == 201, added.text
+    item_id = added.json()["items"][0]["id"]
+
+    changed = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "is_gift": True,
+            "recipient_data": {"phone_number": "0911222002"},
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    item = changed.json()["items"][0]
+    assert item["is_gift"] is True
+    assert item["recipient_data"] == {"phone_number": "0911222002"}
+
+    regular = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"is_gift": False},
+    )
+    assert regular.status_code == 200, regular.text
+    item = regular.json()["items"][0]
+    assert item["is_gift"] is False
+    assert item["recipient_data"] is None
+
+
+async def test_cart_checkout_preserves_gift_recipient_snapshot(
+    client, bot_h, catalog
+):
+    await register_customer(client, bot_h)
+
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "customer_input": {"phone_number": "0911000001"},
+            "is_gift": True,
+            "recipient_data": {
+                "phone_number": "0911222001",
+                "full_name": "Gift Recipient",
+            },
+        },
+    )
+    assert added.status_code == 201, added.text
+
+    checkout = await client.post(
+        f"{API}/bot/cart/checkout",
+        headers=bot_h,
+        json={"telegram_id": 1001},
+    )
+    assert checkout.status_code == 201, checkout.text
+
+    item = checkout.json()["items"][0]
+    assert item["is_gift"] is True
+    assert item["recipient_snapshot"] == {
+        "phone_number": "0911222001",
+        "full_name": "Gift Recipient",
+    }
+    assert item["customer_input"] == {"phone_number": "0911000001"}
+
+
+
+async def test_saved_gift_recipient_is_snapshotted_and_customer_scoped(
+    client, bot_h, catalog
+):
+    await register_customer(client, bot_h, 1001)
+    await register_customer(client, bot_h, 2002)
+
+    saved = await client.post(
+        f"{API}/bot/saved-recipients",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "label": "Family",
+            "recipient_data": {
+                "phone_number": "0911222001",
+                "full_name": "Original Recipient",
+            },
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    recipient_id = saved.json()["id"]
+
+    unauthorized = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 2002},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 1,
+            "customer_input": {"phone_number": "0911000002"},
+            "is_gift": True,
+            "saved_recipient_id": recipient_id,
+        },
+    )
+    assert unauthorized.status_code == 404
+
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 1,
+            "customer_input": {"phone_number": "0911000001"},
+            "is_gift": True,
+            "saved_recipient_id": recipient_id,
+        },
+    )
+    assert added.status_code == 201, added.text
+
+    original_snapshot = {
+        "phone_number": "0911222001",
+        "full_name": "Original Recipient",
+    }
+    assert added.json()["items"][0]["recipient_data"] == original_snapshot
+
+    updated = await client.patch(
+        f"{API}/bot/saved-recipients/{recipient_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "recipient_data": {
+                "phone_number": "0911222999",
+                "full_name": "Updated Recipient",
+            },
+        },
+    )
+    assert updated.status_code == 200, updated.text
+
+    cart = await client.get(
+        f"{API}/bot/cart",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+    )
+    assert cart.status_code == 200
+    assert cart.json()["items"][0]["recipient_data"] == original_snapshot
+
+    checkout = await client.post(
+        f"{API}/bot/cart/checkout",
+        headers=bot_h,
+        json={"telegram_id": 1001},
+    )
+    assert checkout.status_code == 201, checkout.text
+    assert checkout.json()["items"][0]["recipient_snapshot"] == original_snapshot
+
+    deleted = await client.delete(
+        f"{API}/bot/saved-recipients/{recipient_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+    )
+    assert deleted.status_code == 204
+
+    order = await client.get(
+        f"{API}/bot/orders/{checkout.json()['order_number']}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+    )
+    assert order.status_code == 200, order.text
+    assert order.json()["items"][0]["recipient_snapshot"] == original_snapshot
+
+async def test_cart_cannot_increase_quantity_beyond_exact_stock(
+    client, bot_h, catalog, db
+):
+    await register_customer(client, bot_h)
+
+    catalog.p5.stock_quantity = 5
+    await db.commit()
+
+    added = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", quantity=5
+    )
+    assert added.status_code == 201, added.text
+
+    item_id = added.json()["items"][0]["id"]
+    updated = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"quantity": 6},
+    )
+
+    assert updated.status_code == 409
+    assert "available" in updated.json()["detail"].lower()
+

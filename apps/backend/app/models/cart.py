@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import ForeignKey, Integer, String, Uuid
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -49,6 +49,10 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
         nullable=False,
         default=dict,
     )
+    is_gift: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    recipient_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     cart = relationship("Cart", back_populates="items")
     product = relationship("Product")

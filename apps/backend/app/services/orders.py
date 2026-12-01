@@ -1,8 +1,8 @@
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -11,10 +11,20 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.models import (
-    Customer, Order, OrderItem, OrderStatus, Product, Payment, PaymentStatus,
+    Customer,
+    Order,
+    OrderItem,
+    OrderStatus,
+    Payment,
+    PaymentStatus,
+    Product,
 )
 from app.models.rewards import (
-    CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus, RewardType,
+    CampaignType,
+    RewardCampaign,
+    RewardClaim,
+    RewardClaimStatus,
+    RewardType,
 )
 from app.schemas.order import OrderCreate
 from app.services.catalog import category_chain_active
@@ -35,7 +45,7 @@ ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
 
 
 def now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def lock_row(db: AsyncSession, model, row_id: uuid.UUID):
@@ -124,6 +134,151 @@ async def get_customer_order(db: AsyncSession, order_number: str, telegram_id: i
     return order
 
 
+async def calculate_reward_discount(
+    db: AsyncSession,
+    customer: Customer,
+    raw_code: str,
+    currency: str,
+    items: list,
+    *,
+    lock: bool = False,
+) -> tuple[RewardClaim, Decimal, Decimal]:
+    """Validate a discount claim and calculate its discount without mutating it.
+
+    Cart preview calls this without locks. Checkout calls it with locks and
+    attaches the returned claim to the newly-created order afterward.
+    """
+    if not raw_code.strip():
+        raise HTTPException(422, "Reward code cannot be blank.")
+
+    code_hash = hashlib.sha256(raw_code.strip().encode("utf-8")).hexdigest()
+
+    # Read the claim first to identify its campaign. When locking, preserve
+    # the established campaign-then-claim lock order.
+    claim_preview = await db.scalar(
+        select(RewardClaim).where(RewardClaim.code_hash == code_hash)
+    )
+    if claim_preview is None:
+        raise HTTPException(422, "Invalid or unavailable reward code.")
+
+    campaign_query = select(RewardCampaign).where(
+        RewardCampaign.id == claim_preview.campaign_id
+    )
+    if lock:
+        campaign_query = campaign_query.with_for_update()
+
+    campaign = await db.scalar(
+        campaign_query.execution_options(populate_existing=True)
+    )
+    if campaign is None:
+        raise HTTPException(422, "Invalid or unavailable reward code.")
+
+    claim_query = select(RewardClaim).where(
+        RewardClaim.id == claim_preview.id,
+        RewardClaim.code_hash == code_hash,
+    )
+    if lock:
+        claim_query = claim_query.with_for_update()
+
+    reward_claim = await db.scalar(
+        claim_query.execution_options(populate_existing=True)
+    )
+
+    now = now_utc()
+    if (
+        reward_claim is None
+        or reward_claim.customer_id != customer.id
+        or reward_claim.status not in (
+            RewardClaimStatus.RESERVED,
+            RewardClaimStatus.APPROVED,
+        )
+        or reward_claim.order_id is not None
+        or (
+            reward_claim.expires_at is not None
+            and reward_claim.expires_at <= now
+        )
+        or campaign.campaign_type != CampaignType.DISCOUNT
+        or campaign.reward_type not in (
+            RewardType.PERCENTAGE,
+            RewardType.FIXED_AMOUNT,
+        )
+        or not campaign.is_active
+        or campaign.starts_at > now
+        or (campaign.ends_at is not None and campaign.ends_at <= now)
+    ):
+        raise HTTPException(422, "Invalid or unavailable reward code.")
+
+    if campaign.currency != currency:
+        raise HTTPException(
+            422,
+            "This reward code cannot be used with the currency of this order.",
+        )
+
+    eligible_product_ids = set(campaign.eligible_product_ids)
+    eligible_subtotal = sum(
+        (
+            (
+                item.unit_price
+                if hasattr(item, "unit_price")
+                else item.product.price
+            ) * item.quantity
+            for item in items
+            if not eligible_product_ids or item.product_id in eligible_product_ids
+        ),
+        Decimal("0.00"),
+    )
+
+    if eligible_subtotal <= 0:
+        raise HTTPException(
+            422, "This reward does not apply to any products in your order."
+        )
+
+    if (
+        campaign.minimum_purchase_amount is not None
+        and eligible_subtotal < campaign.minimum_purchase_amount
+    ):
+        raise HTTPException(
+            422,
+            f"This reward requires a minimum purchase of "
+            f"{campaign.minimum_purchase_amount} {campaign.currency}.",
+        )
+
+    if campaign.minimum_paid_orders > 0:
+        paid_order_count = await db.scalar(
+            select(func.count(func.distinct(Order.id)))
+            .join(Payment, Payment.order_id == Order.id)
+            .where(
+                Order.customer_id == customer.id,
+                Payment.status == PaymentStatus.VERIFIED,
+            )
+        )
+        if paid_order_count < campaign.minimum_paid_orders:
+            raise HTTPException(
+                422,
+                "You do not yet meet the previous-purchase requirement for this reward.",
+            )
+
+    if campaign.reward_type == RewardType.PERCENTAGE:
+        discount = (
+            eligible_subtotal * campaign.reward_value / Decimal(100)
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        if campaign.max_discount_amount is not None:
+            discount = min(discount, campaign.max_discount_amount)
+    else:
+        discount = min(campaign.reward_value, eligible_subtotal)
+
+    discount = min(discount, eligible_subtotal)
+
+    if discount <= 0 or reward_claim.reserved_cost < discount:
+        raise HTTPException(
+            409,
+            "The reward reservation cannot cover this discount.",
+        )
+
+    return reward_claim, eligible_subtotal, discount
+
+
 async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreate) -> Order:
     ids = {line.product_id for line in payload.items}
     products = {
@@ -139,7 +294,7 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
     }
 
     items: list[OrderItem] = []
-    total = Decimal("0")
+    total = Decimal(0)
     currency: str | None = None
 
     for line in payload.items:
@@ -164,12 +319,33 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
             if value:
                 customer_input[field["key"]] = value
 
+        if line.is_gift:
+            recipient = line.recipient_data or {}
+            normalized_recipient = {
+                key.strip(): value.strip()
+                for key, value in recipient.items()
+                if isinstance(key, str)
+                and key.strip()
+                and isinstance(value, str)
+                and value.strip()
+            }
+            if not normalized_recipient:
+                raise HTTPException(422, "Gift recipient details cannot be empty")
+        else:
+            if line.recipient_data is not None:
+                raise HTTPException(
+                    422, "Recipient details are only allowed for gift items"
+                )
+            normalized_recipient = None
+
         items.append(OrderItem(
             product_id=product.id,
             product_name=product.name,   # snapshots: later catalog edits can't change this order
             unit_price=product.price,
             quantity=line.quantity,
             customer_input=customer_input or None,
+            is_gift=line.is_gift,
+            recipient_snapshot=normalized_recipient,
         ))
         total += product.price * line.quantity
 
@@ -178,126 +354,16 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
     reward_claim = None
 
     if payload.reward_code is not None:
-        raw_code = payload.reward_code.strip()
-        if not raw_code:
-            raise HTTPException(422, "Reward code cannot be blank.")
-
-        code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
-
-        # Read the claim to identify its campaign. Lock order: campaign, then claim.
-        claim_preview = await db.scalar(
-            select(RewardClaim).where(RewardClaim.code_hash == code_hash)
+        reward_claim, _eligible_subtotal, discount = (
+            await calculate_reward_discount(
+                db,
+                customer,
+                payload.reward_code,
+                currency,
+                items,
+                lock=True,
+            )
         )
-        if claim_preview is None:
-            raise HTTPException(422, "Invalid or unavailable reward code.")
-
-        campaign = await db.scalar(
-            select(RewardCampaign)
-            .where(RewardCampaign.id == claim_preview.campaign_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if campaign is None:
-            raise HTTPException(422, "Invalid or unavailable reward code.")
-
-        reward_claim = await db.scalar(
-            select(RewardClaim)
-            .where(
-                RewardClaim.id == claim_preview.id,
-                RewardClaim.code_hash == code_hash,
-            )
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-
-        now = now_utc()
-
-        if (
-            reward_claim is None
-            or reward_claim.customer_id != customer.id
-            or reward_claim.status not in (
-                RewardClaimStatus.RESERVED,
-                RewardClaimStatus.APPROVED,
-            )
-            or reward_claim.order_id is not None
-            or (
-                reward_claim.expires_at is not None
-                and reward_claim.expires_at <= now
-            )
-            or campaign.campaign_type != CampaignType.DISCOUNT
-            or campaign.reward_type not in (
-                RewardType.PERCENTAGE,
-                RewardType.FIXED_AMOUNT,
-            )
-            or not campaign.is_active
-            or campaign.starts_at > now
-            or (campaign.ends_at is not None and campaign.ends_at <= now)
-        ):
-            raise HTTPException(422, "Invalid or unavailable reward code.")
-
-        if campaign.currency != currency:
-            raise HTTPException(
-                422,
-                "This reward code cannot be used with the currency of this order.",
-            )
-
-        eligible_product_ids = set(campaign.eligible_product_ids)
-        eligible_subtotal = sum(
-            (
-                item.unit_price * item.quantity
-                for item in items
-                if not eligible_product_ids or item.product_id in eligible_product_ids
-            ),
-            Decimal("0.00"),
-        )
-
-        if eligible_subtotal <= 0:
-            raise HTTPException(
-                422, "This reward does not apply to any products in your order."
-            )
-
-        if (
-            campaign.minimum_purchase_amount is not None
-            and eligible_subtotal < campaign.minimum_purchase_amount
-        ):
-            raise HTTPException(
-                422,
-                f"This reward requires a minimum purchase of "
-                f"{campaign.minimum_purchase_amount} {campaign.currency}.",
-            )
-
-        if campaign.minimum_paid_orders > 0:
-            paid_order_count = await db.scalar(
-                select(func.count(func.distinct(Order.id)))
-                .join(Payment, Payment.order_id == Order.id)
-                .where(
-                    Order.customer_id == customer.id,
-                    Payment.status == PaymentStatus.VERIFIED,
-                )
-            )
-            if paid_order_count < campaign.minimum_paid_orders:
-                raise HTTPException(
-                    422,
-                    "You do not yet meet the previous-purchase requirement for this reward.",
-                )
-
-        if campaign.reward_type == RewardType.PERCENTAGE:
-            discount = (
-                eligible_subtotal * campaign.reward_value / Decimal("100")
-            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-            if campaign.max_discount_amount is not None:
-                discount = min(discount, campaign.max_discount_amount)
-        else:
-            discount = min(campaign.reward_value, eligible_subtotal)
-
-        discount = min(discount, eligible_subtotal)
-
-        if discount <= 0 or reward_claim.reserved_cost < discount:
-            raise HTTPException(
-                409,
-                "The reward reservation cannot cover this discount.",
-            )
 
     final_total = subtotal - discount
 

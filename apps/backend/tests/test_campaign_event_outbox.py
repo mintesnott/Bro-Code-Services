@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -9,7 +10,6 @@ from app.models.rewards import (
     RewardType,
 )
 from app.services.orders import now_utc
-
 from tests.helpers import API
 
 
@@ -174,3 +174,78 @@ async def test_campaign_event_outbox_failure_retries_with_backoff(
     [retried_item] = retry.json()
     assert retried_item["attempts"] == 2
     assert retried_item["lease_token"] != item["lease_token"]
+
+
+async def test_concurrent_campaign_event_claim_is_unique(
+    client, db, bot_h
+):
+    campaign, outbox = await _create_campaign_event(db)
+    barrier = asyncio.Barrier(2)
+
+    async def worker():
+        await barrier.wait()
+        return await _claim(client, bot_h)
+
+    responses = await asyncio.gather(worker(), worker())
+
+    assert all(response.status_code == 200 for response in responses)
+
+    payloads = [response.json() for response in responses]
+    claimed = [item for payload in payloads for item in payload]
+
+    assert sorted(len(payload) for payload in payloads) == [0, 1]
+    assert len(claimed) == 1
+    assert claimed[0]["outbox_id"] == str(outbox.id)
+    assert claimed[0]["campaign"]["id"] == str(campaign.id)
+    assert claimed[0]["attempts"] == 1
+    assert claimed[0]["lease_token"]
+
+    await db.refresh(outbox)
+    assert outbox.status == "pending"
+    assert outbox.attempts == 1
+    assert str(outbox.lease_token) == claimed[0]["lease_token"]
+    assert outbox.locked_until is not None
+
+
+async def test_concurrent_workers_reclaim_expired_campaign_event_once(
+    client, db, bot_h
+):
+    _, outbox = await _create_campaign_event(db)
+
+    first_response = await _claim(client, bot_h)
+    assert first_response.status_code == 200
+    [first_item] = first_response.json()
+
+    await db.refresh(outbox)
+    outbox.locked_until = now_utc() - timedelta(seconds=1)
+    await db.commit()
+
+    barrier = asyncio.Barrier(2)
+
+    async def worker():
+        await barrier.wait()
+        return await _claim(client, bot_h)
+
+    responses = await asyncio.gather(worker(), worker())
+
+    assert all(response.status_code == 200 for response in responses)
+    payloads = [response.json() for response in responses]
+    reclaimed = [item for payload in payloads for item in payload]
+
+    assert sorted(len(payload) for payload in payloads) == [0, 1]
+    assert len(reclaimed) == 1
+    assert reclaimed[0]["outbox_id"] == str(outbox.id)
+    assert reclaimed[0]["attempts"] == 2
+    assert reclaimed[0]["lease_token"] != first_item["lease_token"]
+
+    await db.refresh(outbox)
+    assert outbox.attempts == 2
+    assert str(outbox.lease_token) == reclaimed[0]["lease_token"]
+    assert outbox.locked_until > now_utc()
+
+    stale_ack = await client.post(
+        f"{API}/bot/admin/campaign-events/outbox/{outbox.id}/sent",
+        headers=bot_h,
+        json={"lease_token": first_item["lease_token"]},
+    )
+    assert stale_ack.status_code == 409

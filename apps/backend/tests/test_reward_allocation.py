@@ -3,6 +3,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
 from app.models import AdminUser, Customer
 from app.models.order import Order, OrderStatus
 from app.models.rewards import (
@@ -20,8 +23,6 @@ from app.models.wallet import WalletAccount, WalletTransaction
 from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.reward_allocation import allocate_automatic_reward
 from app.services.reward_claims import confirm_reward_delivery
-from fastapi import HTTPException
-from sqlalchemy import func, select
 
 
 async def _setup_case(
@@ -856,3 +857,92 @@ async def test_milestone_respects_campaign_window_and_currency(db):
         select(func.count(RewardClaim.id)).where(RewardClaim.campaign_id == campaign.id)
     )
     assert claim_count == 0
+
+
+
+@pytest.mark.asyncio
+async def test_concurrent_milestone_completions_issue_one_reward_per_customer(
+    db, session_factory
+):
+    import asyncio
+
+    case = await _setup_case(db, max_winners=1)
+    customer_id = case["customer"].id
+    campaign_id = case["campaign"].id
+    now = case["now"]
+
+    orders = [
+        Order(
+            order_number=f"MILESTONE{uuid.uuid4().hex[:10]}",
+            customer_id=customer_id,
+            status=OrderStatus.PAID,
+            completed_at=None,
+            subtotal_amount=Decimal("10.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=Decimal("10.00"),
+            expires_at=now + timedelta(days=1),
+            currency="ETB",
+        )
+        for _ in range(2)
+    ]
+    db.add_all(orders)
+    await db.commit()
+
+    order_ids = [order.id for order in orders]
+    barrier = asyncio.Barrier(2)
+
+    async def complete_order(order_id):
+        async with session_factory() as session:
+            order = await session.get(Order, order_id)
+            assert order is not None
+
+            order.status = OrderStatus.COMPLETED
+            order.completed_at = datetime.now(UTC)
+            await session.flush()
+            await barrier.wait()
+
+            try:
+                issued = await qualify_milestone_rewards_for_completed_order(
+                    session, order
+                )
+                await session.commit()
+                return issued
+            except Exception:
+                await session.rollback()
+                raise
+
+    results = await asyncio.gather(
+        *(complete_order(order_id) for order_id in order_ids)
+    )
+
+    assert sum(results) == 1
+
+    claims = list(
+        (
+            await db.scalars(
+                select(RewardClaim).where(
+                    RewardClaim.campaign_id == campaign_id,
+                    RewardClaim.customer_id == customer_id,
+                )
+            )
+        ).all()
+    )
+    assert len(claims) == 1
+    assert claims[0].order_id in order_ids
+    assert claims[0].status == RewardClaimStatus.FULFILLED
+
+    wallet_transactions = list(
+        (
+            await db.scalars(
+                select(WalletTransaction).where(
+                    WalletTransaction.source_id == claims[0].id
+                )
+            )
+        ).all()
+    )
+    assert len(wallet_transactions) == 1
+
+    await db.refresh(case["campaign"])
+    assert case["campaign"].spent_budget == Decimal("10.00")
+    assert case["campaign"].reserved_budget == Decimal("0.00")
+    assert case["campaign"].is_active is False

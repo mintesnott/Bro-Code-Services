@@ -7,29 +7,41 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
-from app.models.order import FulfillmentStatus, OrderItem
 from app.models import (
-    AdminUser, Customer, Order, OrderAssignment, OrderStatus, Payment,
+    AdminUser,
+    Customer,
+    Order,
+    OrderAssignment,
+    OrderStatus,
+    Payment,
     PaymentStatus,
 )
+from app.models.order import FulfillmentStatus, OrderItem
 from app.models.wallet import WalletTransactionType
+from app.schemas.order import CustomerOut, OrderItemOut, OrderOut
+from app.schemas.payment import (
+    AdminIdentityOut,
+    LatestPaymentOut,
+    OrderAdminDetail,
+    OrderAdminListOut,
+    OrderAdminPageOut,
+    PaymentAdminOut,
+)
+from app.services.milestones import qualify_milestone_rewards_for_completed_order
+from app.services.orders import (
+    ALLOWED_TRANSITIONS,
+    expire_if_due,
+    expire_stale_orders,
+    load_order,
+    lock_row,
+    now_utc,
+)
+from app.services.referrals import qualify_referrals_for_completed_order
+from app.services.rewards import release_order_discount
 from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
-from app.schemas.order import CustomerOut, OrderItemOut, OrderOut
-from app.schemas.payment import (
-    AdminIdentityOut, LatestPaymentOut, OrderAdminDetail,
-    OrderAdminListOut, OrderAdminPageOut, PaymentAdminOut,
-)
-from app.services.orders import (
-    ALLOWED_TRANSITIONS, expire_if_due, expire_stale_orders, load_order, lock_row, now_utc,
-)
-from app.services.rewards import release_order_discount
-
-from app.services.milestones import qualify_milestone_rewards_for_completed_order
-from app.services.referrals import qualify_referrals_for_completed_order
-
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 

@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -281,3 +282,88 @@ async def test_draw_rejects_campaign_that_was_never_activated(db, catalog):
 
     assert exc.value.status_code == 409
     assert "never activated" in exc.value.detail
+
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lucky_draw_finalization_executes_exactly_once(
+    db, session_factory, catalog, monkeypatch
+):
+    from sqlalchemy import func
+
+    admin, campaign = await _create_lucky_draw(db, catalog)
+
+    customers = [
+        Customer(full_name="Concurrent Draw Customer One"),
+        Customer(full_name="Concurrent Draw Customer Two"),
+    ]
+    db.add_all(customers)
+    await db.flush()
+
+    for customer in customers:
+        await create_customer_claim(db, campaign.id, customer.id)
+
+    campaign.ends_at = datetime.now(UTC) - timedelta(minutes=1)
+    await db.commit()
+
+    monkeypatch.setattr(
+        "app.services.lucky_draws.secrets.choice",
+        lambda entries: entries[0],
+    )
+
+    barrier = asyncio.Barrier(2)
+
+    async def finalize():
+        async with session_factory() as session:
+            await barrier.wait()
+            try:
+                draw, winner_claim_id = await execute_lucky_draw(
+                    session,
+                    campaign.id,
+                    admin.id,
+                )
+                await session.commit()
+                return ("success", draw.id, winner_claim_id)
+            except HTTPException as exc:
+                await session.rollback()
+                return ("conflict", exc.status_code)
+
+    results = await asyncio.gather(finalize(), finalize())
+
+    successes = [result for result in results if result[0] == "success"]
+    conflicts = [result for result in results if result[0] == "conflict"]
+
+    assert len(successes) == 1
+    assert len(conflicts) == 1
+    assert conflicts[0][1] == 409
+
+    draw_count = await db.scalar(
+        select(func.count(RewardCampaignDraw.id)).where(
+            RewardCampaignDraw.campaign_id == campaign.id
+        )
+    )
+    winner_count = await db.scalar(
+        select(func.count(RewardCampaignDrawWinner.id)).where(
+            RewardCampaignDrawWinner.draw_id == successes[0][1]
+        )
+    )
+    delivery_count = await db.scalar(
+        select(func.count(RewardDelivery.id)).where(
+            RewardDelivery.claim_id == successes[0][2]
+        )
+    )
+    transaction_count = await db.scalar(
+        select(func.count(RewardTransaction.id)).where(
+            RewardTransaction.campaign_id == campaign.id
+        )
+    )
+
+    await db.refresh(campaign)
+
+    assert draw_count == 1
+    assert winner_count == 1
+    assert delivery_count == 1
+    assert transaction_count == 2
+    assert campaign.is_active is False
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("10.00")

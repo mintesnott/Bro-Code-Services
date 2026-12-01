@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramAPIError
 from aiogram.methods import SendMessage
+
 from bot.admin_notify import (
     deliver_campaign_event_outbox,
     deliver_outbox,

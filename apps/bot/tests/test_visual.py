@@ -12,8 +12,8 @@ from bot.keyboards import (
     methods_kb,
     order_actions_kb,
     pay_kb,
-    profile_kb,
     product_kb,
+    profile_kb,
     support_kb,
 )
 from bot.visual import (
@@ -74,7 +74,7 @@ def test_confirm_and_cancel_buttons_have_correct_styles(lang):
 
 
 def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
-    assert len(EMOJI) == 77
+    assert len(EMOJI) == 78
     assert len(EMOJI_ALTERNATIVES) == 4
 
     for name, (custom_id, fallback) in EMOJI.items():

@@ -49,6 +49,13 @@ class Flow(StatesGroup):
     proof = State()          # waiting for the customer's SMS / transaction number
     bank_account = State()   # CBE bank transfer without a number: last 4 digits
     bank_name = State()      # CBE bank transfer without a number: name on the account
+    recipient_label = State()
+    recipient_phone = State()
+    recipient_telegram = State()
+    recipient_safaricom = State()
+    gift_phone = State()
+    gift_telegram = State()
+    gift_safaricom = State()
 
 
 # ------------------------------------------------------------------ helpers
@@ -426,6 +433,12 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await _send(call, t(lang, "wallet_coming_soon"))
     elif target == "profile":
         await show_profile(call, lang, backend, call.from_user)
+    elif target == "recipients":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_recipients(call, lang, backend, call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
     elif target == "support":
         await show_support(call, lang, backend, settings)
     elif target == "policies":
@@ -728,9 +741,13 @@ async def show_pending(target: Message | CallbackQuery, lang: str, backend: Back
         orders = []
     waiting = [o for o in orders if o["status"] in ("pending_payment", "payment_submitted")]
     if not waiting:
-        await _send(target, t(lang, "pending_empty"), kb.back_menu_kb(lang))
+        await _send(target, t(lang, "pending_empty"), kb.back_orders_kb(lang))
         return
-    await _send(target, t(lang, "pending_title"), kb.orders_kb(lang, waiting))
+    await _send(
+        target,
+        t(lang, "pending_title"),
+        kb.orders_kb(lang, waiting, pending_view=True),
+    )
 
 
 async def show_profile(target: Message | CallbackQuery, lang: str, backend: Backend, user: User) -> None:
@@ -748,6 +765,294 @@ async def show_profile(target: Message | CallbackQuery, lang: str, backend: Back
         total=profile["orders_total"], language=t(lang, "language_name"),
     )
     await _send(target, text, kb.profile_kb(lang))
+
+
+async def show_recipients(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    telegram_id: int,
+) -> None:
+    try:
+        recipients = await backend.saved_recipients(telegram_id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+
+    if not recipients:
+        await _send(
+            target,
+            t(lang, "recipients_empty"),
+            kb.recipients_kb(lang, []),
+        )
+        return
+
+    lines = [
+        f"• <b>{esc(item['label'])}</b>"
+        for item in recipients
+    ]
+    await _send(
+        target,
+        t(lang, "recipients_title", items="\n".join(lines)),
+        kb.recipients_kb(lang, recipients),
+    )
+
+
+async def show_recipient(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    telegram_id: int,
+    recipient_id: str,
+) -> None:
+    try:
+        recipients = await backend.saved_recipients(telegram_id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+
+    recipient = next(
+        (item for item in recipients if str(item["id"]) == recipient_id),
+        None,
+    )
+    if recipient is None:
+        await _send(target, t(lang, "recipients_not_found"), kb.recipients_kb(lang, recipients))
+        return
+
+    details = "\n".join(
+        f"• <b>{esc(key)}</b>: {esc(value)}"
+        for key, value in recipient.get("recipient_data", {}).items()
+    )
+    await _send(
+        target,
+        t(
+            lang,
+            "recipient_detail",
+            label=esc(recipient["label"]),
+            details=details,
+        ),
+        kb.recipient_detail_kb(lang, recipient_id),
+    )
+
+
+@router.callback_query(F.data == "recipient:add")
+async def recipient_add_start(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await state.clear()
+    await state.set_state(Flow.recipient_label)
+    await state.update_data(recipient_mode="create")
+    await _send(call, t(lang, "recipient_label_prompt"))
+
+
+@router.callback_query(F.data.startswith("recipient:view:"))
+async def recipient_view(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    recipient_id = call.data.split(":", 2)[2]
+    await show_recipient(call, lang, backend, call.from_user.id, recipient_id)
+
+
+@router.callback_query(F.data.startswith("recipient:edit:"))
+async def recipient_edit_start(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    recipient_id = call.data.split(":", 2)[2]
+    try:
+        recipients = await backend.saved_recipients(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    if not any(str(item["id"]) == recipient_id for item in recipients):
+        await _send(call, t(lang, "recipients_not_found"), kb.recipients_kb(lang, recipients))
+        return
+
+    await state.clear()
+    await state.set_state(Flow.recipient_label)
+    await state.update_data(
+        recipient_mode="edit",
+        recipient_id=recipient_id,
+    )
+    await _send(call, t(lang, "recipient_label_prompt"))
+
+
+@router.callback_query(F.data.startswith("recipient:delete:"))
+async def recipient_delete_prompt(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    recipient_id = call.data.split(":", 2)[2]
+    try:
+        recipients = await backend.saved_recipients(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    recipient = next(
+        (item for item in recipients if str(item["id"]) == recipient_id),
+        None,
+    )
+    if recipient is None:
+        await _send(call, t(lang, "recipients_not_found"), kb.recipients_kb(lang, recipients))
+        return
+
+    await _send(
+        call,
+        t(lang, "recipient_delete_confirm", label=esc(recipient["label"])),
+        kb.recipient_delete_kb(lang, recipient_id),
+    )
+
+
+@router.callback_query(F.data.startswith("recipient:confirm_delete:"))
+async def recipient_delete_confirm(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    recipient_id = call.data.split(":", 2)[2]
+    try:
+        await backend.delete_saved_recipient(call.from_user.id, recipient_id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    await _send(call, t(lang, "recipient_deleted"))
+    await show_recipients(call, lang, backend, call.from_user.id)
+
+
+@router.callback_query(F.data == "recipient:cancel")
+async def recipient_cancel(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    await state.clear()
+    lang = await _lang(store, call.from_user.id)
+    await show_recipients(call, lang, backend, call.from_user.id)
+
+
+@router.message(Flow.recipient_label, F.text)
+async def recipient_got_label(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    label = (message.text or "").strip()
+    if not label or len(label) > 80:
+        await message.answer(t(lang, "recipient_invalid"))
+        return
+
+    await state.update_data(recipient_label=label)
+    await state.set_state(Flow.recipient_phone)
+    await message.answer(t(lang, "recipient_phone_prompt"))
+
+
+@router.message(Flow.recipient_phone, F.text)
+async def recipient_got_phone(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    if not _valid_ethiopian_phone(value, "phone_number"):
+        await message.answer(t(lang, "recipient_phone_invalid"))
+        return
+
+    await state.update_data(phone_number=value)
+    await state.set_state(Flow.recipient_telegram)
+    await message.answer(t(lang, "recipient_telegram_prompt"), reply_markup=kb.purchase_back_kb(lang))
+
+
+@router.message(Flow.recipient_telegram, F.text)
+async def recipient_got_telegram(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    username = value.removeprefix("@") if value != "-" else ""
+
+    if username and not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        await message.answer(t(lang, "recipient_telegram_invalid"))
+        return
+
+    await state.update_data(telegram_username=username)
+    await state.set_state(Flow.recipient_safaricom)
+    await message.answer(t(lang, "recipient_safaricom_prompt"), reply_markup=kb.purchase_back_kb(lang))
+
+
+@router.message(Flow.recipient_safaricom, F.text)
+async def recipient_got_safaricom(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    if value != "-" and not _valid_ethiopian_phone(
+        value, "safaricom_phone_number"
+    ):
+        await message.answer(t(lang, "recipient_phone_invalid"))
+        return
+
+    data = await state.get_data()
+    details = {"phone_number": data["phone_number"]}
+
+    if data.get("telegram_username"):
+        details["telegram_username"] = data["telegram_username"]
+
+    if value != "-":
+        details["safaricom_phone_number"] = value
+
+    try:
+        if data.get("recipient_mode") == "edit":
+            await backend.update_saved_recipient(
+                message.from_user.id,
+                data["recipient_id"],
+                label=data["recipient_label"],
+                recipient_data=details,
+            )
+        else:
+            await backend.create_saved_recipient(
+                message.from_user.id,
+                data["recipient_label"],
+                details,
+            )
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    await state.clear()
+    await message.answer(t(lang, "recipient_saved"))
+    await show_recipients(message, lang, backend, message.from_user.id)
+
+
+@router.message(Flow.recipient_label)
+@router.message(Flow.recipient_phone)
+@router.message(Flow.recipient_telegram)
+@router.message(Flow.recipient_safaricom)
+async def recipient_form_non_text(message: Message, store: Store) -> None:
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "recipient_invalid"))
 
 
 async def show_support(target: Message | CallbackQuery, lang: str, backend: Backend, settings: Settings) -> None:
@@ -787,11 +1092,21 @@ async def show_cart(
         unit_price = Decimal(str(item["unit_price"]))
         currency = esc(item.get("currency") or cart.get("currency") or "")
         line_total = unit_price * quantity
-        lines.append(
+        details = (
             f"• <b>{esc(item['product_name'])}</b>\n"
             f"  {quantity} × {money(unit_price)} {currency} "
             f"= <b>{money(line_total)} {currency}</b>"
         )
+
+        if item.get("is_gift"):
+            details += f"\n  🎁 <b>{esc(t(lang, 'btn_gift_product'))}</b>"
+            for key, value in (item.get("recipient_data") or {}).items():
+                details += f"\n  • {esc(key)}: {esc(str(value))}"
+
+        for key, value in (item.get("customer_input") or {}).items():
+            details += f"\n  📝 {esc(key)}: {esc(str(value))}"
+
+        lines.append(details)
 
     subtotal = money(cart.get("subtotal_amount", 0))
     currency = esc(cart.get("currency") or "")
@@ -943,14 +1258,18 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
     await _send(call, text, kb.category_kb(lang, detail))
 
 
-@router.callback_query(F.data.startswith("prod:"))
-async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> None:
-    lang = await _lang(store, call.from_user.id)
+async def _show_product_card(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    product_id: str,
+) -> None:
     try:
-        product = await backend.product(call.data[5:])
+        product = await backend.product(product_id)
     except BackendError as exc:
-        await _error(call, lang, exc)
+        await _error(target, lang, exc)
         return
+
     text = _tidy(t(
         lang, "product_card",
         icon=custom_emoji(visual_key_for_name(product["name"], default="products")),
@@ -962,59 +1281,381 @@ async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> N
             else t(lang, "stock_unavailable")
         ),
     ))
-    await _send(call, text, kb.product_kb(lang, product))
+    await _send(target, text, kb.product_kb(lang, product))
+
+
+@router.callback_query(F.data.startswith("prod:"))
+async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await _show_product_card(call, lang, backend, call.data[5:])
 
 
 # ------------------------------------------------------------------ ordering
 async def _ask_field(target: Message | CallbackQuery, lang: str, field: dict) -> None:
     key = "ask_field" if field.get("required", True) else "ask_field_optional"
-    await _send(target, t(lang, key, label=esc(field.get("label") or field["key"])))
+    await _send(
+        target,
+        t(lang, key, label=esc(field.get("label") or field["key"])),
+        kb.purchase_back_kb(lang),
+    )
 
 
 async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang: str) -> None:
+    await state.update_data(purchase_stage="confirmation")
     data = await state.get_data()
-    details = "".join(
+    details = ""
+
+    if data.get("is_gift"):
+        details += f"\n🎁 <b>{esc(t(lang, 'btn_gift_product'))}</b>"
+        if data.get("gift_recipient_label"):
+            details += f"\n👤 {esc(data['gift_recipient_label'])}"
+        for key, value in data.get("gift_display_data", {}).items():
+            details += f"\n• {esc(key)}: {esc(value)}"
+
+    details += "".join(
         f"\n📝 {esc(f.get('label') or f['key'])}: {esc(data['answers'][f['key']])}"
         for f in data["fields"]
         if f["key"] in data["answers"]
     )
+
     text = t(
         lang, "confirm_order",
         icon=custom_emoji(visual_key_for_name(data["product_name"], default="products")),
         name=format_product_name(data["product_name"]),
         price=money(data["price"]), details=details,
     )
-    await _send(
-        target,
-        text,
-        kb.confirm_kb(lang, add_to_cart=data.get("purchase_mode") == "cart"),
+    await _send(target, text, kb.purchase_method_kb(lang))
+
+
+async def _start_product_fields(
+    target: Message | CallbackQuery,
+    state: FSMContext,
+    lang: str,
+) -> None:
+    data = await state.get_data()
+    fields = data.get("fields", [])
+    answers = dict(data.get("answers", {}))
+    for field in fields:
+        key = str(field.get("key", ""))
+        kind = _input_kind(key)
+        if (
+            kind in {"phone_number", "safaricom_phone_number"}
+            and key in answers
+            and not _valid_ethiopian_phone(str(answers[key]), kind)
+        ):
+            answers.pop(key, None)
+
+    await state.update_data(answers=answers)
+    index = next(
+        (i for i, field in enumerate(fields) if field["key"] not in answers),
+        len(fields),
     )
+    await state.update_data(index=index)
+
+    if index < len(fields):
+        await state.update_data(purchase_stage="product_fields")
+        await state.set_state(Flow.field)
+        await _ask_field(target, lang, fields[index])
+    else:
+        await state.set_state(None)
+        await _show_confirm(target, state, lang)
 
 
-@router.callback_query(F.data.startswith("buy:") | F.data.startswith("cartadd:"))
-async def buy(call: CallbackQuery, state: FSMContext, store: Store, backend: Backend) -> None:
+@router.callback_query(F.data == "purchase:back")
+async def purchase_back(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
     lang = await _lang(store, call.from_user.id)
-    purchase_mode = "cart" if call.data.startswith("cartadd:") else "buy_now"
-    product_id = call.data.split(":", 1)[1]
+    data = await state.get_data()
+    current = await state.get_state()
+
+    async def show_recipient_choices() -> None:
+        try:
+            recipients = await backend.saved_recipients(call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
+            return
+        await state.update_data(purchase_stage="recipient_selection")
+        await state.set_state(None)
+        await _send(
+            call,
+            t(lang, "recipients_title", items=""),
+            kb.gift_recipient_kb(lang, recipients),
+        )
+
+    # Move backwards through the manually entered recipient details.
+    recipient_steps = {
+        Flow.gift_telegram.state: (
+            Flow.gift_phone,
+            "recipient_phone_prompt",
+        ),
+        Flow.gift_safaricom.state: (
+            Flow.gift_telegram,
+            "recipient_telegram_prompt",
+        ),
+    }
+    if data.get("purchase_stage") == "recipient_selection":
+        await state.set_state(None)
+        await _show_product_card(call, lang, backend, str(data["product_id"]))
+        return
+
+    if current == Flow.gift_phone.state:
+        await show_recipient_choices()
+        return
+
+    if current in recipient_steps:
+        previous_state, prompt_key = recipient_steps[current]
+        await state.set_state(previous_state)
+        await _send(call, t(lang, prompt_key), kb.purchase_back_kb(lang))
+        return
+
+    fields = data.get("fields", [])
+    answers = dict(data.get("answers", {}))
+
+    if current == Flow.field.state:
+        # The current field has not been answered yet. Reopen the previous one.
+        index = int(data.get("index", 0))
+        if index > 0:
+            previous_index = index - 1
+            previous_key = fields[previous_index]["key"]
+            answers.pop(previous_key, None)
+            await state.update_data(answers=answers, index=previous_index)
+            await state.set_state(Flow.field)
+            await _ask_field(call, lang, fields[previous_index])
+            return
+
+        # First product question: return to recipient selection for gifts,
+        # otherwise return to the product card.
+        if data.get("is_gift"):
+            await show_recipient_choices()
+        else:
+            await state.set_state(None)
+            await _show_product_card(call, lang, backend, str(data["product_id"]))
+        return
+
+    # Confirmation screen: reopen the last product field for editing.
+    if fields:
+        previous_index = len(fields) - 1
+        previous_key = fields[previous_index]["key"]
+        answers.pop(previous_key, None)
+        await state.update_data(answers=answers, index=previous_index)
+        await state.set_state(Flow.field)
+        await _ask_field(call, lang, fields[previous_index])
+        return
+
+    # No product fields to edit. A gift can still change its recipient.
+    if data.get("is_gift") and data.get("recipient_data"):
+        await show_recipient_choices()
+    elif data.get("product_id"):
+        await state.set_state(None)
+        await _show_product_card(call, lang, backend, str(data["product_id"]))
+    else:
+        await state.clear()
+        await _send(call, t(lang, "session_expired"), kb.back_menu_kb(lang))
+
+
+@router.callback_query(F.data.startswith("purchase:me:") | F.data.startswith("purchase:gift:"))
+async def purchase_start(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    method, product_id = call.data.split(":", 2)[1:]
+
     try:
         product = await backend.product(product_id)
     except BackendError as exc:
         await _error(call, lang, exc)
         return
+
     if int(product.get("available_quantity", 0)) <= 0:
         await _send(call, t(lang, "stock_unavailable"), kb.back_menu_kb(lang))
         return
-    fields = product.get("input_fields") or []
+
     await state.clear()
+    fields = product.get("input_fields") or []
     await state.update_data(
-        product_id=product["id"], product_name=product["name"], price=str(product["price"]),
-        fields=fields, answers={}, index=0, purchase_mode=purchase_mode,
+        product_id=product["id"],
+        product_name=product["name"],
+        category_id=product.get("category_id"),
+        price=str(product["price"]),
+        fields=fields,
+        answers={},
+        index=0,
+        is_gift=method == "gift",
+        purchase_mode=None,
     )
-    if fields:
-        await state.set_state(Flow.field)
-        await _ask_field(call, lang, fields[0])
-    else:
-        await _show_confirm(call, state, lang)
+
+    if method == "gift":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            recipients = await backend.saved_recipients(call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
+            return
+
+        await state.update_data(purchase_stage="recipient_selection")
+        await _send(call, t(lang, "recipients_title", items=""), kb.gift_recipient_kb(lang, recipients))
+        return
+
+    try:
+        await _ensure_customer(backend, call.from_user)
+        profile = await backend.profile(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    profile_data = {
+        "phone_number": profile.get("phone"),
+        "telegram_username": call.from_user.username,
+    }
+    answers = _autofill_product_answers(fields, {}, profile_data)
+    await state.update_data(
+        answers=answers,
+        autofilled_keys=_autofilled_product_keys(fields, profile_data),
+    )
+    await _start_product_fields(call, state, lang)
+
+
+@router.callback_query(F.data.startswith("gift:recipient:"))
+async def gift_select_recipient(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    recipient_id = call.data.split(":", 2)[2]
+
+    try:
+        recipients = await backend.saved_recipients(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    recipient = next(
+        (item for item in recipients if str(item["id"]) == recipient_id),
+        None,
+    )
+    if recipient is None:
+        await _send(call, t(lang, "recipients_not_found"), kb.gift_recipient_kb(lang, recipients))
+        return
+
+    data = await state.get_data()
+    recipient_data = recipient.get("recipient_data", {})
+    fields = data.get("fields", [])
+    answers = dict(data.get("answers", {}))
+    for key in data.get("autofilled_keys", []):
+        answers.pop(key, None)
+    answers = _autofill_product_answers(fields, answers, recipient_data)
+    await state.update_data(
+        saved_recipient_id=recipient_id,
+        recipient_data=recipient_data,
+        gift_recipient_label=recipient["label"],
+        gift_display_data=recipient_data,
+        answers=answers,
+        autofilled_keys=_autofilled_product_keys(fields, recipient_data),
+    )
+    await _start_product_fields(call, state, lang)
+
+
+@router.callback_query(F.data == "gift:enter")
+async def gift_enter_recipient(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await state.update_data(saved_recipient_id=None, purchase_stage="manual_recipient")
+    await state.set_state(Flow.gift_phone)
+    await _send(call, t(lang, "recipient_phone_prompt"), kb.purchase_back_kb(lang))
+
+
+@router.message(Flow.gift_phone, F.text)
+async def gift_got_phone(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    if not _valid_ethiopian_phone(value, "phone_number"):
+        await message.answer(t(lang, "recipient_phone_invalid"))
+        return
+
+    await state.update_data(gift_phone_number=value)
+    await state.set_state(Flow.gift_telegram)
+    await message.answer(
+        t(lang, "recipient_telegram_prompt"),
+        reply_markup=kb.purchase_back_kb(lang),
+    )
+
+
+@router.message(Flow.gift_telegram, F.text)
+async def gift_got_telegram(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    username = value.removeprefix("@") if value != "-" else ""
+
+    if username and not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        await message.answer(t(lang, "recipient_telegram_invalid"))
+        return
+
+    await state.update_data(gift_telegram_username=username)
+    await state.set_state(Flow.gift_safaricom)
+    await message.answer(
+        t(lang, "recipient_safaricom_prompt"),
+        reply_markup=kb.purchase_back_kb(lang),
+    )
+
+
+@router.message(Flow.gift_safaricom, F.text)
+async def gift_got_safaricom(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+    if value != "-" and not _valid_ethiopian_phone(
+        value, "safaricom_phone_number"
+    ):
+        await message.answer(t(lang, "recipient_phone_invalid"))
+        return
+
+    data = await state.get_data()
+    recipient_data = {"phone_number": data["gift_phone_number"]}
+
+    if data.get("gift_telegram_username"):
+        recipient_data["telegram_username"] = data["gift_telegram_username"]
+
+    if value != "-":
+        recipient_data["safaricom_phone_number"] = value
+
+    data = await state.get_data()
+    fields = data.get("fields", [])
+    answers = dict(data.get("answers", {}))
+    for key in data.get("autofilled_keys", []):
+        answers.pop(key, None)
+    answers = _autofill_product_answers(fields, answers, recipient_data)
+    await state.update_data(
+        recipient_data=recipient_data,
+        gift_display_data=recipient_data,
+        gift_recipient_label=None,
+        saved_recipient_id=None,
+        answers=answers,
+        autofilled_keys=_autofilled_product_keys(fields, recipient_data),
+    )
+    await _start_product_fields(message, state, lang)
 
 
 @router.message(Flow.field, F.text)
@@ -1026,40 +1667,125 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
     value = (message.text or "").strip()
 
     answers = dict(data["answers"])
+    input_kind = _input_kind(str(field.get("key", "")))
     if value == "-" and not field.get("required", True):
         pass  # skipped optional field
     elif not value or len(value) > 100:
         await message.answer(t(lang, "field_invalid"))
+        return
+    elif input_kind in {"phone_number", "safaricom_phone_number"} and not (
+        _valid_ethiopian_phone(value, input_kind)
+    ):
+        await message.answer(t(lang, "recipient_phone_invalid"))
         return
     else:
         answers[field["key"]] = value
 
     index += 1
     await state.update_data(answers=answers, index=index)
-    if index < len(fields):
-        await _ask_field(message, lang, fields[index])
-    else:
-        await state.set_state(None)
-        await _show_confirm(message, state, lang)
+    await _start_product_fields(message, state, lang)
 
 
-@router.callback_query(F.data == "confirm")
+# ------------------------------------------------------------------ ordering
+def _valid_ethiopian_phone(value: str, kind: str) -> bool:
+    patterns = {
+        "phone_number": r"(?:\+2519|2519|09)\d{8}",
+        "safaricom_phone_number": r"(?:\+2517|2517|07)\d{8}",
+    }
+    pattern = patterns.get(kind)
+    return bool(pattern and re.fullmatch(pattern, value))
+
+
+def _input_kind(key: str) -> str | None:
+    normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+    aliases = {
+        "phone_number": {
+            "phone", "phonenumber", "mobile", "mobilenumber",
+            "recipientphone", "recipientphonenumber",
+        },
+        "telegram_username": {
+            "telegram", "telegramusername", "telegramuser", "username",
+        },
+        "safaricom_phone_number": {
+            "safaricom", "safaricomphone", "safaricomphonenumber",
+            "safaricomnumber",
+        },
+    }
+    return next(
+        (kind for kind, names in aliases.items() if normalized in names),
+        None,
+    )
+
+
+def _autofilled_product_keys(fields: list[dict], source_data: dict | None) -> list[str]:
+    available_kinds = {
+        kind
+        for key, value in (source_data or {}).items()
+        if value not in (None, "")
+        if (kind := _input_kind(str(key))) is not None
+    }
+    return [
+        str(field["key"])
+        for field in fields
+        if _input_kind(str(field.get("key", ""))) in available_kinds
+    ]
+
+
+def _autofill_product_answers(
+    fields: list[dict],
+    answers: dict,
+    source_data: dict | None,
+) -> dict:
+    values = {}
+    for key, value in (source_data or {}).items():
+        kind = _input_kind(str(key))
+        if kind and value not in (None, ""):
+            values[kind] = str(value)
+
+    result = dict(answers)
+    for field in fields:
+        kind = _input_kind(str(field.get("key", "")))
+        if kind and kind in values and field["key"] not in result:
+            result[field["key"]] = values[kind]
+    return result
+
+
+@router.callback_query(F.data.in_({"purchase:cart", "purchase:now"}))
 async def confirm(
-    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend, settings: Settings, bot: Bot,
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+    settings: Settings,
+    bot: Bot,
 ) -> None:
     lang = await _lang(store, call.from_user.id)
     data = await state.get_data()
+
     if not data.get("product_id"):
         await _send(call, t(lang, "session_expired"))
         return
+
+    is_gift = bool(data.get("is_gift"))
+    saved_recipient_id = data.get("saved_recipient_id") if is_gift else None
+    recipient_data = (
+        data.get("recipient_data")
+        if is_gift and not saved_recipient_id
+        else None
+    )
+
     try:
         await _ensure_customer(backend, call.from_user)
-        if data.get("purchase_mode") == "cart":
+
+        if call.data == "purchase:cart":
             await backend.add_cart_item(
                 call.from_user.id,
                 data["product_id"],
                 1,
                 data.get("answers", {}),
+                is_gift=is_gift,
+                recipient_data=recipient_data,
+                saved_recipient_id=saved_recipient_id,
             )
             await state.clear()
             await _send(
@@ -1073,6 +1799,9 @@ async def confirm(
             call.from_user.id,
             data["product_id"],
             data.get("answers", {}),
+            is_gift=is_gift,
+            recipient_data=recipient_data,
+            saved_recipient_id=saved_recipient_id,
         )
     except BackendError as exc:
         if exc.status == 409:
@@ -1081,6 +1810,7 @@ async def confirm(
         else:
             await _error(call, lang, exc)
         return
+
     await state.clear()
     await store.watch(order["order_number"], call.from_user.id, state_key(order["status"], None))
     await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
@@ -1089,7 +1819,12 @@ async def confirm(
     if not methods:
         await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
         return
-    await _send(call, t(lang, "order_created", order=order["order_number"]), kb.methods_kb(lang, order["order_number"], methods))
+
+    await _send(
+        call,
+        t(lang, "order_created", order=order["order_number"]),
+        kb.methods_kb(lang, order["order_number"], methods),
+    )
 
 
 # ------------------------------------------------------------------ paying
@@ -1246,8 +1981,10 @@ async def show_orders(target: Message | CallbackQuery, lang: str, backend: Backe
 
 
 @router.callback_query(F.data.startswith("order:"))
+@router.callback_query(F.data.startswith("pendingorder:"))
 async def open_order(call: CallbackQuery, store: Store, backend: Backend) -> None:
     lang = await _lang(store, call.from_user.id)
+    pending_view = call.data.startswith("pendingorder:")
     number = call.data.split(":", 1)[1]
     try:
         order = await backend.order(number, call.from_user.id)
@@ -1260,7 +1997,7 @@ async def open_order(call: CallbackQuery, store: Store, backend: Backend) -> Non
         total=money(order["total_amount"]), status=status_label(lang, order["status"]),
         progress=progress_line(lang, order["status"]),
     ))
-    await _send(call, text, kb.order_actions_kb(lang, order))
+    await _send(call, text, kb.order_actions_kb(lang, order, pending_view=pending_view))
 
 
 @router.callback_query(F.data.startswith("cancelorder:"))

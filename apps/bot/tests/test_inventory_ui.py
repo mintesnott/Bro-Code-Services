@@ -76,8 +76,10 @@ def test_product_keyboard_only_offers_order_when_stock_is_available(lang):
         for button in row
     ]
 
-    assert "buy:21" in available_callbacks
-    assert "buy:22" not in unavailable_callbacks
+    assert "purchase:me:21" in available_callbacks
+    assert "purchase:gift:21" in available_callbacks
+    assert "purchase:me:22" not in unavailable_callbacks
+    assert "purchase:gift:22" not in unavailable_callbacks
     assert "cat:5" in unavailable_callbacks
 
 
@@ -98,6 +100,9 @@ class FakeState:
     async def get_data(self):
         return self.data
 
+    async def get_state(self):
+        return self.state
+
     async def set_state(self, state):
         self.state = state
 
@@ -110,7 +115,7 @@ class FakeCall:
         self.from_user = SimpleNamespace(id=12345)
 
 
-def test_buy_stops_when_product_has_no_available_stock(monkeypatch):
+def test_purchase_stops_when_product_has_no_available_stock(monkeypatch):
     from bot import handlers
 
     sent = []
@@ -135,9 +140,9 @@ def test_buy_stops_when_product_has_no_available_stock(monkeypatch):
     monkeypatch.setattr(handlers, "_send", fake_send)
 
     state = FakeState()
-    call = FakeCall("buy:17")
+    call = FakeCall("purchase:me:17")
 
-    asyncio.run(handlers.buy(call, state, object(), FakeBackend()))
+    asyncio.run(handlers.purchase_start(call, state, object(), FakeBackend()))
 
     assert state.clear_calls == 0
     assert state.update_calls == []
@@ -161,7 +166,7 @@ def test_confirm_clears_flow_when_backend_reports_stock_conflict(monkeypatch):
         return None
 
     class FakeBackend:
-        async def create_order(self, telegram_id, product_id, answers):
+        async def create_order(self, telegram_id, product_id, answers, **kwargs):
             raise BackendError(409, "insufficient_stock", "Insufficient stock")
 
     monkeypatch.setattr(handlers, "_lang", fake_lang)
@@ -175,7 +180,7 @@ def test_confirm_clears_flow_when_backend_reports_stock_conflict(monkeypatch):
             "answers": {},
         }
     )
-    call = FakeCall("confirm")
+    call = FakeCall("purchase:now")
 
     asyncio.run(handlers.confirm(
         call,
@@ -327,3 +332,192 @@ def test_available_products_image_renders_live_catalogue_as_png():
     assert image.format == "PNG"
     assert image.width == 1080
     assert image.height > 500
+
+
+def test_purchase_back_reopens_previous_product_field_and_preserves_other_answers(monkeypatch):
+    from bot import handlers
+
+    asked = []
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_ask(target, lang, field):
+        asked.append(field["key"])
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_ask_field", fake_ask)
+
+    fields = [
+        {"key": "account_id", "label": "Account ID"},
+        {"key": "phone_number", "label": "Phone"},
+        {"key": "region", "label": "Region"},
+    ]
+    state = FakeState({
+        "product_id": 17,
+        "fields": fields,
+        "answers": {
+            "account_id": "account-123",
+            "phone_number": "+251911111111",
+        },
+        "index": 2,
+        "is_gift": False,
+        "purchase_stage": "product_fields",
+    })
+    state.state = handlers.Flow.field.state
+
+    asyncio.run(handlers.purchase_back(
+        FakeCall("purchase:back"),
+        state,
+        object(),
+        object(),
+    ))
+
+    assert state.data["index"] == 1
+    assert state.data["answers"] == {"account_id": "account-123"}
+    assert state.state == handlers.Flow.field
+    assert asked == ["phone_number"]
+
+
+def test_selecting_new_saved_recipient_replaces_old_autofilled_values(monkeypatch):
+    from bot import handlers
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_start_fields(target, state, lang):
+        return None
+
+    class FakeBackend:
+        async def saved_recipients(self, telegram_id):
+            return [{
+                "id": 2,
+                "label": "New recipient",
+                "recipient_data": {
+                    "phone_number": "+251922222222",
+                    "telegram_username": "new_user",
+                },
+            }]
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_start_product_fields", fake_start_fields)
+
+    state = FakeState({
+        "fields": [
+            {"key": "phone_number"},
+            {"key": "telegram_username"},
+            {"key": "account_id"},
+        ],
+        "answers": {
+            "phone_number": "+251911111111",
+            "telegram_username": "old_user",
+            "account_id": "account-123",
+        },
+        "autofilled_keys": ["phone_number", "telegram_username"],
+    })
+
+    asyncio.run(handlers.gift_select_recipient(
+        FakeCall("gift:recipient:2"),
+        state,
+        object(),
+        FakeBackend(),
+    ))
+
+    assert state.data["answers"] == {
+        "phone_number": "+251922222222",
+        "telegram_username": "new_user",
+        "account_id": "account-123",
+    }
+    assert state.data["autofilled_keys"] == [
+        "phone_number",
+        "telegram_username",
+    ]
+    assert state.data["saved_recipient_id"] == "2"
+
+
+def test_recipient_autofill_only_fills_available_matching_fields():
+    from bot.handlers import _autofill_product_answers, _autofilled_product_keys
+
+    fields = [
+        {"key": "phone_number"},
+        {"key": "telegram_username"},
+        {"key": "safaricom_phone_number"},
+        {"key": "account_id"},
+    ]
+    recipient_data = {
+        "phone_number": "+251911111111",
+        "telegram_username": "",
+    }
+
+    answers = _autofill_product_answers(fields, {}, recipient_data)
+
+    assert answers == {"phone_number": "+251911111111"}
+    assert _autofilled_product_keys(fields, recipient_data) == ["phone_number"]
+
+
+def test_gift_enter_recipient_starts_manual_phone_entry(monkeypatch):
+    from bot import handlers
+
+    state = FakeState({"saved_recipient_id": "saved-recipient-id"})
+    sent = []
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_send(target, text, markup=None):
+        sent.append((target, text, markup))
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_send", fake_send)
+
+    call = FakeCall("gift:enter")
+    asyncio.run(handlers.gift_enter_recipient(call, state, object()))
+
+    assert state.state == handlers.Flow.gift_phone
+    assert state.data["saved_recipient_id"] is None
+    assert state.data["purchase_stage"] == "manual_recipient"
+    assert len(sent) == 1
+    assert sent[0][0] is call
+    assert sent[0][1] == t("en", "recipient_phone_prompt")
+    assert sent[0][2] is not None
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        ("+251912345678", "phone_number"),
+        ("251912345678", "phone_number"),
+        ("0912345678", "phone_number"),
+        ("+251712345678", "safaricom_phone_number"),
+        ("251712345678", "safaricom_phone_number"),
+        ("0712345678", "safaricom_phone_number"),
+    ],
+)
+def test_ethiopian_phone_validator_accepts_supported_formats(value, kind):
+    from bot.handlers import _valid_ethiopian_phone
+
+    assert _valid_ethiopian_phone(value, kind)
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        ("+25191234567", "phone_number"),
+        ("+2519123456789", "phone_number"),
+        ("251812345678", "phone_number"),
+        ("091234567", "phone_number"),
+        ("09 12345678", "phone_number"),
+        ("+251812345678", "phone_number"),
+        ("+25171234567", "safaricom_phone_number"),
+        ("+2517123456789", "safaricom_phone_number"),
+        ("251912345678", "safaricom_phone_number"),
+        ("071234567", "safaricom_phone_number"),
+        ("07-12345678", "safaricom_phone_number"),
+        ("+251912345678", "safaricom_phone_number"),
+        ("0912345678", "unknown"),
+    ],
+)
+def test_ethiopian_phone_validator_rejects_invalid_formats(value, kind):
+    from bot.handlers import _valid_ethiopian_phone
+
+    assert not _valid_ethiopian_phone(value, kind)

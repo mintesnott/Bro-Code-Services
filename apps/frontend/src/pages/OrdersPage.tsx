@@ -28,6 +28,8 @@ interface OrderItem {
   unit_price: string
   quantity: number
   customer_input: Record<string, unknown> | null
+  is_gift: boolean
+  recipient_snapshot: Record<string, unknown> | null
 }
 
 interface AdminIdentity {
@@ -547,8 +549,28 @@ export default function OrdersPage() {
                         <div>
                           <p className="text-sm font-semibold text-slate-700">{item.product_name}</p>
                           <p className="mt-1 text-xs text-slate-400">{item.quantity} × {money(item.unit_price, selected.currency)}</p>
+                          {item.is_gift && (
+                            <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                              <p className="text-xs font-semibold text-amber-800">🎁 Gift recipient</p>
+                              {item.recipient_snapshot && Object.keys(item.recipient_snapshot).length > 0 ? (
+                                <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                                  {Object.entries(item.recipient_snapshot).map(([key, value]) => (
+                                    <div key={key}>
+                                      <dt className="text-amber-700">{label(key)}</dt>
+                                      <dd className="break-all font-medium text-slate-700">{String(value ?? '—')}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              ) : (
+                                <p className="mt-1 text-xs text-amber-700">Recipient details unavailable.</p>
+                              )}
+                            </div>
+                          )}
                           {item.customer_input && Object.keys(item.customer_input).length > 0 && (
-                            <pre className="mt-2 max-w-full overflow-x-auto rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">{JSON.stringify(item.customer_input, null, 2)}</pre>
+                            <div className="mt-2">
+                              <p className="text-xs font-semibold text-slate-500">Product fulfillment details</p>
+                              <pre className="mt-1 max-w-full overflow-x-auto rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">{JSON.stringify(item.customer_input, null, 2)}</pre>
+                            </div>
                           )}
                         </div>
                         <p className="whitespace-nowrap text-sm font-semibold text-slate-700">

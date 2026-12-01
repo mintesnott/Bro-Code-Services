@@ -791,6 +791,7 @@ async def profile(telegram_id: int, db: DbSession):
     return BotProfile(
         full_name=customer.full_name,
         telegram_username=customer.telegram_username,
+        phone=customer.phone,
         telegram_id=telegram_id,
         member_since=customer.created_at,
         orders_total=sum(counts.values()),

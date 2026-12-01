@@ -121,4 +121,5 @@ async def test_profile_counts_orders_and_requires_registration(client, bot_h, ca
     body = r.json()
     assert body["telegram_id"] == 1001 and body["orders_total"] == 2 and body["orders_completed"] == 0
     assert body["full_name"] and body["member_since"]
+    assert "phone" in body
     assert (await client.get(f"{API}/bot/profile", params={"telegram_id": 999}, headers=bot_h)).status_code == 404

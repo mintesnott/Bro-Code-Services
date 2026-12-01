@@ -38,6 +38,8 @@ EMOJI = {
     "welcome_wallet": ("5215420556089776398", "👛"),
     "welcome_gift": ("5285376730003954510", "🎁"),
     "welcome_prompt": ("5348122332432965936", "👇"),
+    "buy_myself": ("5269501182258205420", "🛍"),
+    "gift_product": ("5226731292334235524", "🎁"),
 
     # Additional custom emojis supplied for the bot UI.
     "back": ("5352759161945867747", "🔙"),

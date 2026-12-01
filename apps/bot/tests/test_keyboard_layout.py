@@ -1,5 +1,12 @@
 import pytest
-from bot.keyboards import main_reply_kb, menu_kb, orders_kb
+from bot.keyboards import (
+    back_orders_kb,
+    main_reply_kb,
+    menu_kb,
+    order_actions_kb,
+    orders_kb,
+    profile_kb,
+)
 from bot.texts import status_label, t
 from bot.visual import button_text, emoji_id
 
@@ -110,3 +117,44 @@ def test_order_buttons_use_custom_icons_without_html_markup(lang, status, icon):
     assert "</tg-emoji>" not in button.text
     assert button.icon_custom_emoji_id == emoji_id(icon)
     assert button.callback_data == "order:BC-TEST"
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_pending_orders_navigation_preserves_list_context(lang):
+    order = {"order_number": "BC-TEST", "status": "pending_payment"}
+
+    pending_markup = orders_kb(lang, [order], pending_view=True)
+    pending_buttons = [
+        button for row in pending_markup.inline_keyboard for button in row
+    ]
+    assert pending_buttons[0].callback_data == "pendingorder:BC-TEST"
+    assert pending_buttons[-1].callback_data == "menu:orders"
+    assert pending_buttons[-1].icon_custom_emoji_id == emoji_id("back")
+
+    empty_back = back_orders_kb(lang).inline_keyboard[0][0]
+    assert empty_back.callback_data == "menu:orders"
+    assert empty_back.icon_custom_emoji_id == emoji_id("back")
+
+    pending_detail_back = order_actions_kb(
+        lang, order, pending_view=True
+    ).inline_keyboard[-1][0]
+    assert pending_detail_back.callback_data == "menu:pending"
+
+    regular_detail_back = order_actions_kb(
+        lang, order
+    ).inline_keyboard[-1][0]
+    assert regular_detail_back.callback_data == "menu:orders"
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_profile_menu_has_green_my_recipients_button(lang):
+    markup = profile_kb(lang)
+    buttons = {
+        button.callback_data: button
+        for row in markup.inline_keyboard
+        for button in row
+    }
+
+    assert "menu:recipients" in buttons
+    assert buttons["menu:recipients"].style == "success"
+    assert buttons["menu:language"].style is None
+    assert buttons["menu:home"].style is None

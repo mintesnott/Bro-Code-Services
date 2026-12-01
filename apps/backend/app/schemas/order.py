@@ -282,6 +282,7 @@ class BotInfo(BaseModel):
 class BotProfile(BaseModel):
     full_name: str
     telegram_username: str | None
+    phone: str | None
     telegram_id: int
     member_since: datetime
     orders_total: int

@@ -121,11 +121,31 @@ class Backend:
             json={"telegram_id": telegram_id},
         )
 
-    async def create_order(self, telegram_id: int, product_id: str, answers: dict[str, str]) -> dict:
+    async def create_order(
+        self,
+        telegram_id: int,
+        product_id: str,
+        answers: dict[str, str],
+        *,
+        is_gift: bool = False,
+        recipient_data: dict[str, str] | None = None,
+        saved_recipient_id: str | None = None,
+    ) -> dict:
+        item = {
+            "product_id": product_id,
+            "quantity": 1,
+            "customer_input": answers,
+            "is_gift": is_gift,
+        }
+        if recipient_data is not None:
+            item["recipient_data"] = recipient_data
+        if saved_recipient_id is not None:
+            item["saved_recipient_id"] = saved_recipient_id
+
         return await self._request(
-            "POST", "/bot/orders",
-            json={"telegram_id": telegram_id,
-                  "items": [{"product_id": product_id, "quantity": 1, "customer_input": answers}]},
+            "POST",
+            "/bot/orders",
+            json={"telegram_id": telegram_id, "items": [item]},
         )
 
     # ---- customer cart
@@ -203,6 +223,58 @@ class Backend:
         if reward_code is not None:
             payload["reward_code"] = reward_code
         return await self._request("POST", "/bot/cart/checkout", json=payload)
+
+    # ---- saved recipients
+    async def saved_recipients(self, telegram_id: int) -> list[dict]:
+        return await self._request(
+            "GET",
+            "/bot/saved-recipients",
+            params={"telegram_id": telegram_id},
+        )
+
+    async def create_saved_recipient(
+        self,
+        telegram_id: int,
+        label: str,
+        recipient_data: dict[str, str],
+    ) -> dict:
+        return await self._request(
+            "POST",
+            "/bot/saved-recipients",
+            params={"telegram_id": telegram_id},
+            json={"label": label, "recipient_data": recipient_data},
+        )
+
+    async def update_saved_recipient(
+        self,
+        telegram_id: int,
+        recipient_id: str,
+        *,
+        label: str | None = None,
+        recipient_data: dict[str, str] | None = None,
+    ) -> dict:
+        payload = {}
+        if label is not None:
+            payload["label"] = label
+        if recipient_data is not None:
+            payload["recipient_data"] = recipient_data
+        if not payload:
+            raise ValueError("Provide a label or recipient_data to update")
+        return await self._request(
+            "PATCH",
+            f"/bot/saved-recipients/{recipient_id}",
+            params={"telegram_id": telegram_id},
+            json=payload,
+        )
+
+    async def delete_saved_recipient(
+        self, telegram_id: int, recipient_id: str
+    ) -> None:
+        await self._request(
+            "DELETE",
+            f"/bot/saved-recipients/{recipient_id}",
+            params={"telegram_id": telegram_id},
+        )
 
     async def order(self, order_number: str, telegram_id: int) -> dict:
         return await self._request("GET", f"/bot/orders/{order_number}", params={"telegram_id": telegram_id})

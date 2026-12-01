@@ -1,9 +1,8 @@
 import pytest
-
 from bot.keyboards import (
-    cart_kb,
     admin_kb,
     campaigns_kb,
+    cart_kb,
     categories_kb,
     category_kb,
     confirm_kb,
@@ -75,7 +74,7 @@ def test_confirm_and_cancel_buttons_have_correct_styles(lang):
 
 
 def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
-    assert len(EMOJI) == 78
+    assert len(EMOJI) == 80
     assert len(EMOJI_ALTERNATIVES) == 4
 
     for name, (custom_id, fallback) in EMOJI.items():
@@ -132,7 +131,10 @@ def test_language_selector_uses_custom_flag_icons(callback, icon_name):
 
 @pytest.mark.parametrize("lang", ["en", "am"])
 def test_profile_language_button_uses_custom_icon(lang):
-    button = _buttons(profile_kb(lang))[0]
+    button = next(
+        button for button in _buttons(profile_kb(lang))
+        if button.callback_data == "menu:language"
+    )
 
     assert button.callback_data == "menu:language"
     assert button.icon_custom_emoji_id == emoji_id("language")
@@ -178,17 +180,19 @@ def test_phase2_action_buttons_use_registered_icons_and_styles(lang):
         "category_id": 3,
         "available_quantity": 5,
     }))
-    add_to_cart, buy_now = product_buttons[:2]
+    buy_myself, gift_product, back = product_buttons
 
-    assert add_to_cart.callback_data == "cartadd:25"
-    assert add_to_cart.icon_custom_emoji_id == emoji_id("cart")
-    assert add_to_cart.style == "success"
-    assert add_to_cart.text == button_text(add_to_cart.text)
+    assert buy_myself.callback_data == "purchase:me:25"
+    assert buy_myself.icon_custom_emoji_id == emoji_id("buy_myself")
+    assert buy_myself.style == "primary"
+    assert buy_myself.text == button_text(buy_myself.text)
 
-    assert buy_now.callback_data == "buy:25"
-    assert buy_now.icon_custom_emoji_id == emoji_id("store")
-    assert buy_now.style == "primary"
-    assert buy_now.text == button_text(buy_now.text)
+    assert gift_product.callback_data == "purchase:gift:25"
+    assert gift_product.icon_custom_emoji_id == emoji_id("gift_product")
+    assert gift_product.style == "success"
+    assert gift_product.text == button_text(gift_product.text)
+
+    assert back.callback_data == "cat:3"
 
     payment_buttons = _buttons(
         methods_kb(lang, "ORD-001", ["telebirr", "cbe_birr", "bank_transfer"])
@@ -241,7 +245,7 @@ def test_product_without_stock_has_no_order_action():
 
     assert len(buttons) == 1
     assert buttons[0].callback_data == "cat:3"
-    assert buttons[0].icon_custom_emoji_id is None
+    assert buttons[0].icon_custom_emoji_id == emoji_id("back")
 
 
 def test_admin_order_actions_use_correct_icons_and_styles():

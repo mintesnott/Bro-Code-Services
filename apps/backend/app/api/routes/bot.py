@@ -28,6 +28,7 @@ from app.models import (
     ProductNotificationEvent,
     ProductNotificationOutbox,
     ReceivingAccount,
+    RewardCustomerNotificationOutbox,
     SavedRecipient,
     WalletAccount,
     WalletDeposit,
@@ -89,6 +90,8 @@ from app.schemas.rewards import (
     BotCampaignOut,
     BotLuckyDrawEntryOut,
     BotLuckyDrawOut,
+    BotMilestoneProgressOut,
+    BotMyRewardOut,
 )
 from app.schemas.wallet import (
     WalletDepositCreateIn,
@@ -422,6 +425,165 @@ async def list_discount_campaigns(db: DbSession):
             ends_at=campaign.ends_at,
             remaining_claims=remaining,
         ))
+
+    return result
+
+
+@router.get(
+    "/my-rewards",
+    response_model=list[BotMyRewardOut],
+)
+async def list_my_rewards(
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+
+    rows = (
+        await db.execute(
+            select(RewardClaim, RewardCampaign, RewardDelivery)
+            .join(RewardCampaign, RewardCampaign.id == RewardClaim.campaign_id)
+            .outerjoin(
+                RewardDelivery,
+                RewardDelivery.claim_id == RewardClaim.id,
+            )
+            .where(
+                RewardClaim.customer_id == customer.id,
+                RewardClaim.status.in_(
+                    (
+                        RewardClaimStatus.RESERVED,
+                        RewardClaimStatus.LATE_RESERVED,
+                        RewardClaimStatus.APPROVED,
+                        RewardClaimStatus.AWARDED,
+                        RewardClaimStatus.REDEEMED,
+                        RewardClaimStatus.LATE_REDEEMED,
+                        RewardClaimStatus.FULFILLED,
+                    )
+                ),
+                RewardCampaign.campaign_type.in_(
+                    (
+                        CampaignType.REFERRAL,
+                        CampaignType.MILESTONE,
+                        CampaignType.PERSONAL_GIFT,
+                    )
+                ),
+            )
+            .order_by(RewardClaim.claimed_at.desc())
+        )
+    ).all()
+
+    result = []
+    for claim, campaign, delivery in rows:
+        delivered = delivery is not None and delivery.status == "delivered"
+        result.append(
+            BotMyRewardOut(
+                claim_id=claim.id,
+                campaign_name=campaign.name,
+                campaign_type=campaign.campaign_type,
+                reward_type=campaign.reward_type,
+                reward_value=campaign.reward_value,
+                currency=campaign.currency,
+                claim_status=claim.status.value,
+                claimed_at=claim.claimed_at,
+                delivery_status=delivery.status if delivery is not None else None,
+                delivery_product_name=(
+                    delivery.product_name_snapshot if delivery is not None else None
+                ),
+                delivery_quantity=delivery.quantity if delivery is not None else None,
+                delivery_reference=(
+                    delivery.delivery_reference if delivered else None
+                ),
+                delivery_notes=delivery.delivery_notes if delivered else None,
+                delivery_details=(
+                    delivery.delivery_details or {} if delivered else {}
+                ),
+            )
+        )
+
+    return result
+
+
+@router.get(
+    "/milestones/progress",
+    response_model=list[BotMilestoneProgressOut],
+)
+async def list_milestone_progress(
+    telegram_id: int,
+    db: DbSession,
+):
+    customer = await _customer(db, telegram_id)
+    now = now_utc()
+
+    rows = (
+        await db.execute(
+            select(RewardCampaign, RewardClaim)
+            .outerjoin(
+                RewardClaim,
+                and_(
+                    RewardClaim.campaign_id == RewardCampaign.id,
+                    RewardClaim.customer_id == customer.id,
+                    RewardClaim.status.in_(
+                        (
+                            RewardClaimStatus.RESERVED,
+                            RewardClaimStatus.LATE_RESERVED,
+                            RewardClaimStatus.APPROVED,
+                            RewardClaimStatus.AWARDED,
+                            RewardClaimStatus.REDEEMED,
+                            RewardClaimStatus.LATE_REDEEMED,
+                            RewardClaimStatus.FULFILLED,
+                        )
+                    ),
+                ),
+            )
+            .where(
+                RewardCampaign.campaign_type == CampaignType.MILESTONE,
+                or_(
+                    and_(
+                        RewardCampaign.is_active.is_(True),
+                        RewardCampaign.starts_at <= now,
+                        or_(
+                            RewardCampaign.ends_at.is_(None),
+                            RewardCampaign.ends_at > now,
+                        ),
+                    ),
+                    RewardClaim.id.is_not(None),
+                ),
+            )
+            .order_by(RewardCampaign.starts_at.desc())
+        )
+    ).all()
+
+    result = []
+    for campaign, claim in rows:
+        order_filters = [
+            Order.customer_id == customer.id,
+            Order.status == OrderStatus.COMPLETED,
+            Order.completed_at.is_not(None),
+            Order.completed_at >= campaign.starts_at,
+            Order.currency == campaign.currency,
+        ]
+        if campaign.ends_at is not None:
+            order_filters.append(Order.completed_at < campaign.ends_at)
+
+        completed_orders = await db.scalar(
+            select(func.count(Order.id)).where(*order_filters)
+        )
+
+        result.append(
+            BotMilestoneProgressOut(
+                id=campaign.id,
+                name=campaign.name,
+                description=campaign.description,
+                reward_type=campaign.reward_type,
+                reward_value=campaign.reward_value,
+                currency=campaign.currency,
+                minimum_completed_orders=campaign.minimum_paid_orders,
+                completed_orders=completed_orders or 0,
+                starts_at=campaign.starts_at,
+                ends_at=campaign.ends_at,
+                claim_status=claim.status.value if claim is not None else None,
+            )
+        )
 
     return result
 
@@ -2342,6 +2504,140 @@ async def acknowledge_product_notification_failed(
     }
 
 
+
+
+# ------------------------------------------------------------------ customer reward notification outbox
+class RewardCustomerNotificationFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+    permanent: bool = False
+
+
+async def _locked_reward_customer_notification(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> RewardCustomerNotificationOutbox:
+    row = await db.scalar(
+        select(RewardCustomerNotificationOutbox)
+        .where(RewardCustomerNotificationOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(
+            409,
+            "Reward customer notification lease is invalid or expired",
+        )
+
+    return row
+
+
+@router.post("/reward-customer-notifications/outbox/claim")
+async def claim_reward_customer_notification_outbox(
+    db: DbSession,
+    limit: int = 20,
+):
+    """Claim due customer reward notifications for Telegram delivery."""
+    now = now_utc()
+
+    stmt = (
+        select(RewardCustomerNotificationOutbox)
+        .where(
+            RewardCustomerNotificationOutbox.status == "pending",
+            RewardCustomerNotificationOutbox.next_attempt_at <= now,
+            or_(
+                RewardCustomerNotificationOutbox.locked_until.is_(None),
+                RewardCustomerNotificationOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            RewardCustomerNotificationOutbox.next_attempt_at,
+            RewardCustomerNotificationOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(skip_locked=True)
+    )
+
+    rows = (await db.scalars(stmt)).all()
+    result = []
+
+    for row in rows:
+        token = uuid.uuid4()
+        row.lease_token = token
+        row.locked_until = now + timedelta(minutes=2)
+        row.attempts += 1
+
+        result.append({
+            "outbox_id": str(row.id),
+            "lease_token": str(token),
+            "attempts": row.attempts,
+            "event_type": row.event_type,
+            "recipient_telegram_id": row.recipient_telegram_id,
+            "payload": row.payload,
+        })
+
+    await db.commit()
+    return result
+
+
+@router.post("/reward-customer-notifications/outbox/{outbox_id}/sent")
+async def acknowledge_reward_customer_notification_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_reward_customer_notification(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/reward-customer-notifications/outbox/{outbox_id}/failed")
+async def acknowledge_reward_customer_notification_failed(
+    outbox_id: uuid.UUID,
+    payload: RewardCustomerNotificationFailureIn,
+    db: DbSession,
+):
+    row = await _locked_reward_customer_notification(
+        db, outbox_id, payload.lease_token
+    )
+
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    if payload.permanent:
+        row.status = "failed"
+        await db.commit()
+        return {"status": "failed", "permanent": True}
+
+    delay_seconds = min(
+        1800,
+        30 * (2 ** min(max(row.attempts - 1, 0), 10)),
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "permanent": False,
+        "retry_after_seconds": delay_seconds,
+    }
 
 
 # ------------------------------------------------------------------ wallet deposit notification outbox

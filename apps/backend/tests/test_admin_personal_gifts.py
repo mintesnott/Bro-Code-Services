@@ -2,9 +2,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import app.services.personal_gifts as personal_gift_service
 import pytest
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+import app.services.personal_gifts as personal_gift_service
 from app.models import Customer
+from app.models.reward_notification import RewardCustomerNotificationOutbox
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -15,9 +19,6 @@ from app.models.rewards import (
     RewardTransaction,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
-from fastapi import HTTPException
-from sqlalchemy import func, select
-
 from tests.helpers import API
 
 
@@ -100,6 +101,56 @@ async def test_admin_assigns_store_credit_personal_gift(
     assert len(ledger) == 2
     assert campaign.reserved_budget == Decimal("0.00")
     assert campaign.spent_budget == Decimal("10.00")
+
+
+@pytest.mark.asyncio
+async def test_personal_gift_assignment_queues_customer_notification(
+    client, db, admin_h
+):
+    customer = Customer(
+        full_name="Gift Notification Customer",
+        telegram_id=987654321,
+    )
+    customer, campaign = await _create_personal_gift(db, customer=customer)
+
+    response = await _assign(client, admin_h, campaign.id, customer.id)
+
+    assert response.status_code == 200, response.text
+    claim_id = uuid.UUID(response.json()["id"])
+    notification = await db.scalar(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == claim_id,
+            RewardCustomerNotificationOutbox.event_type == "personal_gift_assigned",
+        )
+    )
+    assert notification is not None
+    assert notification.recipient_telegram_id == customer.telegram_id
+    assert notification.status == "pending"
+    assert notification.payload == {
+        "campaign_name": campaign.name,
+        "reward_type": "store_credit",
+        "reward_value": "20.00",
+        "currency": "ETB",
+        "product_name": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_personal_gift_without_telegram_id_does_not_queue_notification(
+    client, db, admin_h
+):
+    customer, campaign = await _create_personal_gift(db)
+
+    response = await _assign(client, admin_h, campaign.id, customer.id)
+
+    assert response.status_code == 200, response.text
+    claim_id = uuid.UUID(response.json()["id"])
+    notification = await db.scalar(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == claim_id
+        )
+    )
+    assert notification is None
 
 
 @pytest.mark.asyncio
@@ -327,9 +378,11 @@ async def test_support_cannot_assign_personal_gifts(
     assert response.status_code == 403
 
 
-async def _create_free_addon_delivery(client, db, admin_h, catalog):
+async def _create_free_addon_delivery(
+    client, db, admin_h, catalog, customer=None
+):
     customer, campaign = await _create_personal_gift(
-        db, reward_type="free_addon", catalog=catalog
+        db, customer=customer, reward_type="free_addon", catalog=catalog
     )
     response = await _assign(client, admin_h, campaign.id, customer.id)
     assert response.status_code == 200, response.text
@@ -423,6 +476,75 @@ async def test_admin_confirms_delivery_and_persists_product_details(
     )
     assert detail_response.status_code == 200, detail_response.text
     assert detail_response.json()["delivery_details"] == {key: value}
+
+
+@pytest.mark.asyncio
+async def test_delivery_completion_queues_one_customer_notification(
+    client, db, admin_h, catalog
+):
+    customer = Customer(
+        full_name="Delivery Notification Customer",
+        telegram_id=987654322,
+    )
+    _, _, claim_id = await _create_free_addon_delivery(
+        client, db, admin_h, catalog, customer=customer
+    )
+    required_field = next(
+        field for field in catalog.p5.input_fields if field.get("required", True)
+    )
+    key = required_field["key"]
+
+    payload = {
+        "delivery_reference": "PRIVATE-REFERENCE",
+        "delivery_notes": "Private delivery notes",
+        "delivery_details": {key: "private-customer-detail"},
+    }
+    response = await client.post(
+        f"{API}/admin/reward-claims/{claim_id}/confirm-delivery",
+        headers=admin_h,
+        json=payload,
+    )
+    assert response.status_code == 200, response.text
+
+    notification = await db.scalar(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == claim_id,
+            RewardCustomerNotificationOutbox.event_type
+            == "reward_delivery_completed",
+        )
+    )
+    assert notification is not None
+    assert notification.recipient_telegram_id == customer.telegram_id
+    assert notification.status == "pending"
+    assert notification.payload == {
+        "campaign_name": notification.payload["campaign_name"],
+        "reward_type": "free_addon",
+        "product_name": catalog.p5.name,
+    }
+    assert "PRIVATE-REFERENCE" not in str(notification.payload)
+    assert "Private delivery notes" not in str(notification.payload)
+    assert "private-customer-detail" not in str(notification.payload)
+
+    # Reconfirming an already completed delivery must not enqueue another event.
+    repeated = await client.post(
+        f"{API}/admin/reward-claims/{claim_id}/confirm-delivery",
+        headers=admin_h,
+        json=payload,
+    )
+    assert repeated.status_code == 200, repeated.text
+
+    notifications = list(
+        (
+            await db.scalars(
+                select(RewardCustomerNotificationOutbox).where(
+                    RewardCustomerNotificationOutbox.claim_id == claim_id,
+                    RewardCustomerNotificationOutbox.event_type
+                    == "reward_delivery_completed",
+                )
+            )
+        ).all()
+    )
+    assert len(notifications) == 1
 
 
 @pytest.mark.asyncio

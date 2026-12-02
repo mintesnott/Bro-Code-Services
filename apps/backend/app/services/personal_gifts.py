@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.catalog import Product
 from app.models.customer import Customer
+from app.models.reward_notification import RewardCustomerNotificationOutbox
 from app.models.rewards import (
     CampaignType,
     RewardClaim,
@@ -80,6 +81,7 @@ async def assign_personal_gift(
     if campaign.reward_cost <= 0:
         raise HTTPException(409, "Personal-gift reward cost must be positive.")
 
+    product = None
     if campaign.reward_type == RewardType.STORE_CREDIT:
         if campaign.reward_value <= 0:
             raise HTTPException(409, "Store-credit rewards must have a positive value.")
@@ -162,6 +164,27 @@ async def assign_personal_gift(
         claim.fulfilled_at = now
     else:
         await create_reward_delivery(db, campaign, claim, admin_id=admin_id)
+
+    if customer.telegram_id is not None:
+        db.add(
+            RewardCustomerNotificationOutbox(
+                claim_id=claim.id,
+                event_type="personal_gift_assigned",
+                recipient_telegram_id=customer.telegram_id,
+                payload={
+                    "campaign_name": campaign.name,
+                    "reward_type": campaign.reward_type.value,
+                    "reward_value": str(campaign.reward_value),
+                    "currency": campaign.currency,
+                    "product_name": (
+                        product.name
+                        if campaign.reward_type
+                        in (RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT)
+                        else None
+                    ),
+                },
+            )
+        )
 
     await db.flush()
     return claim

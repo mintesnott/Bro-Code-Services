@@ -7,7 +7,7 @@ import logging
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 
-from bot import admin_notify, logs, product_notify, wallet_notify
+from bot import admin_notify, logs, product_notify, reward_notify, wallet_notify
 from bot.api import Backend, BackendError
 from bot.events import TERMINAL, change_message_key, state_key
 from bot.store import Store
@@ -23,6 +23,7 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     await admin_notify.deliver_reward_delivery_outbox(bot, backend, settings)
     await product_notify.deliver_outbox(bot, backend, store)
     await wallet_notify.deliver_outbox(bot, backend, store)
+    await reward_notify.deliver_outbox(bot, backend, store)
 
     watched = await store.watched()
     if not watched:

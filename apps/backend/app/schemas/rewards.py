@@ -228,6 +228,37 @@ class BotCampaignOut(BaseModel):
     remaining_claims: int | None
 
 
+class BotMyRewardOut(BaseModel):
+    claim_id: uuid.UUID
+    campaign_name: str
+    campaign_type: CampaignType
+    reward_type: RewardType
+    reward_value: Decimal
+    currency: str
+    claim_status: str
+    claimed_at: datetime
+    delivery_status: str | None = None
+    delivery_product_name: str | None = None
+    delivery_quantity: int | None = None
+    delivery_reference: str | None = None
+    delivery_notes: str | None = None
+    delivery_details: dict = Field(default_factory=dict)
+
+
+class BotMilestoneProgressOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    reward_type: RewardType
+    reward_value: Decimal
+    currency: str
+    minimum_completed_orders: int
+    completed_orders: int
+    starts_at: datetime
+    ends_at: datetime | None
+    claim_status: str | None
+
+
 class BotLuckyDrawOut(BaseModel):
     id: uuid.UUID
     name: str

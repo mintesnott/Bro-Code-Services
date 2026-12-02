@@ -32,8 +32,8 @@ from bot.texts import (
     MENU_LABELS,
     esc,
     instruction_text,
-    money,
     method_label,
+    money,
     order_items_text,
     progress_line,
     status_label,
@@ -345,25 +345,17 @@ async def btn_referrals(message: Message, state: FSMContext, store: Store, backe
 
 
 @router.message(Command("campaigns"))
-async def cmd_campaigns(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+async def cmd_campaigns(message: Message, state: FSMContext, store: Store) -> None:
     await state.clear()
     lang = await _lang(store, message.from_user.id)
-    try:
-        await _ensure_customer(backend, message.from_user)
-        await show_campaigns(message, lang, backend)
-    except BackendError as exc:
-        await _error(message, lang, exc)
+    await show_campaigns_menu(message, lang)
 
 
 @router.message(F.text.in_(MENU_LABELS["campaigns"]))
-async def btn_campaigns(message: Message, state: FSMContext, store: Store, backend: Backend) -> None:
+async def btn_campaigns(message: Message, state: FSMContext, store: Store) -> None:
     await state.clear()
     lang = await _lang(store, message.from_user.id)
-    try:
-        await _ensure_customer(backend, message.from_user)
-        await show_campaigns(message, lang, backend)
-    except BackendError as exc:
-        await _error(message, lang, exc)
+    await show_campaigns_menu(message, lang)
 
 
 @router.message(F.text.in_(MENU_LABELS["pending"]))
@@ -457,6 +449,12 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_wallet(call, lang, backend, call.from_user.id)
     elif target == "profile":
         await show_profile(call, lang, backend, call.from_user)
+    elif target == "rewards":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_rewards(call, lang, backend, call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
     elif target == "recipients":
         try:
             await _ensure_customer(backend, call.from_user)
@@ -468,6 +466,8 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
     elif target == "policies":
         await show_policies(call, lang)
     elif target == "campaigns":
+        await show_campaigns_menu(call, lang)
+    elif target == "discounts":
         try:
             await _ensure_customer(backend, call.from_user)
             await show_campaigns(call, lang, backend)
@@ -479,6 +479,13 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
             await show_referrals(call, lang, backend, call.from_user.id)
         except BackendError as exc:
             await _error(call, lang, exc)
+    elif target == "milestones":
+        try:
+            await _ensure_customer(backend, call.from_user)
+            await show_milestones(call, lang, backend, call.from_user.id)
+        except BackendError as exc:
+            await _error(call, lang, exc)
+
     elif target == "language":
         await _send(call, t("en", "choose_language"), kb.language_kb())
     elif target == "help":
@@ -861,6 +868,13 @@ def _date(value: str | None) -> str:
         return str(value or "")[:10]
 
 
+async def show_campaigns_menu(
+    target: Message | CallbackQuery,
+    lang: str,
+) -> None:
+    await _send(target, t(lang, "campaigns_menu_title"), kb.campaigns_menu_kb(lang))
+
+
 async def show_campaigns(
     target: Message | CallbackQuery,
     lang: str,
@@ -868,7 +882,7 @@ async def show_campaigns(
 ) -> None:
     campaigns = await backend.campaigns()
     if not campaigns:
-        await _send(target, t(lang, "campaigns_empty"), kb.back_menu_kb(lang))
+        await _send(target, t(lang, "campaigns_empty"), kb.campaigns_kb(lang, []))
         return
 
     lines = [t(lang, "campaigns_title")]
@@ -913,7 +927,7 @@ async def show_referrals(
     progress_by_id = {str(item["campaign_id"]): item for item in progress}
 
     if not campaigns:
-        await _send(target, t(lang, "referrals_empty"), kb.back_menu_kb(lang))
+        await _send(target, t(lang, "referrals_empty"), kb.referral_campaigns_kb(lang, []))
         return
 
     lines = [t(lang, "referrals_title")]
@@ -939,6 +953,50 @@ async def show_referrals(
             lines.append(t(lang, "referral_claim", status=esc(item["claim_status"])))
 
     await _send(target, "\n".join(lines), kb.referral_campaigns_kb(lang, campaigns))
+
+
+async def show_milestones(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    user_id: int,
+) -> None:
+    milestones = await backend.milestone_progress(user_id)
+    if not milestones:
+        await _send(target, t(lang, "milestones_empty"), kb.milestones_kb(lang))
+        return
+
+    lines = [t(lang, "milestones_title")]
+    for item in milestones:
+        currency = esc(str(item.get("currency") or "ETB"))
+        lines.extend([
+            "",
+            t(lang, "milestone_item", name=esc(str(item.get("name") or ""))),
+        ])
+        if item.get("description"):
+            lines.append(esc(str(item["description"])))
+
+        lines.extend([
+            t(
+                lang,
+                "milestone_progress",
+                completed=item.get("completed_orders", 0),
+                required=item.get("minimum_completed_orders", 0),
+            ),
+            t(
+                lang,
+                "milestone_reward",
+                value=money(item.get("reward_value", 0)),
+                currency=currency,
+                reward_type=esc(str(item.get("reward_type", ""))),
+            ),
+        ])
+        if item.get("claim_status"):
+            lines.append(
+                t(lang, "milestone_claim_status", status=esc(str(item["claim_status"])))
+            )
+
+    await _send(target, "\\n".join(lines), kb.milestones_kb(lang))
 
 
 async def show_help(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:
@@ -1258,6 +1316,86 @@ async def show_profile(target: Message | CallbackQuery, lang: str, backend: Back
         total=profile["orders_total"], language=t(lang, "language_name"),
     )
     await _send(target, text, kb.profile_kb(lang))
+
+
+async def show_rewards(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    telegram_id: int,
+) -> None:
+    try:
+        rewards = await backend.my_rewards(telegram_id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+
+    if not rewards:
+        await _send(
+            target,
+            f"{t(lang, 'my_rewards_title')}\n\n{t(lang, 'my_rewards_empty')}",
+            kb.my_rewards_kb(lang),
+        )
+        return
+
+    sections = [t(lang, "my_rewards_title")]
+    for reward in rewards:
+        sections.append(
+            t(
+                lang,
+                "my_reward_item",
+                name=esc(reward.get("campaign_name") or "Reward"),
+                campaign_type=esc(str(reward.get("campaign_type", "")).replace("_", " ").title()),
+                reward_type=esc(str(reward.get("reward_type", "")).replace("_", " ").title()),
+                value=esc(str(reward.get("reward_value", "0"))),
+                currency=esc(str(reward.get("currency", ""))),
+                claim_status=esc(str(reward.get("claim_status", "unknown")).replace("_", " ").title()),
+                delivery_status=esc(str(reward.get("delivery_status") or "Not applicable").replace("_", " ").title()),
+            )
+        )
+
+        if reward.get("delivery_product_name"):
+            sections.append(
+                t(
+                    lang,
+                    "my_reward_delivery_product",
+                    product=esc(str(reward["delivery_product_name"])),
+                    quantity=reward.get("delivery_quantity") or 1,
+                )
+            )
+
+        if reward.get("delivery_status") == "pending":
+            sections.append(t(lang, "my_reward_delivery_pending"))
+
+        # Never display delivery credentials or instructions before delivery.
+        if reward.get("delivery_status") == "delivered":
+            if reward.get("delivery_reference"):
+                sections.append(
+                    t(
+                        lang,
+                        "my_reward_delivery_reference",
+                        reference=esc(str(reward["delivery_reference"])),
+                    )
+                )
+            if reward.get("delivery_notes"):
+                sections.append(
+                    t(
+                        lang,
+                        "my_reward_delivery_notes",
+                        notes=esc(str(reward["delivery_notes"])),
+                    )
+                )
+            details = reward.get("delivery_details") or {}
+            if details:
+                formatted_details = "\n".join(
+                    f"{esc(str(key))}: {esc(str(value))}"
+                    for key, value in details.items()
+                )
+                sections.append(
+                    t(lang, "my_reward_delivery_details", details=formatted_details)
+                )
+
+    await _send(target, "\n\n".join(sections), kb.my_rewards_kb(lang))
 
 
 async def show_recipients(

@@ -202,4 +202,26 @@ async def confirm_reward_delivery(
         .values(status=ReferralStatus.REWARDED)
     )
 
+    if campaign.campaign_type != CampaignType.LUCKY_DRAW:
+        from app.models.customer import Customer
+        from app.models.reward_notification import RewardCustomerNotificationOutbox
+
+        recipient_telegram_id = await db.scalar(
+            select(Customer.telegram_id).where(Customer.id == claim.customer_id)
+        )
+        if recipient_telegram_id is not None:
+            db.add(
+                RewardCustomerNotificationOutbox(
+                    claim_id=claim.id,
+                    event_type="reward_delivery_completed",
+                    recipient_telegram_id=recipient_telegram_id,
+                    payload={
+                        "campaign_name": campaign.name,
+                        "reward_type": campaign.reward_type.value,
+                        "product_name": delivery.product_name_snapshot,
+                    },
+                )
+            )
+
+    await db.flush()
     return claim

@@ -126,14 +126,30 @@ def menu_kb(lang: str) -> InlineKeyboardMarkup:
             _btn(t(lang, "btn_campaigns"), "menu:campaigns", icon="featured", style="success"),
         ],
     ])
+def campaigns_menu_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "btn_discount_campaigns"), "menu:discounts", icon="rewards", style="success")],
+        [_btn(t(lang, "btn_referrals"), "menu:referrals", icon="rewards", style="success")],
+        [_btn(t(lang, "btn_milestones"), "menu:milestones", icon="rewards", style="success")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
 def campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
     rows = [
         [_btn(t(lang, "campaign_claim_button"), f"campaignclaim:{campaign['id']}", icon="rewards", style="success")]
         for campaign in campaigns
     ]
-    rows.append([_btn(t(lang, "btn_referrals"), "menu:referrals", icon="rewards", style="success")])
+    rows.append([_btn(t(lang, "btn_back"), "menu:campaigns", icon="back")])
     rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
     return _markup(rows)
+
+
+def milestones_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "btn_back"), "menu:campaigns", icon="back")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
 
 
 def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
@@ -450,9 +466,17 @@ def help_kb(lang: str, links: dict[str, str]) -> InlineKeyboardMarkup:
 
 def profile_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
-        [_btn(t(lang, "btn_my_recipients"), "menu:recipients", icon="profile", style="success")],
+        [_btn(t(lang, "btn_my_rewards"), "menu:rewards", icon="featured", style="success")],
+        [_btn(t(lang, "btn_my_recipients"), "menu:recipients", icon="profile")],
         [_btn(t(lang, "btn_change_language"), "menu:language", icon="language")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
+
+def my_rewards_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "btn_back"), "menu:profile", icon="back")],
     ])
 
 

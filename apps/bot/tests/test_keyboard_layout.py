@@ -146,7 +146,7 @@ def test_pending_orders_navigation_preserves_list_context(lang):
     assert regular_detail_back.callback_data == "menu:orders"
 
 @pytest.mark.parametrize("lang", ["en", "am"])
-def test_profile_menu_has_green_my_recipients_button(lang):
+def test_profile_menu_has_green_my_rewards_button(lang):
     markup = profile_kb(lang)
     buttons = {
         button.callback_data: button
@@ -154,7 +154,8 @@ def test_profile_menu_has_green_my_recipients_button(lang):
         for button in row
     }
 
+    assert "menu:rewards" in buttons
+    assert buttons["menu:rewards"].style == "success"
     assert "menu:recipients" in buttons
-    assert buttons["menu:recipients"].style == "success"
     assert buttons["menu:language"].style is None
     assert buttons["menu:home"].style is None

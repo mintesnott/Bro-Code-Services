@@ -2,6 +2,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from app.models import (
     BankTransaction,
@@ -10,6 +11,7 @@ from app.models import (
     Device,
     PaymentMethod,
     WalletAccount,
+    WalletDepositNotificationOutbox,
     WalletDepositStatus,
     WalletTransaction,
 )
@@ -20,8 +22,8 @@ from app.services.wallet_deposits import (
 )
 
 
-async def make_customer(db):
-    customer = Customer(full_name="Wallet Deposit Test")
+async def make_customer(db, telegram_id=None):
+    customer = Customer(full_name="Wallet Deposit Test", telegram_id=telegram_id)
     db.add(customer)
     await db.flush()
     return customer
@@ -55,7 +57,7 @@ async def test_deposit_claim_does_not_credit_until_matching_bank_transaction(db)
 
 @pytest.mark.asyncio
 async def test_matching_bank_transaction_verifies_deposit_and_credits_wallet(db):
-    customer = await make_customer(db)
+    customer = await make_customer(db, telegram_id=123456789)
     device = await make_device(db)
 
     deposit = await create_wallet_deposit(
@@ -106,6 +108,19 @@ async def test_matching_bank_transaction_verifies_deposit_and_credits_wallet(db)
     assert wallet.balance == Decimal("50.00")
     assert len(entries) == 1
     assert entries[0].amount == Decimal("50.00")
+
+    notifications = (
+        await db.scalars(
+            select(WalletDepositNotificationOutbox).where(
+                WalletDepositNotificationOutbox.deposit_id == deposit.id
+            )
+        )
+    ).all()
+    assert len(notifications) == 1
+    assert notifications[0].recipient_type == "customer"
+    assert notifications[0].event_type == "customer_verified"
+    assert notifications[0].recipient_telegram_id == 123456789
+    assert notifications[0].status == "pending"
 
 
 @pytest.mark.asyncio

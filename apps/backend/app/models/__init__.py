@@ -41,3 +41,5 @@ from app.models.rewards import (  # noqa: F401
     RewardCampaignDraw,
     RewardCampaignDrawWinner,
 )
+
+from app.models.wallet_notification import WalletDepositNotificationOutbox  # noqa: F401

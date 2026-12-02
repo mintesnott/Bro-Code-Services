@@ -4,7 +4,7 @@ import logging
 import math
 import re
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import quote
 
@@ -33,6 +33,7 @@ from bot.texts import (
     esc,
     instruction_text,
     money,
+    method_label,
     order_items_text,
     progress_line,
     status_label,
@@ -47,6 +48,8 @@ router = Router()
 class Flow(StatesGroup):
     field = State()          # collecting the details a product needs (phone number, username...)
     proof = State()          # waiting for the customer's SMS / transaction number
+    wallet_deposit_amount = State()
+    wallet_deposit_reference = State()
     bank_account = State()   # CBE bank transfer without a number: last 4 digits
     bank_name = State()      # CBE bank transfer without a number: name on the account
     recipient_label = State()
@@ -93,6 +96,14 @@ async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None
 
 
 async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> None:
+    if (
+        isinstance(exc, BackendError)
+        and exc.status == 409
+        and exc.message.casefold() == "insufficient wallet balance."
+    ):
+        await _send(target, t(lang, "wallet_insufficient_balance"))
+        return
+
     unreachable = isinstance(exc, BackendError) and exc.status == 0
     if not unreachable:
         status = getattr(exc, "status", "?")
@@ -117,6 +128,15 @@ def _methods(accounts: list[dict]) -> list[str]:
         if account["method"] not in seen:
             seen.append(account["method"])
     return seen
+
+
+
+def _order_methods(order: dict) -> list[str]:
+    methods = _methods(order.get("payment_accounts") or [])
+    currency = str(order.get("currency") or "").upper()
+    if currency == "ETB" and "wallet" not in methods:
+        methods.append("wallet")
+    return methods
 
 
 def _minutes_left(expires_at: str | None, fallback: int) -> int:
@@ -259,10 +279,12 @@ async def cmd_cart(message: Message, state: FSMContext, store: Store, backend: B
 
 
 @router.message(Command("wallet"))
-async def cmd_wallet(message: Message, state: FSMContext, store: Store) -> None:
+async def cmd_wallet(
+    message: Message, state: FSMContext, store: Store, backend: Backend
+) -> None:
     await state.clear()
     lang = await _lang(store, message.from_user.id)
-    await message.answer(t(lang, "wallet_coming_soon"))
+    await show_wallet(message, lang, backend, message.from_user.id)
 
 
 @router.message(Command("orders"))
@@ -351,12 +373,12 @@ async def btn_pending(message: Message, state: FSMContext, store: Store, backend
 
 
 @router.message(F.text.in_(MENU_LABELS["wallet"]))
-async def btn_wallet(message: Message, state: FSMContext, store: Store) -> None:
+async def btn_wallet(
+    message: Message, state: FSMContext, store: Store, backend: Backend
+) -> None:
     await state.clear()
-    await message.answer(
-        t(await _lang(store, message.from_user.id), "wallet_coming_soon"),
-        parse_mode="HTML",
-    )
+    lang = await _lang(store, message.from_user.id)
+    await show_wallet(message, lang, backend, message.from_user.id)
 
 
 @router.message(F.text.in_(MENU_LABELS["profile"]))
@@ -432,7 +454,7 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
     elif target == "pending":
         await show_pending(call, lang, backend, call.from_user.id)
     elif target == "wallet":
-        await _send(call, t(lang, "wallet_coming_soon"))
+        await show_wallet(call, lang, backend, call.from_user.id)
     elif target == "profile":
         await show_profile(call, lang, backend, call.from_user)
     elif target == "recipients":
@@ -594,7 +616,7 @@ async def cart_checkout_callback(
     )
     await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
 
-    methods = _methods(order["payment_accounts"])
+    methods = _order_methods(order)
     if not methods:
         await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
         return
@@ -940,6 +962,285 @@ async def show_pending(target: Message | CallbackQuery, lang: str, backend: Back
         t(lang, "pending_title"),
         kb.orders_kb(lang, waiting, pending_view=True),
     )
+
+
+@router.callback_query(F.data == "wallet:refresh")
+async def wallet_refresh(
+    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend
+) -> None:
+    await state.clear()
+    lang = await _lang(store, call.from_user.id)
+    await show_wallet(call, lang, backend, call.from_user.id)
+
+
+@router.callback_query(F.data == "wallet:deposit")
+async def wallet_deposit_start(
+    call: CallbackQuery, state: FSMContext, store: Store
+) -> None:
+    await state.clear()
+    lang = await _lang(store, call.from_user.id)
+    await _send(call, t(lang, "wallet_deposit_title"), kb.wallet_deposit_methods_kb(lang))
+
+
+@router.callback_query(F.data.startswith("wallet:deposit_method:"))
+async def wallet_deposit_choose_method(
+    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    method = call.data.rsplit(":", 1)[-1]
+    if method not in {"telebirr", "bank_transfer"}:
+        await call.answer()
+        return
+
+    try:
+        accounts = await backend.receiving_accounts()
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    accounts = [a for a in accounts if a.get("method") == method]
+    if not accounts:
+        await _send(
+            call,
+            t(lang, "wallet_no_receiving_accounts"),
+            kb.wallet_deposit_methods_kb(lang),
+        )
+        return
+
+    await state.clear()
+    await state.update_data(method=method)
+    await _send(
+        call,
+        t(lang, "wallet_deposit_title"),
+        kb.wallet_receiving_accounts_kb(lang, method, accounts),
+    )
+
+
+@router.callback_query(F.data.startswith("wallet:acct:"))
+async def wallet_deposit_choose_account(
+    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    account_id = call.data.removeprefix("wallet:acct:")
+    if not account_id:
+        await call.answer()
+        return
+
+    try:
+        accounts = await backend.receiving_accounts()
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    account = next(
+        (item for item in accounts if str(item.get("id")) == account_id),
+        None,
+    )
+    if account is None or account.get("method") not in {"telebirr", "bank_transfer"}:
+        await _send(
+            call,
+            t(lang, "wallet_no_receiving_accounts"),
+            kb.wallet_deposit_methods_kb(lang),
+        )
+        return
+
+    method = str(account["method"])
+
+    await state.clear()
+    await state.update_data(
+        method=method,
+        receiving_account_id=account_id,
+    )
+    await state.set_state(Flow.wallet_deposit_amount)
+
+    details = (
+        f"🏦 <b>{esc(str(account.get('label') or method_label(lang, method)))}</b>\n"
+        f"Account name: <b>{esc(str(account.get('account_name') or '—'))}</b>\n"
+        f"Account number: <code>{esc(str(account.get('account_number') or '—'))}</code>"
+    )
+    instructions = account.get("instructions")
+    if instructions:
+        details += f"\n\n{esc(str(instructions))}"
+
+    await _send(
+        call,
+        details + "\n\n" + t(lang, "wallet_deposit_amount_prompt"),
+    )
+
+
+@router.message(Flow.wallet_deposit_amount, F.text)
+async def wallet_deposit_get_amount(
+    message: Message, state: FSMContext, store: Store
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    raw = (message.text or "").strip()
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation:
+        await message.answer(t(lang, "wallet_deposit_invalid_amount"))
+        return
+
+    if (
+        not amount.is_finite()
+        or amount <= 0
+        or amount > Decimal("9999999999.99")
+        or amount.as_tuple().exponent < -2
+    ):
+        await message.answer(t(lang, "wallet_deposit_invalid_amount"))
+        return
+
+    await state.update_data(amount=f"{amount:.2f}")
+    await state.set_state(Flow.wallet_deposit_reference)
+    await message.answer(t(lang, "wallet_deposit_reference_prompt"))
+
+
+@router.message(Flow.wallet_deposit_amount)
+async def wallet_deposit_amount_not_text(message: Message, store: Store) -> None:
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "wallet_deposit_invalid_amount"))
+
+
+@router.message(Flow.wallet_deposit_reference, F.text)
+async def wallet_deposit_get_reference(
+    message: Message, state: FSMContext, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    reference = (message.text or "").strip()
+    if not 4 <= len(reference) <= 100:
+        await message.answer(t(lang, "wallet_deposit_invalid_reference"))
+        return
+
+    data = await state.get_data()
+    payload = {
+        "telegram_id": message.from_user.id,
+        "amount": data["amount"],
+        "method": data["method"],
+        "reference": reference,
+        "receiving_account_id": data["receiving_account_id"],
+    }
+    try:
+        deposit = await backend.create_wallet_deposit(payload)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    await state.clear()
+    status = str(deposit.get("status") or "pending")
+    status_key = f"wallet_status_{status}"
+    try:
+        translated_status = t(lang, status_key)
+    except KeyError:
+        translated_status = esc(status.replace("_", " ").title())
+
+    await message.answer(
+        t(
+            lang,
+            "wallet_deposit_submitted",
+            amount=money(deposit.get("amount") or data["amount"]),
+            currency=esc(str(deposit.get("currency") or "ETB")),
+            status=translated_status,
+        ),
+        parse_mode="HTML",
+        reply_markup=kb.wallet_history_kb(lang),
+    )
+
+
+@router.message(Flow.wallet_deposit_reference)
+async def wallet_deposit_reference_not_text(message: Message, store: Store) -> None:
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "wallet_deposit_invalid_reference"))
+
+
+@router.callback_query(F.data == "wallet:deposits")
+async def wallet_show_deposits(
+    call: CallbackQuery, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    try:
+        deposits = await backend.wallet_deposits(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    lines = [t(lang, "wallet_deposits_title"), "━━━━━━━━━━━━━━━━━━"]
+    if not deposits:
+        lines.append(t(lang, "wallet_deposits_empty"))
+    else:
+        for item in deposits:
+            status = str(item.get("status") or "pending")
+            try:
+                label = t(lang, f"wallet_status_{status}")
+            except KeyError:
+                label = esc(status.replace("_", " ").title())
+            lines.append(
+                t(
+                    lang,
+                    "wallet_deposit_item",
+                    amount=money(item.get("amount") or 0),
+                    currency=esc(str(item.get("currency") or "ETB")),
+                    status=label,
+                    reference=esc(str(item.get("claimed_reference") or "—")),
+                    date=esc(_date(item.get("created_at"))),
+                )
+            )
+
+    await _send(call, "\n".join(lines), kb.wallet_history_kb(lang))
+
+
+@router.callback_query(F.data == "wallet:transactions")
+async def wallet_show_transactions(
+    call: CallbackQuery, store: Store, backend: Backend
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    try:
+        transactions = await backend.wallet_transactions(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
+    lines = [t(lang, "wallet_transactions_title"), "━━━━━━━━━━━━━━━━━━"]
+    if not transactions:
+        lines.append(t(lang, "wallet_transactions_empty"))
+    else:
+        for item in transactions:
+            transaction_type = esc(
+                str(item.get("transaction_type") or "transaction").replace("_", " ").title()
+            )
+            lines.append(
+                t(
+                    lang,
+                    "wallet_transaction_item",
+                    type=transaction_type,
+                    amount=money(item.get("amount") or 0),
+                    currency=esc(str(item.get("currency") or "ETB")),
+                    balance=money(item.get("balance_after") or 0),
+                    date=esc(_date(item.get("created_at"))),
+                )
+            )
+
+    await _send(call, "\n".join(lines), kb.wallet_history_kb(lang))
+
+
+async def show_wallet(
+    target: Message | CallbackQuery,
+    lang: str,
+    backend: Backend,
+    telegram_id: int,
+) -> None:
+    try:
+        wallet = await backend.wallet(telegram_id)
+    except BackendError as exc:
+        await _error(target, lang, exc)
+        return
+
+    balance = money(Decimal(str(wallet.get("balance") or 0)))
+    currency = esc(str(wallet.get("currency") or "ETB"))
+    text = (
+        f"{t(lang, 'wallet_title')}\n"
+        f"━━━━━━━━━━━━━━━━━━\n"
+        f"{t(lang, 'wallet_overview', balance=balance, currency=currency)}"
+    )
+    await _send(target, text, kb.wallet_kb(lang))
 
 
 async def show_profile(target: Message | CallbackQuery, lang: str, backend: Backend, user: User) -> None:
@@ -2064,7 +2365,7 @@ async def confirm(
     await store.watch(order["order_number"], call.from_user.id, state_key(order["status"], None))
     await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
 
-    methods = _methods(order["payment_accounts"])
+    methods = _order_methods(order)
     if not methods:
         await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
         return
@@ -2079,15 +2380,26 @@ async def confirm(
 # ------------------------------------------------------------------ paying
 async def _show_methods(call: CallbackQuery, lang: str, backend: Backend, order_number: str) -> None:
     try:
+        order = await backend.order(order_number, call.from_user.id)
         accounts = await backend.receiving_accounts()
     except BackendError as exc:
         await _error(call, lang, exc)
         return
-    methods = _methods(accounts)
+
+    order["payment_accounts"] = [
+        account for account in accounts
+        if account.get("method") != "wallet"
+    ]
+    methods = _order_methods(order)
     if not methods:
         await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
         return
-    await _send(call, t(lang, "choose_method", order=esc(order_number)), kb.methods_kb(lang, order_number, methods))
+
+    await _send(
+        call,
+        t(lang, "choose_method", order=esc(order_number)),
+        kb.methods_kb(lang, order_number, methods),
+    )
 
 
 @router.callback_query(F.data.startswith("paymethods:"))
@@ -2098,7 +2410,10 @@ async def pay_methods(call: CallbackQuery, state: FSMContext, store: Store, back
 
 
 @router.callback_query(F.data.startswith("pay:"))
-async def pay(call: CallbackQuery, state: FSMContext, store: Store, backend: Backend) -> None:
+async def pay(
+    call: CallbackQuery, state: FSMContext, store: Store, backend: Backend,
+    bot: Bot, settings: Settings,
+) -> None:
     lang = await _lang(store, call.from_user.id)
     try:
         _, order_number, method = call.data.split(":", 2)
@@ -2106,11 +2421,26 @@ async def pay(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
         if order["status"] != "pending_payment":
             await _send(call, t(lang, "order_not_payable", status=status_label(lang, order["status"])))
             return
-        accounts = [a for a in await backend.receiving_accounts() if a["method"] == method]
-        info = await backend.info()
+
+        if method == "wallet":
+            result = await backend.pay_order_with_wallet(order_number, call.from_user.id)
+        else:
+            accounts = [a for a in await backend.receiving_accounts() if a["method"] == method]
+            info = await backend.info()
     except (BackendError, ValueError) as exc:
         await _error(call, lang, exc)
         return
+
+    if method == "wallet":
+        await state.clear()
+        await store.set_state(
+            order_number,
+            state_key(result["order_status"], result["payment"]["status"]),
+        )
+        await logs.publish_purchase(bot, backend, settings, order_number, call.from_user.id)
+        await _send(call, t(lang, "proof_verified", order=order_number), kb.back_menu_kb(lang))
+        return
+
     if not accounts:
         await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
         return
@@ -2129,7 +2459,6 @@ async def pay(call: CallbackQuery, state: FSMContext, store: Store, backend: Bac
     await state.set_state(Flow.proof)
     await state.update_data(order_number=order_number, method=method)
     await _send(call, text, kb.pay_kb(lang, order_number))
-
 
 async def _submit_claim(
     message: Message, state: FSMContext, store: Store, backend: Backend,

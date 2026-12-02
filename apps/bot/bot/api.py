@@ -67,6 +67,48 @@ class Backend:
     async def receiving_accounts(self) -> list[dict]:
         return await self._request("GET", "/bot/receiving-accounts")
 
+    # ---- customer wallet
+    async def wallet(self, telegram_id: int) -> dict:
+        return await self._request(
+            "GET",
+            "/bot/wallet",
+            params={"telegram_id": telegram_id},
+        )
+
+    async def create_wallet_deposit(self, payload: dict) -> dict:
+        return await self._request(
+            "POST",
+            "/bot/wallet/deposits",
+            json=payload,
+        )
+
+    async def wallet_deposits(
+        self, telegram_id: int, limit: int = 10
+    ) -> list[dict]:
+        return await self._request(
+            "GET",
+            "/bot/wallet/deposits",
+            params={"telegram_id": telegram_id, "limit": limit},
+        )
+
+    async def wallet_transactions(
+        self, telegram_id: int, limit: int = 20
+    ) -> list[dict]:
+        return await self._request(
+            "GET",
+            "/bot/wallet/transactions",
+            params={"telegram_id": telegram_id, "limit": limit},
+        )
+
+    async def pay_order_with_wallet(
+        self, order_number: str, telegram_id: int
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/orders/{order_number}/wallet-payment",
+            params={"telegram_id": telegram_id},
+        )
+
     # ---- customers and orders
     async def upsert_customer(
         self,
@@ -463,6 +505,42 @@ class Backend:
         return await self._request(
             "POST",
             f"/bot/product-notifications/outbox/{outbox_id}/failed",
+            json={
+                "lease_token": lease_token,
+                "error": error[:1000],
+                "permanent": permanent,
+            },
+        )
+
+    # ---- durable wallet deposit notification outbox
+    async def claim_wallet_deposit_notification_outbox(
+        self, limit: int = 20
+    ) -> list[dict]:
+        return await self._request(
+            "POST",
+            "/bot/wallet-deposit-notifications/outbox/claim",
+            params={"limit": limit},
+        )
+
+    async def acknowledge_wallet_deposit_notification_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/wallet-deposit-notifications/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_wallet_deposit_notification_outbox(
+        self,
+        outbox_id: str,
+        lease_token: str,
+        error: str,
+        permanent: bool = False,
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/wallet-deposit-notifications/outbox/{outbox_id}/failed",
             json={
                 "lease_token": lease_token,
                 "error": error[:1000],

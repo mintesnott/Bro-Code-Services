@@ -24,6 +24,7 @@ from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
+from app.services.wallet_notifications import enqueue_wallet_deposit_notifications
 
 
 async def create_wallet_deposit(
@@ -162,6 +163,8 @@ async def _credit_verified_deposit(
     deposit.verification_method = VerificationMethod.AUTO
     deposit.verified_at = now
     deposit.review_reason = None
+
+    await enqueue_wallet_deposit_notifications(db, deposit)
 
     tx.wallet_deposit_id = deposit.id
     tx.status = BankTransactionStatus.MATCHED

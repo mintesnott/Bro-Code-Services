@@ -12,6 +12,7 @@ from app.models import (
     Device,
     PaymentMethod,
     WalletAccount,
+    WalletDepositNotificationOutbox,
     WalletDeposit,
     WalletDepositStatus,
     WalletTransaction,
@@ -21,7 +22,7 @@ from app.services.wallet_admin import approve_wallet_deposit, reject_wallet_depo
 
 
 async def actors(db):
-    customer = Customer(full_name="Wallet review customer")
+    customer = Customer(full_name="Wallet review customer", telegram_id=123456789)
     admin = AdminUser(
         email="wallet-review@test.local",
         full_name="Wallet reviewer",
@@ -75,6 +76,30 @@ async def test_admin_approves_deposit_with_matching_independent_evidence(db):
     assert wallet.balance == Decimal("50.00")
     assert len(entries) == 1
     assert tx.status == BankTransactionStatus.MATCHED
+
+    notifications = (
+        await db.scalars(
+            select(WalletDepositNotificationOutbox).where(
+                WalletDepositNotificationOutbox.deposit_id == deposit.id
+            )
+        )
+    ).all()
+    assert len(notifications) == 4
+    customer_notifications = [
+        item for item in notifications if item.recipient_type == "customer"
+    ]
+    admin_notifications = [
+        item for item in notifications if item.recipient_type == "admin"
+    ]
+    assert len(customer_notifications) == 1
+    assert customer_notifications[0].event_type == "customer_verified"
+    assert customer_notifications[0].recipient_telegram_id == 123456789
+    assert len(admin_notifications) == 3
+    assert {item.recipient_telegram_id for item in admin_notifications} == {
+        9001, 9002, 9003
+    }
+    assert all(item.event_type == "admin_manually_approved" for item in admin_notifications)
+    assert all(item.status == "pending" for item in notifications)
 
 
 @pytest.mark.asyncio

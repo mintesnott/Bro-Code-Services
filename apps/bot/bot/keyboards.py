@@ -10,7 +10,7 @@ from bot.visual import button_icon, button_text, visual_key_for_name
 
 # Telegram limits button data to 64 bytes, so buttons carry ids, never names.
 
-METHOD_ICONS = {"telebirr": "📱", "cbe_birr": "🏦", "bank_transfer": "🏦"}
+METHOD_ICONS = {"telebirr": "📱", "cbe_birr": "🏦", "bank_transfer": "🏦", "wallet": "👛"}
 
 
 ORDER_STATUS_ICONS = {
@@ -244,7 +244,7 @@ def purchase_method_kb(
             _btn(t(lang, "btn_change_reward"), "buynowreward",
                  icon="ticket"),
             _btn(t(lang, "btn_remove_reward"), "buynowreward:remove",
-                 icon="close", style="danger"),
+                 style="danger"),
         ])
     else:
         rows.append([
@@ -289,7 +289,7 @@ def confirm_kb(lang: str, *, add_to_cart: bool = False) -> InlineKeyboardMarkup:
 
 def methods_kb(lang: str, order_number: str, methods: list[str]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "bank_transfer"}.get(m, "payments"), style="primary")] for m in methods
+        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "bank_transfer", "wallet": "welcome_wallet"}.get(m, "payments"), style="primary")] for m in methods
     ]
     rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")])
     return _markup(rows)
@@ -301,6 +301,47 @@ def pay_kb(lang: str, order_number: str) -> InlineKeyboardMarkup:
         [_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")],
     ])
 
+
+
+def wallet_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "wallet_btn_deposit"), "wallet:deposit", icon="payments", style="success")],
+        [
+            _btn(t(lang, "wallet_btn_deposit_history"), "wallet:deposits", icon="receipt"),
+            _btn(t(lang, "wallet_btn_transactions"), "wallet:transactions", icon="receipt"),
+        ],
+        [_btn(t(lang, "wallet_btn_refresh"), "wallet:refresh")],
+        [_btn(t(lang, "btn_back"), "menu:home", icon="back")],
+    ])
+
+
+def wallet_deposit_methods_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(method_label(lang, "telebirr"), "wallet:deposit_method:telebirr", icon="telebirr")],
+        [_btn(method_label(lang, "bank_transfer"), "wallet:deposit_method:bank_transfer", icon="bank_transfer")],
+        [_btn(t(lang, "btn_back"), "wallet:refresh", icon="back")],
+    ])
+
+
+def wallet_receiving_accounts_kb(
+    lang: str, method: str, accounts: list[dict]
+) -> InlineKeyboardMarkup:
+    rows = [
+        [_btn(
+            str(account.get("label") or account.get("account_name") or account.get("account_number") or method)[:50],
+            f"wallet:acct:{account['id']}",
+            icon="payments",
+        )]
+        for account in accounts
+    ]
+    rows.append([_btn(t(lang, "btn_back"), "wallet:deposit", icon="back")])
+    return _markup(rows)
+
+
+def wallet_history_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([[
+        _btn(t(lang, "btn_back"), "wallet:refresh", icon="back"),
+    ]])
 
 def back_orders_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([[_btn(t(lang, "btn_back"), "menu:orders", icon="back")]])

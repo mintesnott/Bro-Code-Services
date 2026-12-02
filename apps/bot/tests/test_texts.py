@@ -31,7 +31,7 @@ def test_placeholders_match_between_languages():
 
 def test_methods_are_defined_for_every_language():
     for lang in LANGS:
-        assert set(METHODS[lang]) == {"telebirr", "cbe_birr", "bank_transfer"}
+        assert set(METHODS[lang]) == {"telebirr", "cbe_birr", "bank_transfer", "wallet"}
 
 
 def test_every_status_has_a_label_in_both_languages():

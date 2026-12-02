@@ -332,3 +332,90 @@ async def test_cart_reward_preview_rejects_empty_cart(client, bot_h):
     )
 
     assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_direct_order_reward_preview_calculates_discount_without_mutating_claim(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7110)
+    code = await _create_discount_claim(
+        db,
+        7110,
+        eligible_products=[catalog.p5],
+        code="DIRECT-PREVIEW-VALID",
+    )
+
+    response = await client.post(
+        f"{API}/bot/orders/reward-preview",
+        headers=bot_h,
+        json={
+            "telegram_id": 7110,
+            "items": [_order_item(catalog.p5.id, quantity=2)],
+            "reward_code": code,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is True
+    assert result["provisional"] is True
+    assert Decimal(result["subtotal_amount"]) == Decimal("10.00")
+    assert Decimal(result["eligible_subtotal_amount"]) == Decimal("10.00")
+    assert Decimal(result["discount_amount"]) == Decimal("5.00")
+    assert Decimal(result["total_amount"]) == Decimal("5.00")
+
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.code_hash == hashlib.sha256(code.encode()).hexdigest()
+        )
+    )
+    assert claim is not None
+    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.order_id is None
+    assert claim.reserved_cost == Decimal("100.00")
+
+
+@pytest.mark.asyncio
+async def test_direct_order_reward_preview_returns_invalid_result_for_unknown_code(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7111)
+
+    response = await client.post(
+        f"{API}/bot/orders/reward-preview",
+        headers=bot_h,
+        json={
+            "telegram_id": 7111,
+            "items": [_order_item(catalog.p5.id)],
+            "reward_code": "UNKNOWN-DIRECT-PREVIEW",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is False
+    assert result["provisional"] is True
+    assert Decimal(result["subtotal_amount"]) == Decimal("5.00")
+    assert Decimal(result["discount_amount"]) == Decimal("0.00")
+    assert Decimal(result["total_amount"]) == Decimal("5.00")
+
+@pytest.mark.asyncio
+async def test_checkout_returns_structured_error_for_unknown_reward_code(
+    client, bot_h, catalog
+):
+    await register_customer(client, bot_h, 7199)
+
+    response = await _place_discounted_order(
+        client,
+        bot_h,
+        7199,
+        [_order_item(catalog.p5.id)],
+        "UNKNOWN-CHECKOUT-CODE",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "reward_unavailable"
+    assert response.json()["detail"]["message"] == (
+        "Invalid or unavailable reward code."
+    )

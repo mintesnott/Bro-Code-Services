@@ -113,6 +113,12 @@ class CartRewardPreviewIn(BaseModel):
     reward_code: str = Field(min_length=1, max_length=128)
 
 
+class OrderRewardPreviewIn(BaseModel):
+    telegram_id: int
+    items: list[OrderItemIn] = Field(min_length=1, max_length=20)
+    reward_code: str = Field(min_length=1, max_length=128)
+
+
 class RewardPreviewOut(BaseModel):
     is_valid: bool
     message: str | None = None

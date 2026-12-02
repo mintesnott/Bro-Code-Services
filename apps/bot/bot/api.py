@@ -130,6 +130,7 @@ class Backend:
         is_gift: bool = False,
         recipient_data: dict[str, str] | None = None,
         saved_recipient_id: str | None = None,
+        reward_code: str | None = None,
     ) -> dict:
         item = {
             "product_id": product_id,
@@ -142,10 +143,25 @@ class Backend:
         if saved_recipient_id is not None:
             item["saved_recipient_id"] = saved_recipient_id
 
+        payload = {"telegram_id": telegram_id, "items": [item]}
+        if reward_code is not None:
+            payload["reward_code"] = reward_code
+        return await self._request("POST", "/bot/orders", json=payload)
+
+    async def preview_order_reward(
+        self,
+        telegram_id: int,
+        items: list[dict],
+        reward_code: str,
+    ) -> dict:
         return await self._request(
             "POST",
-            "/bot/orders",
-            json={"telegram_id": telegram_id, "items": [item]},
+            "/bot/orders/reward-preview",
+            json={
+                "telegram_id": telegram_id,
+                "items": items,
+                "reward_code": reward_code,
+            },
         )
 
     # ---- customer cart
@@ -214,6 +230,15 @@ class Backend:
             "DELETE",
             f"/bot/cart/items/{item_id}",
             params={"telegram_id": telegram_id},
+        )
+
+    async def preview_cart_reward(
+        self, telegram_id: int, reward_code: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            "/bot/cart/reward-preview",
+            json={"telegram_id": telegram_id, "reward_code": reward_code},
         )
 
     async def checkout_cart(

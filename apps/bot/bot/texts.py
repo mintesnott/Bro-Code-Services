@@ -52,6 +52,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "cart_stock_changed": "The available stock changed. Please review your cart and try again.",
         "cart_checkout_unavailable": "Your cart could not be checked out. It may be empty or stock may have changed. Please review it and try again.",
         "btn_checkout": "✅ Checkout",
+        "btn_apply_reward": "🎟 Apply reward code",
+        "btn_change_reward": "🔄 Change code",
+        "btn_remove_reward": "✖ Remove code",
+        "cart_reward_prompt": "🎟 <b>Enter your reward code</b>\nSend the code as a message. You can also use /cancel to stop.",
+        "cart_reward_invalid": "❌ <b>Reward code not applied</b>\n{message}\n\nYou can try another code.",
+        "cart_reward_preview": (
+            "🎟 <b>REWARD CODE PREVIEW</b>\\n"
+            "Original subtotal: {subtotal} {currency}\\n"
+            "Eligible subtotal: {eligible} {currency}\\n"
+            "Discount: <b>−{discount} {currency}</b>\\n"
+            "Estimated total: <b>{total} {currency}</b>\\n\\n"
+            "<i>Provisional only. The code and discount will be revalidated at checkout.</i>"
+        ),
         "btn_remove": "🗑 Remove",
         "btn_continue_shopping": "🛍 Continue shopping",
         "btn_view_cart": "🛒 View cart",
@@ -311,6 +324,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "cart_stock_changed": "ያለው የክምችት ብዛት ተቀይሯል። እባክዎ ጋሪዎን ይመልከቱና እንደገና ይሞክሩ።",
         "cart_checkout_unavailable": "ጋሪዎን ማዘዝ አልተቻለም። ባዶ ሊሆን ወይም የክምችት ብዛት ሊቀየር ይችላል። እባክዎ ይመልከቱትና እንደገና ይሞክሩ።",
         "btn_checkout": "✅ ይዘዙ",
+        "btn_apply_reward": "🎟 የሽልማት ኮድ ያስገቡ",
+        "btn_change_reward": "🔄 ኮዱን ይቀይሩ",
+        "btn_remove_reward": "✖ ኮዱን ያስወግዱ",
+        "cart_reward_prompt": "🎟 <b>የሽልማት ኮድዎን ያስገቡ</b>\\nኮዱን እንደ መልዕክት ይላኩ። ለማቋረጥ /cancel ይጠቀሙ።",
+        "cart_reward_invalid": "❌ <b>የሽልማት ኮዱ አልተተገበረም</b>\\n{message}\\n\\nሌላ ኮድ መሞከር ይችላሉ።",
+        "cart_reward_preview": (
+            "🎟 <b>የሽልማት ኮድ ቅድመ እይታ</b>\\n"
+            "የመጀመሪያ ድምር: {subtotal} {currency}\\n"
+            "ቅናሽ የሚተገበርበት ድምር: {eligible} {currency}\\n"
+            "ቅናሽ: <b>−{discount} {currency}</b>\\n"
+            "የሚጠበቅ የመጨረሻ ድምር: <b>{total} {currency}</b>\\n\\n"
+            "<i>ይህ ጊዜያዊ ቅድመ እይታ ነው። ኮዱና ቅናሹ በትዕዛዝ ጊዜ እንደገና ይረጋገጣሉ።</i>"
+        ),
         "btn_remove": "🗑 አስወግድ",
         "btn_continue_shopping": "🛍 ግዢውን ቀጥል",
         "btn_view_cart": "🛒 ጋሪውን ይመልከቱ",

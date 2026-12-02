@@ -3,6 +3,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -64,6 +65,7 @@ from app.schemas.order import (
     OrderCreated,
     OrderItemIn,
     OrderOut,
+    OrderRewardPreviewIn,
     PaymentClaimIn,
     PaymentClaimResult,
     PaymentPublic,
@@ -970,6 +972,73 @@ async def preview_cart_reward(payload: CartRewardPreviewIn, db: DbSession):
     try:
         _claim, eligible_subtotal, discount = await calculate_reward_discount(
             db, customer, payload.reward_code, currency, cart.items
+        )
+    except HTTPException as exc:
+        return RewardPreviewOut(
+            is_valid=False,
+            message=str(exc.detail),
+            subtotal_amount=subtotal,
+            eligible_subtotal_amount=Decimal("0.00"),
+            discount_amount=Decimal("0.00"),
+            total_amount=subtotal,
+            currency=currency,
+        )
+
+    return RewardPreviewOut(
+        is_valid=True,
+        message="Reward code applied. The discount will be revalidated at checkout.",
+        subtotal_amount=subtotal,
+        eligible_subtotal_amount=eligible_subtotal,
+        discount_amount=discount,
+        total_amount=subtotal - discount,
+        currency=currency,
+    )
+
+
+@router.post("/orders/reward-preview", response_model=RewardPreviewOut)
+async def preview_order_reward(payload: OrderRewardPreviewIn, db: DbSession):
+    customer = await _customer(db, payload.telegram_id)
+    product_ids = {line.product_id for line in payload.items}
+    products = {
+        product.id: product
+        for product in (
+            await db.scalars(select(Product).where(Product.id.in_(product_ids)))
+        ).all()
+    }
+
+    if len(products) != len(product_ids):
+        raise HTTPException(422, "One or more products are unavailable.")
+
+    preview_items = []
+    subtotal = Decimal("0.00")
+    currencies = set()
+
+    for line in payload.items:
+        product = products[line.product_id]
+        if (
+            not product.is_active
+            or not await category_chain_active(db, product.category_id)
+        ):
+            raise HTTPException(422, "One or more products are unavailable.")
+
+        _validated_product_input(product, line.customer_input)
+        currencies.add(product.currency)
+        subtotal += product.price * line.quantity
+        preview_items.append(
+            SimpleNamespace(
+                product_id=line.product_id,
+                quantity=line.quantity,
+                unit_price=product.price,
+            )
+        )
+
+    if len(currencies) != 1:
+        raise HTTPException(422, "All items in one order must use the same currency.")
+
+    currency = currencies.pop()
+    try:
+        _claim, eligible_subtotal, discount = await calculate_reward_discount(
+            db, customer, payload.reward_code, currency, preview_items
         )
     except HTTPException as exc:
         return RewardPreviewOut(

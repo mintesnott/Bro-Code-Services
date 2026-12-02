@@ -232,15 +232,32 @@ def purchase_back_kb(lang: str) -> InlineKeyboardMarkup:
     ])
 
 
-def purchase_method_kb(lang: str) -> InlineKeyboardMarkup:
-    return _markup([
+def purchase_method_kb(
+    lang: str, *, reward_applied: bool = False
+) -> InlineKeyboardMarkup:
+    rows = [
         [_btn(t(lang, "btn_add_to_cart"), "purchase:cart",
               icon="cart", style="success")],
+    ]
+    if reward_applied:
+        rows.append([
+            _btn(t(lang, "btn_change_reward"), "buynowreward",
+                 icon="ticket"),
+            _btn(t(lang, "btn_remove_reward"), "buynowreward:remove",
+                 icon="close", style="danger"),
+        ])
+    else:
+        rows.append([
+            _btn(t(lang, "btn_apply_reward"), "buynowreward",
+                 icon="ticket", style="primary")
+        ])
+    rows.extend([
         [_btn(t(lang, "btn_buy_now"), "purchase:now",
               icon="store", style="primary")],
         [_btn(t(lang, "btn_cancel"), "flow:cancel",
               icon="warning", style="danger")],
     ])
+    return _markup(rows)
 
 
 def gift_recipient_kb(lang: str, recipients: list[dict]) -> InlineKeyboardMarkup:
@@ -316,7 +333,9 @@ def orders_kb(
         rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
     return _markup(rows)
 
-def cart_kb(lang: str, items: list[dict]) -> InlineKeyboardMarkup:
+def cart_kb(
+    lang: str, items: list[dict], *, reward_applied: bool = False
+) -> InlineKeyboardMarkup:
     rows = []
     for item in items:
         item_id = str(item["id"])
@@ -332,6 +351,15 @@ def cart_kb(lang: str, items: list[dict]) -> InlineKeyboardMarkup:
         )
         rows.append(controls)
     if items:
+        if reward_applied:
+            rows.append([
+                _btn(t(lang, "btn_change_reward"), "cartreward", style="primary"),
+                _btn(t(lang, "btn_remove_reward"), "cartreward:remove", style="danger"),
+            ])
+        else:
+            rows.append([
+                _btn(t(lang, "btn_apply_reward"), "cartreward", style="primary")
+            ])
         rows.append([
             _btn(t(lang, "btn_checkout"), "cartcheckout", icon="success", style="success")
         ])

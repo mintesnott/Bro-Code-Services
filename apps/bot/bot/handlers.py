@@ -56,6 +56,8 @@ class Flow(StatesGroup):
     gift_phone = State()
     gift_telegram = State()
     gift_safaricom = State()
+    reward_code = State()  # waiting for an optional cart reward code
+    buy_now_reward_code = State()  # waiting for a Buy Now reward code
 
 
 # ------------------------------------------------------------------ helpers
@@ -466,13 +468,14 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
 @router.callback_query(F.data == "cartview")
 async def cart_view_callback(
     call: CallbackQuery,
+    state: FSMContext,
     store: Store,
     backend: Backend,
 ) -> None:
     lang = await _lang(store, call.from_user.id)
     try:
         await _ensure_customer(backend, call.from_user)
-        await show_cart(call, lang, backend, call.from_user.id)
+        await show_cart(call, lang, backend, call.from_user.id, state=state)
     except BackendError as exc:
         await _error(call, lang, exc)
 
@@ -480,6 +483,7 @@ async def cart_view_callback(
 @router.callback_query(F.data.startswith("cartinc:") | F.data.startswith("cartdec:"))
 async def cart_quantity_callback(
     call: CallbackQuery,
+    state: FSMContext,
     store: Store,
     backend: Backend,
 ) -> None:
@@ -494,13 +498,14 @@ async def cart_quantity_callback(
             None,
         )
         if item is None:
-            await _send(call, t(lang, "cart_item_missing"), kb.cart_kb(lang, cart.get("items", [])))
+            await _send(call, t(lang, "cart_item_missing"))
+            await show_cart(call, lang, backend, call.from_user.id, state=state)
             return
 
         quantity = int(item["quantity"])
         new_quantity = quantity + 1 if action == "cartinc" else quantity - 1
         if new_quantity < 1 or new_quantity > 20:
-            await show_cart(call, lang, backend, call.from_user.id)
+            await show_cart(call, lang, backend, call.from_user.id, state=state)
             return
 
         await backend.update_cart_item(
@@ -508,7 +513,8 @@ async def cart_quantity_callback(
             item_id,
             quantity=new_quantity,
         )
-        await show_cart(call, lang, backend, call.from_user.id)
+        await state.update_data(cart_reward_code=None, cart_reward_preview=None)
+        await show_cart(call, lang, backend, call.from_user.id, state=state)
     except BackendError as exc:
         if exc.status == 409:
             await _send(call, t(lang, "cart_stock_changed"), kb.cart_kb(lang, []))
@@ -519,6 +525,7 @@ async def cart_quantity_callback(
 @router.callback_query(F.data.startswith("cartdel:"))
 async def cart_remove_callback(
     call: CallbackQuery,
+    state: FSMContext,
     store: Store,
     backend: Backend,
 ) -> None:
@@ -527,7 +534,8 @@ async def cart_remove_callback(
     try:
         await _ensure_customer(backend, call.from_user)
         await backend.remove_cart_item(call.from_user.id, item_id)
-        await show_cart(call, lang, backend, call.from_user.id)
+        await state.update_data(cart_reward_code=None, cart_reward_preview=None)
+        await show_cart(call, lang, backend, call.from_user.id, state=state)
     except BackendError as exc:
         await _error(call, lang, exc)
 
@@ -544,9 +552,31 @@ async def cart_checkout_callback(
     lang = await _lang(store, call.from_user.id)
     try:
         await _ensure_customer(backend, call.from_user)
-        order = await backend.checkout_cart(call.from_user.id)
+        data = await state.get_data()
+        order = await backend.checkout_cart(
+            call.from_user.id,
+            reward_code=data.get("cart_reward_code"),
+        )
     except BackendError as exc:
-        if exc.status == 409:
+        if exc.code == "reward_unavailable":
+            await state.update_data(
+                cart_reward_code=None,
+                cart_reward_preview=None,
+            )
+            await show_cart(
+                call, lang, backend, call.from_user.id, state=state
+            )
+            if isinstance(call.message, Message):
+                await call.message.answer(
+                    t(
+                        lang,
+                        "cart_reward_invalid",
+                        message=esc(exc.message),
+                    ),
+                    parse_mode="HTML",
+                )
+        elif exc.status == 409:
+            await state.update_data(cart_reward_code=None, cart_reward_preview=None)
             await _send(
                 call,
                 t(lang, "cart_checkout_unavailable"),
@@ -574,6 +604,168 @@ async def cart_checkout_callback(
         t(lang, "order_created", order=order["order_number"]),
         kb.methods_kb(lang, order["order_number"], methods),
     )
+
+
+@router.callback_query(F.data == "buynowreward")
+async def buy_now_reward_prompt_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    data = await state.get_data()
+    if not data.get("product_id"):
+        await _send(call, t(lang, "session_expired"))
+        return
+    await state.set_state(Flow.buy_now_reward_code)
+    await _send(call, t(lang, "cart_reward_prompt"))
+
+
+@router.callback_query(F.data == "buynowreward:remove")
+async def buy_now_reward_remove_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await state.update_data(
+        buy_now_reward_code=None,
+        buy_now_reward_preview=None,
+    )
+    await state.set_state(None)
+    await _show_confirm(call, state, lang)
+
+
+@router.message(Flow.buy_now_reward_code, F.text)
+async def buy_now_reward_code_message(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    reward_code = (message.text or "").strip()
+    if not reward_code:
+        await message.answer(t(lang, "cart_reward_prompt"))
+        return
+
+    data = await state.get_data()
+    if not data.get("product_id"):
+        await state.clear()
+        await message.answer(t(lang, "session_expired"))
+        return
+
+    is_gift = bool(data.get("is_gift"))
+    saved_recipient_id = data.get("saved_recipient_id") if is_gift else None
+    recipient_data = (
+        data.get("recipient_data")
+        if is_gift and not saved_recipient_id
+        else None
+    )
+    item = {
+        "product_id": data["product_id"],
+        "quantity": 1,
+        "customer_input": data.get("answers", {}),
+        "is_gift": is_gift,
+    }
+    if recipient_data is not None:
+        item["recipient_data"] = recipient_data
+    if saved_recipient_id is not None:
+        item["saved_recipient_id"] = saved_recipient_id
+
+    try:
+        await _ensure_customer(backend, message.from_user)
+        preview = await backend.preview_order_reward(
+            message.from_user.id,
+            [item],
+            reward_code,
+        )
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    await state.set_state(None)
+    if not preview.get("is_valid"):
+        await message.answer(
+            t(lang, "cart_reward_invalid", message=esc(preview.get("message") or "")),
+            parse_mode="HTML",
+        )
+        await _show_confirm(message, state, lang)
+        return
+
+    await state.update_data(
+        buy_now_reward_code=reward_code,
+        buy_now_reward_preview=preview,
+    )
+    await _show_confirm(message, state, lang)
+
+
+@router.callback_query(F.data == "cartreward")
+async def cart_reward_prompt_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await state.set_state(Flow.reward_code)
+    await _send(call, t(lang, "cart_reward_prompt"))
+
+
+@router.callback_query(F.data == "cartreward:remove")
+async def cart_reward_remove_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    await state.update_data(cart_reward_code=None, cart_reward_preview=None)
+    await state.set_state(None)
+    await show_cart(call, lang, backend, call.from_user.id, state=state)
+
+
+@router.message(Flow.reward_code, F.text)
+async def cart_reward_code_message(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    reward_code = (message.text or "").strip()
+    if not reward_code:
+        await message.answer(t(lang, "cart_reward_prompt"))
+        return
+
+    try:
+        await _ensure_customer(backend, message.from_user)
+        preview = await backend.preview_cart_reward(message.from_user.id, reward_code)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    if not preview.get("is_valid"):
+        await message.answer(
+            t(lang, "cart_reward_invalid", message=esc(preview.get("message") or "")),
+            parse_mode="HTML",
+        )
+        await state.set_state(None)
+        await show_cart(message, lang, backend, message.from_user.id, state=state)
+        return
+
+    await state.update_data(
+        cart_reward_code=reward_code,
+        cart_reward_preview=preview,
+    )
+    await state.set_state(None)
+    await show_cart(message, lang, backend, message.from_user.id, state=state)
+
+
+@router.message(Flow.buy_now_reward_code)
+@router.message(Flow.reward_code)
+async def reward_code_non_text(message: Message, store: Store) -> None:
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "cart_reward_prompt"))
 
 
 @router.callback_query(F.data.startswith("refinvite:"))
@@ -1074,6 +1266,8 @@ async def show_cart(
     lang: str,
     backend: Backend,
     telegram_id: int,
+    *,
+    state: FSMContext | None = None,
 ) -> None:
     try:
         cart = await backend.cart(telegram_id)
@@ -1120,7 +1314,26 @@ async def show_cart(
         subtotal=subtotal,
         currency=currency,
     )
-    await _send(target, message, kb.cart_kb(lang, items))
+    data = await state.get_data() if state is not None else {}
+    preview = data.get("cart_reward_preview")
+    reward_applied = bool(
+        data.get("cart_reward_code") and preview and preview.get("is_valid")
+    )
+    if reward_applied:
+        message += "\n\n" + t(
+            lang,
+            "cart_reward_preview",
+            subtotal=money(preview.get("subtotal_amount", 0)),
+            eligible=money(preview.get("eligible_subtotal_amount", 0)),
+            discount=money(preview.get("discount_amount", 0)),
+            total=money(preview.get("total_amount", 0)),
+            currency=esc(preview.get("currency") or currency),
+        )
+    await _send(
+        target,
+        message,
+        kb.cart_kb(lang, items, reward_applied=reward_applied),
+    )
 
 
 # ------------------------------------------------------------------ browsing
@@ -1324,7 +1537,27 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
         name=format_product_name(data["product_name"]),
         price=money(data["price"]), details=details,
     )
-    await _send(target, text, kb.purchase_method_kb(lang))
+
+    preview = data.get("buy_now_reward_preview")
+    reward_applied = bool(
+        data.get("buy_now_reward_code") and preview and preview.get("is_valid")
+    )
+    if reward_applied:
+        text += "\n\n" + t(
+            lang,
+            "cart_reward_preview",
+            subtotal=money(preview.get("subtotal_amount", 0)),
+            eligible=money(preview.get("eligible_subtotal_amount", 0)),
+            discount=money(preview.get("discount_amount", 0)),
+            total=money(preview.get("total_amount", 0)),
+            currency=esc(preview.get("currency") or ""),
+        )
+
+    await _send(
+        target,
+        text,
+        kb.purchase_method_kb(lang, reward_applied=reward_applied),
+    )
 
 
 async def _start_product_fields(
@@ -1802,9 +2035,25 @@ async def confirm(
             is_gift=is_gift,
             recipient_data=recipient_data,
             saved_recipient_id=saved_recipient_id,
+            reward_code=data.get("buy_now_reward_code"),
         )
     except BackendError as exc:
-        if exc.status == 409:
+        if exc.code == "reward_unavailable":
+            await state.update_data(
+                buy_now_reward_code=None,
+                buy_now_reward_preview=None,
+            )
+            await _show_confirm(call, state, lang)
+            if isinstance(call.message, Message):
+                await call.message.answer(
+                    t(
+                        lang,
+                        "cart_reward_invalid",
+                        message=esc(exc.message),
+                    ),
+                    parse_mode="HTML",
+                )
+        elif exc.status == 409:
             await state.clear()
             await _send(call, t(lang, "stock_changed"), kb.back_menu_kb(lang))
         else:

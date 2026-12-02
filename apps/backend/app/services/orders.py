@@ -134,6 +134,13 @@ async def get_customer_order(db: AsyncSession, order_number: str, telegram_id: i
     return order
 
 
+def _reward_unavailable(status_code: int, message: str) -> HTTPException:
+    return HTTPException(
+        status_code,
+        detail={"code": "reward_unavailable", "message": message},
+    )
+
+
 async def calculate_reward_discount(
     db: AsyncSession,
     customer: Customer,
@@ -149,7 +156,7 @@ async def calculate_reward_discount(
     attaches the returned claim to the newly-created order afterward.
     """
     if not raw_code.strip():
-        raise HTTPException(422, "Reward code cannot be blank.")
+        raise _reward_unavailable(422, "Reward code cannot be blank.")
 
     code_hash = hashlib.sha256(raw_code.strip().encode("utf-8")).hexdigest()
 
@@ -159,7 +166,7 @@ async def calculate_reward_discount(
         select(RewardClaim).where(RewardClaim.code_hash == code_hash)
     )
     if claim_preview is None:
-        raise HTTPException(422, "Invalid or unavailable reward code.")
+        raise _reward_unavailable(422, "Invalid or unavailable reward code.")
 
     campaign_query = select(RewardCampaign).where(
         RewardCampaign.id == claim_preview.campaign_id
@@ -171,7 +178,7 @@ async def calculate_reward_discount(
         campaign_query.execution_options(populate_existing=True)
     )
     if campaign is None:
-        raise HTTPException(422, "Invalid or unavailable reward code.")
+        raise _reward_unavailable(422, "Invalid or unavailable reward code.")
 
     claim_query = select(RewardClaim).where(
         RewardClaim.id == claim_preview.id,
@@ -206,10 +213,10 @@ async def calculate_reward_discount(
         or campaign.starts_at > now
         or (campaign.ends_at is not None and campaign.ends_at <= now)
     ):
-        raise HTTPException(422, "Invalid or unavailable reward code.")
+        raise _reward_unavailable(422, "Invalid or unavailable reward code.")
 
     if campaign.currency != currency:
-        raise HTTPException(
+        raise _reward_unavailable(
             422,
             "This reward code cannot be used with the currency of this order.",
         )
@@ -229,7 +236,7 @@ async def calculate_reward_discount(
     )
 
     if eligible_subtotal <= 0:
-        raise HTTPException(
+        raise _reward_unavailable(
             422, "This reward does not apply to any products in your order."
         )
 
@@ -237,7 +244,7 @@ async def calculate_reward_discount(
         campaign.minimum_purchase_amount is not None
         and eligible_subtotal < campaign.minimum_purchase_amount
     ):
-        raise HTTPException(
+        raise _reward_unavailable(
             422,
             f"This reward requires a minimum purchase of "
             f"{campaign.minimum_purchase_amount} {campaign.currency}.",
@@ -253,7 +260,7 @@ async def calculate_reward_discount(
             )
         )
         if paid_order_count < campaign.minimum_paid_orders:
-            raise HTTPException(
+            raise _reward_unavailable(
                 422,
                 "You do not yet meet the previous-purchase requirement for this reward.",
             )
@@ -271,7 +278,7 @@ async def calculate_reward_discount(
     discount = min(discount, eligible_subtotal)
 
     if discount <= 0 or reward_claim.reserved_cost < discount:
-        raise HTTPException(
+        raise _reward_unavailable(
             409,
             "The reward reservation cannot cover this discount.",
         )

@@ -108,7 +108,29 @@ def test_rejects_naive_receipt_timestamp():
 
 @pytest.mark.asyncio
 async def test_fetch_cbe_receipt_uses_fixed_endpoint_and_parses_response(monkeypatch):
+    import json
+
     calls = {}
+    body = json.dumps(VALID_RESPONSE).encode()
+
+    class MockStream:
+        def __init__(self, body, content_type="application/json", content_length=None):
+            self.body = body
+            self.headers = {"content-type": content_type}
+            if content_length is not None:
+                self.headers["content-length"] = str(content_length)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            yield self.body
 
     class MockClient:
         def __init__(self, **kwargs):
@@ -120,23 +142,143 @@ async def test_fetch_cbe_receipt_uses_fixed_endpoint_and_parses_response(monkeyp
         async def __aexit__(self, *args):
             return None
 
-        async def get(self, url, headers):
-            calls["url"] = url
-            calls["headers"] = headers
-            request = httpx.Request("GET", url)
-            return httpx.Response(200, json=VALID_RESPONSE, request=request)
+        def stream(self, method, url, headers):
+            calls.update(method=method, url=url, headers=headers)
+            return MockStream(body, content_length=len(body))
 
-    monkeypatch.setattr(
-        "app.services.cbe_receipts.httpx.AsyncClient",
-        MockClient,
-    )
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
 
     receipt = await fetch_cbe_receipt(RECEIPT_ID)
 
     assert receipt.transaction_id == "FT26320Q4HBD"
+    assert calls["method"] == "GET"
     assert calls["url"].endswith(RECEIPT_ID)
     assert calls["client_kwargs"]["follow_redirects"] is False
     assert calls["client_kwargs"]["timeout"] == 8.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content_type", ["text/html", "text/plain", "application/xml", ""])
+async def test_fetch_cbe_receipt_rejects_non_json_content_type(monkeypatch, content_type):
+    import json
+
+    body = json.dumps(VALID_RESPONSE).encode()
+
+    class MockStream:
+        def __init__(self):
+            self.headers = {"content-type": content_type}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            yield body
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            return MockStream()
+
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
+
+    with pytest.raises(CBEReceiptInvalid, match="non-JSON"):
+        await fetch_cbe_receipt(RECEIPT_ID)
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_rejects_oversized_declared_content_length(monkeypatch):
+    from app.services.cbe_receipts import MAX_CBE_RECEIPT_RESPONSE_BYTES
+
+    class MockStream:
+        def __init__(self):
+            self.headers = {
+                "content-type": "application/json",
+                "content-length": str(MAX_CBE_RECEIPT_RESPONSE_BYTES + 1),
+            }
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            raise AssertionError("Oversized response should be rejected before reading")
+            yield b""
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            return MockStream()
+
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
+
+    with pytest.raises(CBEReceiptInvalid, match="exceeds"):
+        await fetch_cbe_receipt(RECEIPT_ID)
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_rejects_oversized_streamed_body(monkeypatch):
+    from app.services.cbe_receipts import MAX_CBE_RECEIPT_RESPONSE_BYTES
+
+    class MockStream:
+        def __init__(self):
+            self.headers = {"content-type": "application/json"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            yield b"x" * (MAX_CBE_RECEIPT_RESPONSE_BYTES + 1)
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            return MockStream()
+
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
+
+    with pytest.raises(CBEReceiptInvalid, match="exceeds"):
+        await fetch_cbe_receipt(RECEIPT_ID)
 
 
 @pytest.mark.asyncio
@@ -151,13 +293,10 @@ async def test_fetch_cbe_receipt_reports_unavailable_service(monkeypatch):
         async def __aexit__(self, *args):
             return None
 
-        async def get(self, *args, **kwargs):
+        def stream(self, *args, **kwargs):
             raise httpx.ConnectError("connection failed")
 
-    monkeypatch.setattr(
-        "app.services.cbe_receipts.httpx.AsyncClient",
-        MockClient,
-    )
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
 
     with pytest.raises(CBEReceiptUnavailable):
         await fetch_cbe_receipt(RECEIPT_ID)

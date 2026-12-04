@@ -1,5 +1,6 @@
 """CBE public receipt lookup and strict response validation."""
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -131,8 +132,11 @@ def _parse_receipt(data: object, receipt_id: str) -> CBEReceipt:
     )
 
 
+MAX_CBE_RECEIPT_RESPONSE_BYTES = 64 * 1024
+
+
 async def fetch_cbe_receipt(value: str) -> CBEReceipt:
-    """Fetch and validate a receipt using a fixed CBE endpoint."""
+    """Fetch and validate a bounded JSON receipt using a fixed CBE endpoint."""
     receipt_id = extract_cbe_receipt_id(value)
 
     headers = {
@@ -142,15 +146,58 @@ async def fetch_cbe_receipt(value: str) -> CBEReceipt:
     }
 
     try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
-            response = await client.get(
+        async with (
+            httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client,
+            client.stream(
+                "GET",
                 f"{CBE_RECEIPT_ENDPOINT}{receipt_id}",
                 headers=headers,
-            )
+            ) as response,
+        ):
             response.raise_for_status()
-            data = response.json()
-    except (httpx.HTTPError, ValueError):
-        raise CBEReceiptUnavailable("CBE receipt service is temporarily unavailable") from None
+
+            content_type = response.headers.get("content-type", "")
+            media_type = content_type.split(";", 1)[0].strip().lower()
+            if not (
+                media_type == "application/json"
+                or (
+                    media_type.startswith("application/")
+                    and media_type.endswith("+json")
+                )
+            ):
+                raise CBEReceiptInvalid(
+                    "CBE receipt service returned a non-JSON response"
+                )
+
+            content_length = response.headers.get("content-length")
+            if content_length is not None:
+                try:
+                    declared_size = int(content_length)
+                except ValueError:
+                    raise CBEReceiptInvalid(
+                        "CBE receipt service returned an invalid response size"
+                    ) from None
+
+                if declared_size < 0 or declared_size > MAX_CBE_RECEIPT_RESPONSE_BYTES:
+                    raise CBEReceiptInvalid(
+                        "CBE receipt response exceeds the allowed size"
+                    )
+
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_CBE_RECEIPT_RESPONSE_BYTES:
+                    raise CBEReceiptInvalid(
+                        "CBE receipt response exceeds the allowed size"
+                    )
+
+        data = json.loads(body)
+    except CBEReceiptInvalid:
+        raise
+    except (httpx.HTTPError, ValueError, UnicodeDecodeError):
+        raise CBEReceiptUnavailable(
+            "CBE receipt service is temporarily unavailable"
+        ) from None
 
     return _parse_receipt(data, receipt_id)
 

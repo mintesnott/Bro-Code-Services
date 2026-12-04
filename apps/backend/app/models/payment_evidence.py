@@ -42,6 +42,44 @@ class PaymentEvidenceStatus(str, enum.Enum):
     REVIEW_REQUIRED = "review_required"
 
 
+class PaymentTransactionReferenceSource(str, enum.Enum):
+    DEVICE_SMS = "device_sms"
+    PROVIDER_RECEIPT = "provider_receipt"
+    MANUAL_REVIEW = "manual_review"
+
+
+class PaymentTransactionReference(UUIDPKMixin, TimestampMixin, Base):
+    """Provider-specific reference trusted as an alias of a canonical transaction."""
+
+    __tablename__ = "payment_transaction_references"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider",
+            "normalized_reference",
+            name="uq_payment_transaction_reference_provider_reference",
+        ),
+        Index(
+            "ix_payment_transaction_references_identity_id",
+            "transaction_identity_id",
+        ),
+    )
+
+    transaction_identity_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("payment_transaction_identities.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[PaymentProvider] = mapped_column(
+        Enum(PaymentProvider, native_enum=False, length=20),
+        nullable=False,
+    )
+    normalized_reference: Mapped[str] = mapped_column(String(100), nullable=False)
+    source: Mapped[PaymentTransactionReferenceSource] = mapped_column(
+        Enum(PaymentTransactionReferenceSource, native_enum=False, length=20),
+        nullable=False,
+    )
+
+
 class PaymentTransactionIdentity(UUIDPKMixin, TimestampMixin, Base):
     """Canonical provider transaction identity shared by all payment workflows."""
 

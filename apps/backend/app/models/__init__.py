@@ -22,6 +22,8 @@ from app.models.payment_evidence import (  # noqa: F401
     PaymentEvidenceStatus,
     PaymentProvider,
     PaymentTransactionIdentity,
+    PaymentTransactionReference,
+    PaymentTransactionReferenceSource,
 )
 from app.models.product_notification import (
     ProductNotificationEvent as ProductNotificationEvent,

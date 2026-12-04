@@ -67,10 +67,6 @@ class BankTransaction(UUIDPKMixin, TimestampMixin, Base):
             "payment_id IS NULL OR wallet_deposit_id IS NULL",
             name="ck_bank_transaction_single_funding_target",
         ),
-        UniqueConstraint(
-            "transaction_identity_id",
-            name="uq_bank_transactions_transaction_identity_id",
-        ),
     )
 
     device_id: Mapped[uuid.UUID] = mapped_column(

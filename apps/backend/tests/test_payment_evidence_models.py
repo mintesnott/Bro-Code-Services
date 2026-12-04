@@ -1,10 +1,12 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Customer, Order
+from app.models import Customer, Device, Order
+from app.models.banking import BankTransaction
 from app.models.payment import Payment, PaymentMethod
 from app.models.payment_evidence import (
     PaymentEvidence,
@@ -12,6 +14,8 @@ from app.models.payment_evidence import (
     PaymentEvidenceStatus,
     PaymentProvider,
     PaymentTransactionIdentity,
+    PaymentTransactionReference,
+    PaymentTransactionReferenceSource,
 )
 from app.models.wallet import WalletDeposit
 from tests.helpers import claim, place_order, register_customer
@@ -210,3 +214,127 @@ async def test_manual_evidence_does_not_use_customer_link_uniqueness_limit(
 
     assert first.id is not None
     assert second.id is not None
+
+
+
+async def test_transaction_reference_provider_reference_is_unique(
+    client, bot_h, catalog, db
+):
+    payment, _ = await create_funding_targets(client, bot_h, catalog, db)
+
+    first_identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="REFERENCE-UNIQUE-001",
+        amount=Decimal("100.00"),
+        payment_id=payment.id,
+    )
+    second_identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BIRR,
+        normalized_reference="OTHER-REFERENCE-001",
+        amount=Decimal("100.00"),
+    )
+    db.add_all([first_identity, second_identity])
+    await db.flush()
+
+    first_reference = PaymentTransactionReference(
+        transaction_identity_id=first_identity.id,
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="REFERENCE-UNIQUE-001",
+        source=PaymentTransactionReferenceSource.DEVICE_SMS,
+    )
+    db.add(first_reference)
+    await db.flush()
+
+    duplicate = PaymentTransactionReference(
+        transaction_identity_id=second_identity.id,
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="REFERENCE-UNIQUE-001",
+        source=PaymentTransactionReferenceSource.MANUAL_REVIEW,
+    )
+    await assert_integrity_error(db, duplicate)
+
+
+async def test_identity_supports_multiple_provider_references(
+    client, bot_h, catalog, db
+):
+    payment, _ = await create_funding_targets(client, bot_h, catalog, db)
+
+    identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="CANONICAL-REFERENCE-001",
+        amount=Decimal("100.00"),
+        payment_id=payment.id,
+    )
+    db.add(identity)
+    await db.flush()
+
+    references = [
+        PaymentTransactionReference(
+            transaction_identity_id=identity.id,
+            provider=PaymentProvider.CBE_BANK,
+            normalized_reference="CBE-BANK-ALIAS-001",
+            source=PaymentTransactionReferenceSource.DEVICE_SMS,
+        ),
+        PaymentTransactionReference(
+            transaction_identity_id=identity.id,
+            provider=PaymentProvider.CBE_BIRR,
+            normalized_reference="CBE-BIRR-ALIAS-001",
+            source=PaymentTransactionReferenceSource.PROVIDER_RECEIPT,
+        ),
+    ]
+    db.add_all(references)
+    await db.flush()
+
+    assert all(reference.id is not None for reference in references)
+    assert {reference.source for reference in references} == {
+        PaymentTransactionReferenceSource.DEVICE_SMS,
+        PaymentTransactionReferenceSource.PROVIDER_RECEIPT,
+    }
+
+
+async def test_multiple_device_sms_records_can_share_transaction_identity(
+    client, bot_h, catalog, db, device_h
+):
+    payment, _ = await create_funding_targets(client, bot_h, catalog, db)
+
+    device_id = await db.scalar(select(Device.id).order_by(Device.created_at.desc()))
+
+    identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="SHARED-SMS-IDENTITY-001",
+        amount=Decimal("100.00"),
+        payment_id=payment.id,
+    )
+    db.add(identity)
+    await db.flush()
+
+    received_at = datetime.now(UTC)
+    transactions = [
+        BankTransaction(
+            device_id=device_id,
+            method=PaymentMethod.BANK_TRANSFER,
+            reference="SHARED-SMS-BANK-001",
+            amount=Decimal("100.00"),
+            currency="ETB",
+            received_at=received_at,
+            raw_message="Incoming CBE Bank transfer notification",
+            transaction_identity_id=identity.id,
+        ),
+        BankTransaction(
+            device_id=device_id,
+            method=PaymentMethod.CBE_BIRR,
+            reference="SHARED-SMS-BIRR-001",
+            amount=Decimal("100.00"),
+            currency="ETB",
+            received_at=received_at,
+            raw_message="Incoming CBE Birr transfer notification",
+            transaction_identity_id=identity.id,
+        ),
+    ]
+    db.add_all(transactions)
+    await db.flush()
+
+    assert all(transaction.id is not None for transaction in transactions)
+    assert {
+        transaction.transaction_identity_id for transaction in transactions
+    } == {identity.id}

@@ -69,7 +69,7 @@ async def deliver_outbox(bot, backend, store) -> None:
             exc.code or exc.status,
         )
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
         log.warning(
             "Could not claim wallet notification outbox: %s",
             type(exc).__name__,
@@ -92,7 +92,7 @@ async def deliver_outbox(bot, backend, store) -> None:
         except TelegramForbiddenError as exc:
             permanent = True
             error = f"Telegram delivery forbidden: {type(exc).__name__}"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
             permanent = (
                 isinstance(exc, TelegramBadRequest)
                 and "chat not found" in str(exc).lower()
@@ -109,7 +109,7 @@ async def deliver_outbox(bot, backend, store) -> None:
                 await backend.acknowledge_wallet_deposit_notification_sent(
                     outbox_id, lease_token
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
                 log.warning(
                     "Wallet notification %s sent but acknowledgement failed: %s",
                     outbox_id,
@@ -124,7 +124,7 @@ async def deliver_outbox(bot, backend, store) -> None:
                 error,
                 permanent=permanent,
             )
-        except Exception as ack_exc:
+        except Exception as ack_exc:  # noqa: BLE001 -- a failed acknowledgement must not stop the remaining batch
             log.warning(
                 "Could not record wallet notification failure %s: %s",
                 outbox_id,

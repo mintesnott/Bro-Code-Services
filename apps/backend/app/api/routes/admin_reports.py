@@ -2,8 +2,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import false, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import String, cast, false, func, or_, select
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import AdminRole, Permission, has_permission
@@ -16,9 +16,12 @@ from app.models import (
     OrderItem,
     OrderStatus,
     Payment,
-    PaymentMethod,
     PaymentStatus,
+    ReceivingAccount,
     VerificationMethod,
+    WalletAccount,
+    WalletDeposit,
+    WalletDepositStatus,
 )
 
 router = APIRouter(
@@ -33,6 +36,233 @@ SALES_STATUSES = (
     OrderStatus.PROCESSING,
     OrderStatus.COMPLETED,
 )
+
+
+async def _wallet_financial_summary(
+    db: DbSession,
+    start_at: datetime,
+    end_at: datetime,
+) -> dict:
+    """Return current wallet liability and verified deposits in the period."""
+    total_wallet_customers = await db.scalar(
+        select(func.count(func.distinct(WalletAccount.customer_id)))
+    ) or 0
+    customers_with_positive_balance = await db.scalar(
+        select(func.count(func.distinct(WalletAccount.customer_id))).where(
+            WalletAccount.balance > 0
+        )
+    ) or 0
+
+    liability_rows = (
+        await db.execute(
+            select(
+                WalletAccount.currency,
+                func.sum(WalletAccount.balance),
+                func.count(WalletAccount.id),
+            )
+            .group_by(WalletAccount.currency)
+            .order_by(WalletAccount.currency)
+        )
+    ).all()
+
+    deposit_filters = (
+        WalletDeposit.status == WalletDepositStatus.VERIFIED,
+        WalletDeposit.verified_at >= start_at,
+        WalletDeposit.verified_at < end_at,
+    )
+    deposit_rows = (
+        await db.execute(
+            select(
+                WalletDeposit.currency,
+                func.count(WalletDeposit.id),
+                func.sum(WalletDeposit.amount),
+            )
+            .where(*deposit_filters)
+            .group_by(WalletDeposit.currency)
+            .order_by(WalletDeposit.currency)
+        )
+    ).all()
+    deposit_method_rows = (
+        await db.execute(
+            select(
+                WalletDeposit.method,
+                WalletDeposit.currency,
+                func.count(WalletDeposit.id),
+                func.sum(WalletDeposit.amount),
+            )
+            .where(*deposit_filters)
+            .group_by(WalletDeposit.method, WalletDeposit.currency)
+            .order_by(WalletDeposit.method, WalletDeposit.currency)
+        )
+    ).all()
+
+    return {
+        "total_wallet_customers": total_wallet_customers,
+        "customers_with_positive_balance": customers_with_positive_balance,
+        "liability_by_currency": [
+            {
+                "currency": currency,
+                "total_balance": str(total or 0),
+                "account_count": account_count,
+            }
+            for currency, total, account_count in liability_rows
+        ],
+        "verified_deposits": {
+            "count": sum(count for _, count, _ in deposit_rows),
+            "totals_by_currency": [
+                {
+                    "currency": currency,
+                    "count": count,
+                    "amount": str(amount or 0),
+                }
+                for currency, count, amount in deposit_rows
+            ],
+            "payment_methods": [
+                {
+                    "method": method.value,
+                    "currency": currency,
+                    "count": count,
+                    "amount": str(amount or 0),
+                }
+                for method, currency, count, amount in deposit_method_rows
+            ],
+        },
+    }
+
+
+async def _receiving_account_reconciliation(
+    db: DbSession,
+    start_at: datetime,
+    end_at: datetime,
+    scoped_order,
+) -> list[dict]:
+    """Count each matched bank transaction once, split by funding target."""
+    transaction_time = func.coalesce(
+        BankTransaction.occurred_at,
+        BankTransaction.received_at,
+    )
+    common_filters = (
+        BankTransaction.status == BankTransactionStatus.MATCHED,
+        transaction_time >= start_at,
+        transaction_time < end_at,
+        BankTransaction.receiving_account_id.is_not(None),
+    )
+
+    order_rows = (
+        await db.execute(
+            select(
+                BankTransaction.receiving_account_id,
+                BankTransaction.currency,
+                func.count(func.distinct(BankTransaction.id)),
+                func.sum(BankTransaction.amount),
+            )
+            .join(Payment, Payment.id == BankTransaction.payment_id)
+            .join(Order, Order.id == Payment.order_id)
+            .where(
+                *common_filters,
+                Payment.status == PaymentStatus.VERIFIED,
+                scoped_order,
+            )
+            .group_by(
+                BankTransaction.receiving_account_id,
+                BankTransaction.currency,
+            )
+        )
+    ).all()
+
+    deposit_rows = (
+        await db.execute(
+            select(
+                BankTransaction.receiving_account_id,
+                BankTransaction.currency,
+                func.count(func.distinct(BankTransaction.id)),
+                func.sum(BankTransaction.amount),
+            )
+            .join(
+                WalletDeposit,
+                WalletDeposit.id == BankTransaction.wallet_deposit_id,
+            )
+            .where(
+                *common_filters,
+                WalletDeposit.status == WalletDepositStatus.VERIFIED,
+            )
+            .group_by(
+                BankTransaction.receiving_account_id,
+                BankTransaction.currency,
+            )
+        )
+    ).all()
+
+    accounts = (
+        await db.execute(
+            select(
+                ReceivingAccount.id,
+                ReceivingAccount.label,
+                ReceivingAccount.method,
+            ).order_by(ReceivingAccount.label)
+        )
+    ).all()
+    grouped = {
+        account_id: {
+            "account_id": str(account_id),
+            "label": label,
+            "method": method.value,
+            "matched_transaction_count": 0,
+            "totals": {},
+            "order_payments": {},
+            "wallet_deposits": {},
+        }
+        for account_id, label, method in accounts
+    }
+
+    for rows, target in (
+        (order_rows, "order_payments"),
+        (deposit_rows, "wallet_deposits"),
+    ):
+        for account_id, currency, count, amount in rows:
+            account = grouped.get(account_id)
+            if account is None:
+                continue
+            value = account[target].setdefault(
+                currency, {"count": 0, "amount": 0}
+            )
+            value["count"] += count
+            value["amount"] += amount or 0
+            account["matched_transaction_count"] += count
+            total = account["totals"].setdefault(
+                currency, {"count": 0, "amount": 0}
+            )
+            total["count"] += count
+            total["amount"] += amount or 0
+
+    result = []
+    for account in grouped.values():
+        result.append({
+            "account_id": account["account_id"],
+            "label": account["label"],
+            "method": account["method"],
+            "matched_transaction_count": account["matched_transaction_count"],
+            "totals_by_currency": [
+                {
+                    "currency": currency,
+                    "count": values["count"],
+                    "amount": str(values["amount"]),
+                }
+                for currency, values in sorted(account["totals"].items())
+            ],
+            "funding_breakdown": {
+                key: [
+                    {
+                        "currency": currency,
+                        "count": values["count"],
+                        "amount": str(values["amount"]),
+                    }
+                    for currency, values in sorted(account[key].items())
+                ]
+                for key in ("order_payments", "wallet_deposits")
+            },
+        })
+    return result
 
 
 def _period_dates(
@@ -462,4 +692,81 @@ async def get_admin_report(
             ],
         }
 
+        result["financial"]["wallet"] = await _wallet_financial_summary(
+            db, start_at, end_at
+        )
+        result["financial"]["receiving_accounts"] = (
+            await _receiving_account_reconciliation(
+                db, start_at, end_at, scoped_order
+            )
+        )
+
     return result
+
+@router.get("/wallet-balances")
+async def get_wallet_balances(
+    db: DbSession,
+    admin: CurrentAdmin,
+    search: str = Query(default="", max_length=100),
+    currency: str | None = Query(default=None, min_length=3, max_length=3),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    if not has_permission(admin.role, Permission.PAYMENTS_REVIEW):
+        raise HTTPException(
+            403, "You do not have permission to view wallet balances."
+        )
+
+    filters = []
+    search_term = search.strip()
+    if search_term:
+        pattern = f"%{search_term}%"
+        filters.append(
+            or_(
+                Customer.full_name.ilike(pattern),
+                cast(Customer.telegram_id, String).ilike(pattern),
+            )
+        )
+
+    if currency:
+        filters.append(WalletAccount.currency == currency.strip().upper())
+
+    base_query = (
+        select(WalletAccount)
+        .join(Customer, Customer.id == WalletAccount.customer_id)
+        .where(*filters)
+    )
+    total = await db.scalar(
+        select(func.count()).select_from(base_query.subquery())
+    ) or 0
+
+    rows = (
+        await db.execute(
+            select(
+                WalletAccount,
+                Customer.full_name,
+                Customer.telegram_id,
+            )
+            .join(Customer, Customer.id == WalletAccount.customer_id)
+            .where(*filters)
+            .order_by(Customer.full_name.asc(), WalletAccount.currency.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+
+    return {
+        "items": [
+            {
+                "customer_id": str(account.customer_id),
+                "customer_name": customer_name,
+                "telegram_id": telegram_id,
+                "currency": account.currency,
+                "balance": str(account.balance),
+            }
+            for account, customer_name, telegram_id in rows
+        ],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }

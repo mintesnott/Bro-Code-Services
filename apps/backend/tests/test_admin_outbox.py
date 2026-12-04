@@ -1,10 +1,9 @@
-from datetime import timedelta
 import uuid
+from datetime import timedelta
 
-import pytest
 from sqlalchemy import select
 
-from app.models import AdminNotificationOutbox, Order, OrderAssignment, Payment
+from app.models import AdminNotificationOutbox
 from app.services.orders import now_utc
 from tests.helpers import (
     API,

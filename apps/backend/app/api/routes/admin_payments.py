@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
@@ -10,13 +10,13 @@ from app.core.permissions import Permission, has_permission
 from app.models import (
     BankTransaction,
     BankTransactionStatus,
+    Customer,
     DeviceMessage,
     MessageStatus,
     Order,
     OrderAssignment,
     Payment,
     PaymentStatus,
-    Customer,
     WalletDeposit,
     WalletDepositStatus,
 )
@@ -28,16 +28,14 @@ from app.schemas.payment import (
     PaymentAdminOut,
     ReasonIn,
 )
-from app.services.orders import lock_row
-from app.services.payments import approve_payment, match_payment, reject_payment
-
-
 from app.schemas.wallet import (
     WalletDepositAdminOut,
-    WalletDepositOut,
     WalletDepositApproveIn,
+    WalletDepositOut,
     WalletDepositRejectIn,
 )
+from app.services.orders import lock_row
+from app.services.payments import approve_payment, match_payment, reject_payment
 from app.services.wallet_admin import approve_wallet_deposit, reject_wallet_deposit
 
 router = APIRouter(
@@ -276,7 +274,7 @@ async def mark_device_message_reviewed(
         raise HTTPException(409, "Device message has already been reviewed")
 
     message.reviewed_by = admin.id
-    message.reviewed_at = datetime.now(timezone.utc)
+    message.reviewed_at = datetime.now(UTC)
     await db.commit()
     await db.refresh(message)
     return message

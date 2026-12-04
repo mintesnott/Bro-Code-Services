@@ -16,8 +16,8 @@ from app.schemas.catalog import (
 )
 from app.services.catalog import build_slug, creates_cycle, slug_taken
 from app.services.product_notifications import (
-    NEW_PRODUCT,
     BACK_IN_STOCK,
+    NEW_PRODUCT,
     record_product_notification_event,
 )
 

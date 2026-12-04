@@ -30,6 +30,7 @@ const navigation: NavigationGroup[] = [
     label: 'OPERATIONS',
     items: [
       { label: 'Payments', path: '/payments', roles: ['super_admin', 'admin'], icon: 'wallet' },
+      { label: 'Wallet', path: '/wallet', roles: ['super_admin', 'admin'], icon: 'wallet' },
       { label: 'Catalog', path: '/catalog', roles: ['super_admin', 'admin'], icon: 'layers' },
       { label: 'Rewards', path: '/rewards', roles: ['super_admin', 'admin'], icon: 'gift' },
       { label: 'Telegram', path: '/telegram', roles: allRoles, icon: 'send' },
@@ -56,6 +57,7 @@ const pageTitles: Record<string, string> = {
   '/orders': 'Orders',
   '/reports': 'Reports & Analytics',
   '/payments': 'Payment management',
+  '/wallet': 'Wallet management',
   '/catalog': 'Product catalog',
   '/rewards': 'Rewards & campaigns',
   '/telegram': 'Telegram connection',

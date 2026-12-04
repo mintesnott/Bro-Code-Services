@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest_asyncio
@@ -52,7 +52,7 @@ async def test_active_orders_cover_live_and_recently_finished_orders_only(client
     await _cancel(client, bot_h, old["order_number"])
     await db.execute(
         update(Order).where(Order.order_number == old["order_number"])
-        .values(updated_at=datetime.now(timezone.utc) - timedelta(hours=1))
+        .values(updated_at=datetime.now(UTC) - timedelta(hours=1))
     )
     await db.commit()
 

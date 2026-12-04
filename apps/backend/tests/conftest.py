@@ -11,7 +11,10 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.core.security import (
-    create_access_token, generate_device_key, hash_device_key, hash_password,
+    create_access_token,
+    generate_device_key,
+    hash_device_key,
+    hash_password,
 )
 from app.db.base import Base
 from app.db.session import get_db
@@ -140,14 +143,14 @@ async def catalog(db):
     p5 = Product(
         category=child,
         name="5 Birr Daily",
-        price=Decimal("5"),
+        price=Decimal(5),
         input_fields=PHONE_FIELD,
         stock_quantity=1000,
     )
     p10 = Product(
         category=child,
         name="10 Birr Daily",
-        price=Decimal("10"),
+        price=Decimal(10),
         input_fields=PHONE_FIELD,
         stock_quantity=1000,
     )
@@ -159,5 +162,5 @@ async def catalog(db):
 def _test_defaults(monkeypatch):
     """Tests must not depend on the real .env values for these two settings."""
     monkeypatch.setattr(settings, "SMS_ALLOWED_SENDERS", "")
-    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("1000"))
+    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal(1000))
     monkeypatch.setattr(settings, "ADMIN_IDS", "9001,9002,9003")

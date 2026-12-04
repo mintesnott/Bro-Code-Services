@@ -1,15 +1,15 @@
+import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
-import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import (
     PaymentMethod,
+    VerificationMethod,
     WalletDepositStatus,
     WalletTransactionType,
-    VerificationMethod,
 )
 
 

@@ -12,8 +12,8 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    Uuid,
     UniqueConstraint,
+    Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 

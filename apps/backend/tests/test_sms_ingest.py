@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
-from decimal import Decimal
 import hashlib
 import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 import pytest_asyncio
@@ -12,7 +12,13 @@ from app.models import PaymentMethod, ReceivingAccount
 from app.services.cbe_receipts import CBEReceipt
 from tests import sms_samples as S
 from tests.helpers import (
-    API, claim, get_order, pending_review, place_order, register_customer, sms,
+    API,
+    claim,
+    get_order,
+    pending_review,
+    place_order,
+    register_customer,
+    sms,
 )
 
 
@@ -51,7 +57,7 @@ def mock_cbe_receipt_lookup(monkeypatch):
             credit_account="1**9029",
             debit_account_holder="Abebe Kebede Tesfaye",
             credit_account_holder="Test Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
         )
 
     monkeypatch.setattr(
@@ -150,7 +156,7 @@ async def test_cbe_receipt_currency_mismatch_is_rejected(client, bot_h, catalog,
             credit_account="1**9029",
             debit_account_holder="Test Sender",
             credit_account_holder="Test Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
         )
 
     monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", wrong_currency)
@@ -179,7 +185,7 @@ async def test_cbe_receipt_amount_mismatch_is_rejected(client, bot_h, catalog, m
             credit_account="1**9029",
             debit_account_holder="Test Sender",
             credit_account_holder="Test Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
         )
 
     monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", wrong_amount)
@@ -208,7 +214,7 @@ async def test_incomplete_cbe_receipt_is_rejected(client, bot_h, catalog, monkey
             credit_account="1**9029",
             debit_account_holder="Test Sender",
             credit_account_holder="Test Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
         )
 
     monkeypatch.setattr("app.api.routes.bot.fetch_cbe_receipt", incomplete_receipt)
@@ -289,7 +295,7 @@ async def test_cbe_bank_matches_receiving_account_independently_of_device_link(
             credit_account="2**1234",
             debit_account_holder="Abebe Kebede Tesfaye",
             credit_account_holder="Second Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc),
+            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
         )
 
     monkeypatch.setattr(
@@ -437,9 +443,9 @@ async def test_actual_cbe_birr_credit_sms_creates_one_transaction(
     # API timestamps are serialized in UTC.
     # 23:54 Ethiopia time (UTC+3) equals 20:54 UTC.
     occurred_at = datetime.fromisoformat(
-        transaction["occurred_at"].replace("Z", "+00:00")
+        transaction["occurred_at"]
     )
-    assert occurred_at == datetime(2026, 11, 18, 20, 54, tzinfo=timezone.utc)
+    assert occurred_at == datetime(2026, 11, 18, 20, 54, tzinfo=UTC)
 
     # Verify the original SMS was stored and linked to the transaction.
     messages_response = await client.get(
@@ -615,7 +621,7 @@ async def test_sms_endpoint_requires_a_device_key(client):
 
 # ------------------------------------------------------------- auto-verify cap
 async def test_large_payments_always_go_to_review(client, bot_h, device_h, super_h, catalog, monkeypatch):
-    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("5"))
+    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal(5))
     await sms(client, device_h, S.cbe_birr(amount="10.00", txn="DJK99AB999C"), sender="CBEBirr")
     order = await place_order(client, bot_h, catalog.p10.id)
     c = await claim(client, bot_h, order["order_number"], "DJK99AB999C", method="cbe_birr")

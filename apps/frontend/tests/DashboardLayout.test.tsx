@@ -37,6 +37,26 @@ describe('DashboardLayout theme preference', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows Wallet navigation to administrators', () => {
+    renderDashboard()
+
+    expect(screen.getByRole('link', { name: 'Wallet' })).not.toBeNull()
+  })
+
+  it('hides Wallet navigation from support users', () => {
+    vi.mocked(useAuth).mockReturnValue({
+      admin: { full_name: 'Test Support', role: 'support' },
+      logout: vi.fn(),
+      token: null,
+      loading: false,
+      login: vi.fn(),
+    } as unknown as ReturnType<typeof useAuth>)
+
+    renderDashboard()
+
+    expect(screen.queryByRole('link', { name: 'Wallet' })).toBeNull()
+  })
+
   it('starts in light mode when no preference is saved', () => {
     const { container } = renderDashboard()
 

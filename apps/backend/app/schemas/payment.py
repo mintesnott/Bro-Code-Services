@@ -5,8 +5,13 @@ from decimal import Decimal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app.models import (
-    BankTransactionStatus, MessageStatus, PaymentMethod, PaymentStatus, VerificationMethod,
+    BankTransactionStatus,
+    MessageStatus,
+    PaymentMethod,
+    PaymentStatus,
+    VerificationMethod,
 )
+from app.models.rewards import CampaignType, RewardClaimStatus, RewardType
 from app.schemas.order import CustomerOut, OrderOut, ReceivingAccountPublic
 
 
@@ -224,8 +229,23 @@ class OrderAdminPageOut(BaseModel):
     offset: int
 
 
+class AppliedRewardOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    campaign_id: uuid.UUID
+    campaign_name: str
+    campaign_type: CampaignType
+    reward_type: RewardType
+    reward_value: Decimal
+    currency: str
+    claim_status: RewardClaimStatus
+    reserved_cost: Decimal
+    actual_cost: Decimal
+
+
 class OrderAdminDetail(OrderOut):
     customer: CustomerOut
     payments: list[PaymentAdminOut]
     latest_payment: LatestPaymentOut | None = None
     assigned_admin: AdminIdentityOut | None = None
+    applied_reward: AppliedRewardOut | None = None

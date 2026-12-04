@@ -3,7 +3,9 @@ import asyncio
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.db.session import engine
@@ -16,7 +18,7 @@ async def _check_db() -> str:
         async with engine.connect() as conn:
             await asyncio.wait_for(conn.execute(text("SELECT 1")), timeout=3)
         return "ok"
-    except Exception:
+    except (SQLAlchemyError, TimeoutError):
         return "unavailable"
 
 
@@ -25,7 +27,7 @@ async def _check_redis() -> str:
     try:
         await client.ping()
         return "ok"
-    except Exception:
+    except RedisError:
         return "unavailable"
     finally:
         await client.aclose()

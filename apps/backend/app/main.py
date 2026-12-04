@@ -1,13 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.core.config import settings
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.router import api_router
-from app.db.session import engine
 from app.api.routes import health
-
+from app.core.config import settings
 
 app = FastAPI(
     title="Bro Code 5G API",

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
 from bot import handlers
 from bot.keyboards import campaigns_kb
 from bot.texts import t

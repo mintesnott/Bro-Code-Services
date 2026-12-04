@@ -8,9 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import (
-    AdminUser, BankTransaction, BankTransactionStatus, Device, Order, OrderStatus,
-    Payment, PaymentStatus, ReceivingAccount, VerificationMethod,
-    WalletDeposit, WalletDepositStatus,
+    AdminUser,
+    BankTransaction,
+    BankTransactionStatus,
+    Device,
+    Order,
+    OrderStatus,
+    Payment,
+    PaymentStatus,
+    ReceivingAccount,
+    VerificationMethod,
+    WalletDeposit,
+    WalletDepositStatus,
 )
 from app.schemas.order import PaymentClaimIn
 from app.schemas.payment import BankTransactionIn
@@ -200,8 +209,10 @@ async def match_payment(db: AsyncSession, payment_id: uuid.UUID) -> None:
                 return  # no evidence yet; stays PENDING until the device reports it
             order = await lock_row(db, Order, payment.order_id)
             problems = [
-                f"Payment method mismatch: the customer chose {payment.method.value} "
-                f"but the transaction arrived as {other.method.value}"
+                (
+                    f"Payment method mismatch: the customer chose {payment.method.value} "
+                    f"but the transaction arrived as {other.method.value}"
+                )
             ] + _problems(payment, other, order)
             await _apply_and_assign(db, payment, other, order, problems)
             return
@@ -406,12 +417,15 @@ async def ingest_transaction(
             for field in evidence_fields:
                 old_value = getattr(existing, field)
                 new_value = cbe_evidence.get(field)
-                if old_value is None and new_value is not None:
-                    setattr(existing, field, new_value)
-                    enriched = True
-                elif can_upgrade_verification and (
-                    (field == "cbe_status" and old_value == "PENDING" and new_value == "COMPLETED")
-                    or (field == "cbe_verified" and old_value is False and new_value is True)
+                if (
+                    (old_value is None and new_value is not None)
+                    or (
+                        can_upgrade_verification
+                        and (
+                            (field == "cbe_status" and old_value == "PENDING" and new_value == "COMPLETED")
+                            or (field == "cbe_verified" and old_value is False and new_value is True)
+                        )
+                    )
                 ):
                     setattr(existing, field, new_value)
                     enriched = True

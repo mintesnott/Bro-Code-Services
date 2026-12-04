@@ -98,13 +98,13 @@ async def test_wallet_rejects_debit_beyond_balance(db, wallet_customer):
 @pytest.mark.asyncio
 async def test_wallet_idempotent_replay_does_not_double_credit(db, wallet_customer):
     account = await get_or_create_wallet_account(db, wallet_customer.id)
-    kwargs = dict(
-        wallet_account_id=account.id,
-        transaction_type=WalletTransactionType.CREDIT,
-        amount=Decimal("12.00"),
-        idempotency_key="test-replay-001",
-        source_type="test",
-    )
+    kwargs = {
+        "wallet_account_id": account.id,
+        "transaction_type": WalletTransactionType.CREDIT,
+        "amount": Decimal("12.00"),
+        "idempotency_key": "test-replay-001",
+        "source_type": "test",
+    }
 
     first = await post_wallet_transaction(db, **kwargs)
     second = await post_wallet_transaction(db, **kwargs)

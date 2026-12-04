@@ -74,6 +74,8 @@ interface Order {
   order_number: string
   customer_id: string
   status: OrderStatus
+  subtotal_amount: string
+  discount_amount: string
   total_amount: string
   currency: string
   notes: string | null
@@ -88,8 +90,21 @@ interface OrderListItem extends Order {
   assigned_admin: AdminIdentity | null
 }
 
+interface AppliedReward {
+  campaign_id: string
+  campaign_name: string
+  campaign_type: string
+  reward_type: string
+  reward_value: string
+  currency: string
+  claim_status: string
+  reserved_cost: string
+  actual_cost: string
+}
+
 interface OrderDetail extends OrderListItem {
   payments: Payment[]
+  applied_reward: AppliedReward | null
 }
 
 interface OrderPage {
@@ -113,7 +128,7 @@ const statuses: OrderStatus[] = [
 ]
 
 const allowedTransitions: Record<OrderStatus, OrderStatus[]> = {
-  pending_payment: ['cancelled', 'expired'],
+  pending_payment: ['cancelled'],
   payment_submitted: ['cancelled'],
   paid: ['processing', 'completed', 'refunded'],
   processing: ['completed', 'refunded'],
@@ -187,6 +202,20 @@ export default function OrdersPage() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [updatingStatus, setUpdatingStatus] = useState(false)
+  const [refundDialogOpen, setRefundDialogOpen] = useState(false)
+
+  useEffect(() => {
+    if (!refundDialogOpen) return
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !updatingStatus) {
+        setRefundDialogOpen(false)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [refundDialogOpen, updatingStatus])
 
   const canManageOrders = admin?.role === 'super_admin'
     || admin?.role === 'admin'
@@ -288,6 +317,7 @@ export default function OrdersPage() {
 
       setSelected((current) => current ? { ...current, ...updated } : current)
       setReloadKey((value) => value + 1)
+      if (nextStatus === 'refunded') setRefundDialogOpen(false)
     } catch (err) {
       setDetailError(err instanceof Error ? err.message : 'Unable to update order status.')
     } finally {
@@ -520,6 +550,27 @@ export default function OrdersPage() {
                   </div>
                 </div>
 
+                <Section title="Order pricing">
+                  <dl className="space-y-2 text-sm">
+                    <div className="flex items-center justify-between gap-4"><dt className="text-slate-500">Subtotal</dt><dd className="font-medium text-slate-700">{money(selected.subtotal_amount, selected.currency)}</dd></div>
+                    <div className="flex items-center justify-between gap-4"><dt className="text-slate-500">Discount</dt><dd className="font-medium text-emerald-700">−{money(selected.discount_amount, selected.currency)}</dd></div>
+                    <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-2"><dt className="font-bold text-slate-700">Final total</dt><dd className="font-bold text-brand-dark">{money(selected.total_amount, selected.currency)}</dd></div>
+                  </dl>
+                </Section>
+
+                {selected.applied_reward && (
+                  <Section title="Applied reward">
+                    <p className="font-semibold text-slate-800">{selected.applied_reward.campaign_name}</p>
+                    <dl className="mt-3 grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+                      <div><dt className="text-slate-400">Campaign type</dt><dd className="mt-0.5 text-slate-700">{label(selected.applied_reward.campaign_type)}</dd></div>
+                      <div><dt className="text-slate-400">Reward</dt><dd className="mt-0.5 text-slate-700">{label(selected.applied_reward.reward_type)} · {selected.applied_reward.reward_type === 'percentage' ? `${selected.applied_reward.reward_value}%` : money(selected.applied_reward.reward_value, selected.applied_reward.currency)}</dd></div>
+                      <div><dt className="text-slate-400">Claim status</dt><dd className="mt-0.5 text-slate-700">{label(selected.applied_reward.claim_status)}</dd></div>
+                      <div><dt className="text-slate-400">Reserved cost</dt><dd className="mt-0.5 text-slate-700">{money(selected.applied_reward.reserved_cost, selected.applied_reward.currency)}</dd></div>
+                      <div><dt className="text-slate-400">Actual cost</dt><dd className="mt-0.5 text-slate-700">{money(selected.applied_reward.actual_cost, selected.applied_reward.currency)}</dd></div>
+                    </dl>
+                  </Section>
+                )}
+
                 <div className="grid gap-4 lg:grid-cols-2">
                   <Section title="Customer">
                     <p className="font-semibold text-slate-800">{selected.customer.full_name}</p>
@@ -630,7 +681,13 @@ export default function OrdersPage() {
                         <button
                           key={nextStatus}
                           disabled={updatingStatus}
-                          onClick={() => void updateStatus(nextStatus)}
+                          onClick={() => {
+                            if (nextStatus === 'refunded') {
+                              setRefundDialogOpen(true)
+                            } else {
+                              void updateStatus(nextStatus)
+                            }
+                          }}
                           className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-brand hover:bg-blue-50 disabled:cursor-wait disabled:opacity-50"
                         >
                           {updatingStatus ? 'Updating...' : `Move to ${label(nextStatus)}`}
@@ -642,6 +699,113 @@ export default function OrdersPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {refundDialogOpen && selected && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/65 p-3 backdrop-blur-sm sm:p-6"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !updatingStatus) {
+              setRefundDialogOpen(false)
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="refund-dialog-title"
+            aria-describedby="refund-dialog-description"
+            className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-white/20 bg-white shadow-2xl"
+          >
+            <div className="border-b border-amber-100 bg-gradient-to-br from-amber-50 via-white to-white px-5 py-6 sm:px-7">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-2xl text-amber-700 ring-1 ring-amber-200">
+                  ↗
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold tracking-[0.18em] text-amber-700">
+                    FINANCIAL ACTION
+                  </p>
+                  <h3 id="refund-dialog-title" className="mt-1 text-xl font-bold text-slate-900">
+                    Confirm wallet refund
+                  </h3>
+                  <p className="mt-1 text-sm leading-5 text-slate-500">
+                    Review the refund details before confirming this action.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-5 px-5 py-5 sm:px-7 sm:py-6">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-500">Order number</span>
+                  <span className="break-all text-sm font-bold text-slate-800">
+                    {selected.order_number}
+                  </span>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+                  <span className="text-xs font-medium text-slate-500">Customer</span>
+                  <span className="text-sm font-semibold text-slate-800">
+                    {selected.customer.full_name}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50 px-4 py-5 text-center ring-1 ring-inset ring-emerald-100">
+                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                  Refund amount
+                </p>
+                <p className="mt-2 break-words text-3xl font-extrabold tracking-tight text-emerald-800 sm:text-4xl">
+                  {money(selected.total_amount, selected.currency)}
+                </p>
+              </div>
+
+              <div
+                id="refund-dialog-description"
+                className="rounded-xl border border-amber-200 bg-amber-50 p-4"
+              >
+                <div className="flex gap-3">
+                  <span className="mt-0.5 text-lg text-amber-700" aria-hidden="true">ⓘ</span>
+                  <div>
+                    <p className="text-sm font-bold text-amber-900">
+                      Refund goes to the customer's wallet
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-amber-800">
+                      This credits the customer's Bro Code wallet. It does not return
+                      money to the original payment method. The order will be marked
+                      as refunded.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={updatingStatus}
+                  onClick={() => setRefundDialogOpen(false)}
+                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={updatingStatus}
+                  onClick={() => void updateStatus('refunded')}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-800 focus:outline-none focus:ring-4 focus:ring-emerald-200 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {updatingStatus ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                      Processing refund...
+                    </>
+                  ) : 'Confirm refund'}
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       )}
     </div>

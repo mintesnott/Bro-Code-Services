@@ -2,8 +2,16 @@ from datetime import datetime
 from decimal import Decimal
 
 from app.services.sms_parser import (
-    EAT, KIND_FAILED, KIND_NOT_PAYMENT, KIND_PAYMENT, KIND_UNRECOGNIZED,
-    account_tail, extract_reference, names_overlap, normalize_reference, parse_sms,
+    EAT,
+    KIND_FAILED,
+    KIND_NOT_PAYMENT,
+    KIND_PAYMENT,
+    KIND_UNRECOGNIZED,
+    account_tail,
+    extract_reference,
+    names_overlap,
+    normalize_reference,
+    parse_sms,
 )
 from tests import sms_samples as S
 

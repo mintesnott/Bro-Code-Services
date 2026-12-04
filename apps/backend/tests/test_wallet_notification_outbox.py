@@ -1,6 +1,6 @@
+import uuid
 from datetime import timedelta
 from decimal import Decimal
-import uuid
 
 from app.models import (
     Customer,
@@ -89,7 +89,7 @@ async def test_wallet_notification_rejects_wrong_lease_token(
 ):
     _, _, outbox = await _create_notification(db)
     response = await _claim(client, bot_h)
-    [item] = response.json()
+    [_item] = response.json()
 
     ack = await client.post(
         f"{API}/bot/wallet-deposit-notifications/outbox/{outbox.id}/sent",

@@ -1,7 +1,5 @@
-from datetime import timedelta
 import uuid
-
-from sqlalchemy import select
+from datetime import timedelta
 
 from app.models import (
     Customer,
@@ -54,7 +52,7 @@ async def _claim(client, bot_h):
 async def test_product_notification_claim_returns_customer_and_snapshot(
     client, db, bot_h, catalog
 ):
-    customer, event, outbox = await _create_notification(db, catalog.p5)
+    customer, _event, outbox = await _create_notification(db, catalog.p5)
 
     response = await _claim(client, bot_h)
 
@@ -86,7 +84,7 @@ async def test_product_notification_rejects_wrong_lease_token(
     _, _, outbox = await _create_notification(db, catalog.p5)
 
     response = await _claim(client, bot_h)
-    [item] = response.json()
+    [_item] = response.json()
 
     ack = await client.post(
         f"{API}/bot/product-notifications/outbox/{outbox.id}/sent",

@@ -50,7 +50,7 @@ async def _send(bot, settings, text: str) -> None:
         return
     try:
         await bot.send_message(target, text)
-    except Exception as exc:  # the channel is a nice-to-have: it must never break an order
+    except Exception as exc:  # noqa: BLE001 -- activity-channel logging must never break an order
         log.warning("Could not post to the activity channel: %s", type(exc).__name__)
 
 
@@ -65,6 +65,6 @@ async def publish_purchase(bot, backend, settings, order_number: str, telegram_i
         return
     try:
         order = await backend.order(order_number, telegram_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- purchase logging is best-effort and must not affect checkout
         return
     await _send(bot, settings, log_message("purchase", order, telegram_id))

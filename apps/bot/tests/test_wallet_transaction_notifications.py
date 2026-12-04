@@ -3,6 +3,7 @@ import asyncio
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.methods import SendMessage
+
 from bot.wallet_transaction_notify import _notification_message, deliver_outbox
 
 DEBIT_ITEM = {

@@ -9,6 +9,7 @@ const LoginPage = lazy(() => import('./pages/LoginPage'))
 const ReportsPage = lazy(() => import('./pages/ReportsPage'))
 const OrdersPage = lazy(() => import('./pages/OrdersPage'))
 const PaymentsPage = lazy(() => import('./pages/PaymentsPage'))
+const WalletPage = lazy(() => import('./pages/WalletPage'))
 const CatalogPage = lazy(() => import('./pages/CatalogPage'))
 const AdminsPage = lazy(() => import('./pages/AdminsPage'))
 const MyAccountPage = lazy(() => import('./pages/MyAccountPage'))
@@ -36,6 +37,7 @@ function App() {
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/orders" element={<OrdersPage />} />
                 <Route path="/payments" element={<PaymentsPage />} />
+                <Route path="/wallet" element={<WalletPage />} />
                 <Route path="/catalog" element={<CatalogPage />} />
                 <Route path="/admins" element={<AdminsPage />} />
                 <Route path="/account" element={<MyAccountPage />} />

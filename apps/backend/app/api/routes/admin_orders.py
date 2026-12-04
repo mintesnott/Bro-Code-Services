@@ -17,10 +17,12 @@ from app.models import (
     PaymentStatus,
 )
 from app.models.order import FulfillmentStatus, OrderItem
+from app.models.rewards import RewardCampaign, RewardClaim
 from app.models.wallet import WalletTransactionType
 from app.schemas.order import CustomerOut, OrderItemOut, OrderOut
 from app.schemas.payment import (
     AdminIdentityOut,
+    AppliedRewardOut,
     LatestPaymentOut,
     OrderAdminDetail,
     OrderAdminListOut,
@@ -256,6 +258,29 @@ async def order_detail(order_number: str, db: DbSession, admin: CurrentAdmin):
         ).all()
     )
 
+    reward_row = (
+        await db.execute(
+            select(RewardClaim, RewardCampaign)
+            .join(RewardCampaign, RewardCampaign.id == RewardClaim.campaign_id)
+            .where(RewardClaim.order_id == order.id)
+        )
+    ).first()
+
+    applied_reward = None
+    if reward_row is not None:
+        claim, campaign = reward_row
+        applied_reward = AppliedRewardOut(
+            campaign_id=campaign.id,
+            campaign_name=campaign.name,
+            campaign_type=campaign.campaign_type,
+            reward_type=campaign.reward_type,
+            reward_value=campaign.reward_value,
+            currency=campaign.currency,
+            claim_status=claim.status,
+            reserved_cost=claim.reserved_cost,
+            actual_cost=claim.actual_cost,
+        )
+
     assignment = await db.scalar(
         select(OrderAssignment).where(OrderAssignment.order_id == order.id)
     )
@@ -273,6 +298,7 @@ async def order_detail(order_number: str, db: DbSession, admin: CurrentAdmin):
         payments=[PaymentAdminOut.model_validate(item) for item in payments],
         latest_payment=_latest_payment(payments),
         assigned_admin=_admin_identity(assigned_user),
+        applied_reward=applied_reward,
     )
 
 

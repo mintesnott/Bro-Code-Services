@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from html import escape
 
-
 # Keep every custom emoji ID in this registry.
 # The fallback is used in Telegram HTML and on clients without custom emoji.
 EMOJI = {

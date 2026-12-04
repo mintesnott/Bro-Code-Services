@@ -1,21 +1,31 @@
 import asyncio
-
-import pytest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select, update
+
 from app.core.config import settings
 from app.models import Customer, Order
+from app.models.banking import BankTransaction
 from app.models.rewards import (
-    CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus,
-    RewardTransaction, RewardTransactionType, RewardType,
+    CampaignType,
+    RewardCampaign,
+    RewardClaimStatus,
+    RewardTransaction,
+    RewardTransactionType,
+    RewardType,
 )
 from app.services.rewards import create_customer_claim
-from app.models.banking import BankTransaction
-
 from tests.helpers import (
-    API, claim, get_order, ingest, now_iso, pending_review, place_order, register_customer,
+    API,
+    claim,
+    get_order,
+    ingest,
+    now_iso,
+    pending_review,
+    place_order,
+    register_customer,
 )
 
 
@@ -57,7 +67,7 @@ async def test_notification_then_claim_verifies_immediately(client, bot_h, devic
 async def test_auto_verification_limit_is_inclusive_at_30000_etb(
     client, bot_h, device_h, db, catalog, monkeypatch
 ):
-    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal("30000"))
+    monkeypatch.setattr(settings, "AUTO_VERIFY_MAX_AMOUNT", Decimal(30000))
 
     # Exactly 30,000 ETB: a matching payment should be automatically verified.
     catalog.p5.price = Decimal("30000.00")
@@ -326,13 +336,15 @@ async def test_duplicate_ingestion_is_idempotent(client, device_h):
 async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
     client, device_h, db
 ):
-    from sqlalchemy import select
-    from app.models import Device
-    from app.services.payments import ingest_transaction
-    from app.schemas.payment import BankTransactionIn
-    from datetime import datetime, timezone
+    from datetime import datetime
     from decimal import Decimal
+
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
+    from app.models import Device
+    from app.schemas.payment import BankTransactionIn
+    from app.services.payments import ingest_transaction
 
     first = await ingest(client, device_h, "CBE-ENRICH-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -348,7 +360,7 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
         reference="CBE-ENRICH-01",
         amount=Decimal("5.00"),
         currency="ETB",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
         raw_message="retry with receipt evidence",
     )
     evidence = {
@@ -376,14 +388,16 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
 async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
     client, device_h, db
 ):
-    from sqlalchemy import select
-    from app.models import Device
-    from app.services.payments import ingest_transaction
-    from app.schemas.payment import BankTransactionIn
-    from datetime import datetime, timezone
+    from datetime import datetime
     from decimal import Decimal
-    from app.core.security import hash_device_key
+
     from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from app.core.security import hash_device_key
+    from app.models import Device
+    from app.schemas.payment import BankTransactionIn
+    from app.services.payments import ingest_transaction
 
     first = await ingest(client, device_h, "CBE-CONFLICT-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -398,7 +412,7 @@ async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
         reference="CBE-CONFLICT-01",
         amount=Decimal("5.00"),
         currency="ETB",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
         raw_message="retry with receipt evidence",
     )
     first_evidence = {
@@ -438,13 +452,15 @@ async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
 async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified(
     client, device_h, db
 ):
-    from sqlalchemy import select
-    from app.models import Device
-    from app.services.payments import ingest_transaction
-    from app.schemas.payment import BankTransactionIn
-    from datetime import datetime, timezone
+    from datetime import datetime
     from decimal import Decimal
+
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
+    from app.models import Device
+    from app.schemas.payment import BankTransactionIn
+    from app.services.payments import ingest_transaction
 
     first = await ingest(client, device_h, "CBE-UPGRADE-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -459,7 +475,7 @@ async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified
         reference="CBE-UPGRADE-01",
         amount=Decimal("5.00"),
         currency="ETB",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
         raw_message="CBE receipt retry",
     )
 
@@ -565,7 +581,7 @@ async def test_late_payment_approval_commits_inventory_when_stock_is_available(
     await db.execute(
         update(Order)
         .where(Order.order_number == order["order_number"])
-        .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     await db.commit()
 
@@ -608,7 +624,7 @@ async def test_late_payment_approval_is_blocked_when_stock_is_exhausted(
     await db.execute(
         update(Order)
         .where(Order.order_number == late_order["order_number"])
-        .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     await db.commit()
 
@@ -652,7 +668,7 @@ async def _create_discounted_order_for_late_payment(
     )
     assert customer is not None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaign = RewardCampaign(
         name=campaign_name,
         campaign_type=CampaignType.DISCOUNT,
@@ -705,7 +721,7 @@ async def _expire_discounted_order(client, bot_h, db, order):
     await db.execute(
         update(Order)
         .where(Order.order_number == order["order_number"])
-        .values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
     )
     await db.commit()
 
@@ -1033,7 +1049,7 @@ async def test_rejecting_discounted_order_releases_reward_reservation(
     )
     assert customer is not None
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaign = RewardCampaign(
         name="Payment rejection discount test",
         campaign_type=CampaignType.DISCOUNT,
@@ -1115,6 +1131,7 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
     client, bot_h, device_h, db
 ):
     from sqlalchemy import select
+
     from app.models import (
         Customer,
         WalletAccount,
@@ -1178,6 +1195,8 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     client, bot_h, device_h, db
 ):
     from sqlalchemy import select
+
+    from app.core.security import hash_device_key
     from app.models import (
         BankTransaction,
         Customer,
@@ -1190,8 +1209,6 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     )
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
-
-    from app.core.security import hash_device_key
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)
@@ -1239,7 +1256,7 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
         reference="CBE-WALLET-UPGRADE-001",
         amount=Decimal("80.00"),
         currency="ETB",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
         raw_message="duplicate transaction with verified CBE receipt",
     )
     evidence = {

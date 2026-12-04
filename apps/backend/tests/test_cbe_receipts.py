@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import httpx
@@ -11,7 +11,6 @@ from app.services.cbe_receipts import (
     extract_cbe_receipt_id,
     fetch_cbe_receipt,
 )
-
 
 RECEIPT_ID = "v2-AbCdEf1234567890"
 
@@ -66,7 +65,7 @@ def test_parse_valid_receipt():
     assert receipt.debit_account == "1********8017"
     assert receipt.credit_account == "1********9029"
     assert receipt.occurred_at == datetime(
-        2026, 11, 16, 14, 29, tzinfo=timezone.utc
+        2026, 11, 16, 14, 29, tzinfo=UTC
     )
 
 

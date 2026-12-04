@@ -58,11 +58,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "cart_reward_prompt": "🎟 <b>Enter your reward code</b>\nSend the code as a message. You can also use /cancel to stop.",
         "cart_reward_invalid": "❌ <b>Reward code not applied</b>\n{message}\n\nYou can try another code.",
         "cart_reward_preview": (
-            "🎟 <b>REWARD CODE PREVIEW</b>\\n"
-            "Original subtotal: {subtotal} {currency}\\n"
-            "Eligible subtotal: {eligible} {currency}\\n"
-            "Discount: <b>−{discount} {currency}</b>\\n"
-            "Estimated total: <b>{total} {currency}</b>\\n\\n"
+            "🎟 <b>REWARD CODE PREVIEW</b>\n"
+            "Original subtotal: {subtotal} {currency}\n"
+            "Eligible subtotal: {eligible} {currency}\n"
+            "Discount: <b>−{discount} {currency}</b>\n"
+            "Estimated total: <b>{total} {currency}</b>\n\n"
             "<i>Provisional only. The code and discount will be revalidated at checkout.</i>"
         ),
         "btn_remove": "🗑 Remove",
@@ -237,9 +237,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "campaigns_menu_title": "🏷 <b>CAMPAIGNS & REWARDS</b>\nChoose a section below:",
         "btn_referrals": "🎁 Referrals",
         "btn_milestones": "🏆 Milestone rewards",
-        "milestones_title": "🏆 <b>MILESTONE REWARDS</b>\\n━━━━━━━━━━━━━━━━━━\\n<i>Track your completed orders and progress toward rewards.</i>",
+        "milestones_title": "🏆 <b>MILESTONE REWARDS</b>\n━━━━━━━━━━━━━━━━━━\n<i>Track your completed orders and progress toward rewards.</i>",
         "milestones_empty": "There are no active milestone campaigns or previous milestone rewards to show.",
-        "milestone_item": "🎯 <b>{name}</b>\\n──────────────",
+        "milestone_item": "🎯 <b>{name}</b>\n──────────────",
         "milestone_progress": "📦 Completed orders: <b>{completed} / {required}</b>",
         "milestone_reward": "🎁 Reward: <b>{value} {currency}</b> ({reward_type})",
         "milestone_claim_status": "🏆 Reward status: {status}",
@@ -380,14 +380,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_apply_reward": "🎟 የሽልማት ኮድ ያስገቡ",
         "btn_change_reward": "🔄 ኮዱን ይቀይሩ",
         "btn_remove_reward": "✖ ኮዱን ያስወግዱ",
-        "cart_reward_prompt": "🎟 <b>የሽልማት ኮድዎን ያስገቡ</b>\\nኮዱን እንደ መልዕክት ይላኩ። ለማቋረጥ /cancel ይጠቀሙ።",
-        "cart_reward_invalid": "❌ <b>የሽልማት ኮዱ አልተተገበረም</b>\\n{message}\\n\\nሌላ ኮድ መሞከር ይችላሉ።",
+        "cart_reward_prompt": "🎟 <b>የሽልማት ኮድዎን ያስገቡ</b>\nኮዱን እንደ መልዕክት ይላኩ። ለማቋረጥ /cancel ይጠቀሙ።",
+        "cart_reward_invalid": "❌ <b>የሽልማት ኮዱ አልተተገበረም</b>\n{message}\n\nሌላ ኮድ መሞከር ይችላሉ።",
         "cart_reward_preview": (
-            "🎟 <b>የሽልማት ኮድ ቅድመ እይታ</b>\\n"
-            "የመጀመሪያ ድምር: {subtotal} {currency}\\n"
-            "ቅናሽ የሚተገበርበት ድምር: {eligible} {currency}\\n"
-            "ቅናሽ: <b>−{discount} {currency}</b>\\n"
-            "የሚጠበቅ የመጨረሻ ድምር: <b>{total} {currency}</b>\\n\\n"
+            "🎟 <b>የሽልማት ኮድ ቅድመ እይታ</b>\n"
+            "የመጀመሪያ ድምር: {subtotal} {currency}\n"
+            "ቅናሽ የሚተገበርበት ድምር: {eligible} {currency}\n"
+            "ቅናሽ: <b>−{discount} {currency}</b>\n"
+            "የሚጠበቅ የመጨረሻ ድምር: <b>{total} {currency}</b>\n\n"
             "<i>ይህ ጊዜያዊ ቅድመ እይታ ነው። ኮዱና ቅናሹ በትዕዛዝ ጊዜ እንደገና ይረጋገጣሉ።</i>"
         ),
         "btn_remove": "🗑 አስወግድ",
@@ -562,9 +562,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "campaigns_menu_title": "🏷 <b>ዘመቻዎች እና ሽልማቶች</b>\nከታች አንድ ክፍል ይምረጡ፦",
         "btn_referrals": "🎁 የሪፈራል ሽልማቶች",
         "btn_milestones": "🏆 የደረጃ ሽልማቶች",
-        "milestones_title": "🏆 <b>የደረጃ ሽልማቶች</b>\\n━━━━━━━━━━━━━━━━━━\\n<i>የተጠናቀቁ ትዕዛዞችዎንና ወደ ሽልማት ያለዎትን እድገት ይከታተሉ።</i>",
+        "milestones_title": "🏆 <b>የደረጃ ሽልማቶች</b>\n━━━━━━━━━━━━━━━━━━\n<i>የተጠናቀቁ ትዕዛዞችዎንና ወደ ሽልማት ያለዎትን እድገት ይከታተሉ።</i>",
         "milestones_empty": "በአሁኑ ጊዜ ንቁ የደረጃ ዘመቻዎች ወይም የቀድሞ ሽልማቶች የሉም።",
-        "milestone_item": "🎯 <b>{name}</b>\\n──────────────",
+        "milestone_item": "🎯 <b>{name}</b>\n──────────────",
         "milestone_progress": "📦 የተጠናቀቁ ትዕዛዞች: <b>{completed} / {required}</b>",
         "milestone_reward": "🎁 ሽልማት: <b>{value} {currency}</b> ({reward_type})",
         "milestone_claim_status": "🏆 የሽልማት ሁኔታ: {status}",

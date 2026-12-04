@@ -1,9 +1,8 @@
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from decimal import Decimal
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 
@@ -31,7 +30,7 @@ class Settings(BaseSettings):
     RECEIVED_AT_TOLERANCE_MINUTES: int = 10
 
     SMS_ALLOWED_SENDERS: str = ""   # comma-separated sender names, e.g. "CBE,127"; empty = accept any
-    AUTO_VERIFY_MAX_AMOUNT: Decimal = Decimal("30000")
+    AUTO_VERIFY_MAX_AMOUNT: Decimal = Decimal(30000)
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 
 import httpx
 
-
 CBE_RECEIPT_ENDPOINT = (
     "https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/"
 )
@@ -111,7 +110,7 @@ def _parse_receipt(data: object, receipt_id: str) -> CBEReceipt:
 
     if isinstance(date_times, list) and date_times and isinstance(date_times[0], str):
         try:
-            occurred_at = datetime.fromisoformat(date_times[0].replace("Z", "+00:00"))
+            occurred_at = datetime.fromisoformat(date_times[0])
         except ValueError:
             raise CBEReceiptInvalid("CBE receipt has an invalid transaction timestamp") from None
 

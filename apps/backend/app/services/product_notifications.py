@@ -10,7 +10,6 @@ from app.models import (
     ProductNotificationOutbox,
 )
 
-
 NEW_PRODUCT = "new_product"
 BACK_IN_STOCK = "back_in_stock"
 

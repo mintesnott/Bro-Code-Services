@@ -5,7 +5,12 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from app.models import Order, OrderAssignment
-from app.models.rewards import CampaignType, RewardCampaign, RewardClaim, RewardClaimStatus
+from app.models.rewards import (
+    CampaignType,
+    RewardCampaign,
+    RewardClaim,
+    RewardClaimStatus,
+)
 from app.models.wallet import WalletAccount, WalletTransaction
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
 

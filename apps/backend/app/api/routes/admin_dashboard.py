@@ -1,4 +1,4 @@
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends
@@ -12,10 +12,12 @@ from app.models import (
     Customer,
     Order,
     OrderAssignment,
-    OrderStatus,
     Payment,
     PaymentStatus,
     VerificationMethod,
+    WalletAccount,
+    WalletDeposit,
+    WalletDepositStatus,
 )
 
 router = APIRouter(
@@ -177,6 +179,66 @@ async def dashboard_summary(admin: CurrentAdmin, db: DbSession):
             )
         ).all()
 
+        wallet_customer_count = await db.scalar(
+            select(func.count(func.distinct(WalletAccount.customer_id)))
+        ) or 0
+
+        positive_wallet_customer_count = await db.scalar(
+            select(func.count(func.distinct(WalletAccount.customer_id))).where(
+                WalletAccount.balance > 0
+            )
+        ) or 0
+
+        wallet_liability_rows = (
+            await db.execute(
+                select(
+                    WalletAccount.currency,
+                    func.sum(WalletAccount.balance),
+                    func.count(WalletAccount.id),
+                ).group_by(WalletAccount.currency)
+            )
+        ).all()
+
+        verified_wallet_deposit_rows = (
+            await db.execute(
+                select(
+                    WalletDeposit.currency,
+                    WalletDeposit.method,
+                    func.count(WalletDeposit.id),
+                    func.sum(WalletDeposit.amount),
+                )
+                .where(
+                    WalletDeposit.status == WalletDepositStatus.VERIFIED,
+                    WalletDeposit.verified_at >= today_start,
+                    WalletDeposit.verified_at < tomorrow_start,
+                )
+                .group_by(WalletDeposit.currency, WalletDeposit.method)
+            )
+        ).all()
+
+        wallet_metrics = {
+            "total_wallet_customers": wallet_customer_count,
+            "customers_with_positive_balance": positive_wallet_customer_count,
+            "liability_by_currency": [
+                {
+                    "currency": currency,
+                    "total_balance": str(total_balance or 0),
+                    "account_count": account_count,
+                }
+                for currency, total_balance, account_count in wallet_liability_rows
+            ],
+            "verified_deposits_today": [
+                {
+                    "currency": currency,
+                    "method": method.value,
+                    "count": count,
+                    "total_amount": str(total_amount or 0),
+                }
+                for currency, method, count, total_amount
+                in verified_wallet_deposit_rows
+            ],
+        }
+
         payment_metrics = {
             "verified_payment_count": verified_count,
             "pending_payment_reviews": pending_reviews,
@@ -192,6 +254,7 @@ async def dashboard_summary(admin: CurrentAdmin, db: DbSession):
                 }
                 for currency, count, amount in override_rows
             ],
+            "wallet": wallet_metrics,
         }
 
     return {

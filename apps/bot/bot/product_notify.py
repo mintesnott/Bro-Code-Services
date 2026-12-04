@@ -10,7 +10,13 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from bot.api import BackendError
 from bot.product_description import render_product_description
 from bot.texts import money, t
-from bot.visual import button_icon, button_text, custom_emoji, format_product_name, visual_key_for_name
+from bot.visual import (
+    button_icon,
+    button_text,
+    custom_emoji,
+    format_product_name,
+    visual_key_for_name,
+)
 
 log = logging.getLogger("bot.product_notify")
 
@@ -72,7 +78,7 @@ async def deliver_outbox(bot, backend, store) -> None:
     except BackendError as exc:
         log.warning("Could not claim product notification outbox: %s", exc.code or exc.status)
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
         log.warning("Could not claim product notification outbox: %s", type(exc).__name__)
         return
 
@@ -99,14 +105,14 @@ async def deliver_outbox(bot, backend, store) -> None:
                     f"Telegram delivery forbidden: {type(exc).__name__}",
                     permanent=True,
                 )
-            except Exception as ack_exc:
+            except Exception as ack_exc:  # noqa: BLE001 -- a failed acknowledgement must not stop the remaining batch
                 log.warning(
                     "Could not record permanent product notification failure %s: %s",
                     outbox_id,
                     type(ack_exc).__name__,
                 )
             continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
             # A private chat is unavailable until the customer starts this bot.
             # Retrying "chat not found" cannot make that happen.
             permanent = (
@@ -129,7 +135,7 @@ async def deliver_outbox(bot, backend, store) -> None:
                     f"Telegram delivery failed: {type(exc).__name__}",
                     permanent=permanent,
                 )
-            except Exception as ack_exc:
+            except Exception as ack_exc:  # noqa: BLE001 -- a failed acknowledgement must not stop the remaining batch
                 log.warning(
                     "Could not record product notification retry %s: %s",
                     outbox_id,
@@ -141,7 +147,7 @@ async def deliver_outbox(bot, backend, store) -> None:
             await backend.acknowledge_product_notification_sent(
                 outbox_id, lease_token
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- keep the outbox worker resilient to unexpected backend and delivery failures
             # Telegram may already have accepted the message. Let the lease expire.
             log.warning(
                 "Message sent but product notification acknowledgement failed for %s: %s",

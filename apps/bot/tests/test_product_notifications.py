@@ -11,7 +11,6 @@ from bot.product_description import (
 from bot.product_notify import _notification_message, deliver_outbox
 from bot.visual import EMOJI
 
-
 PRODUCT_ITEM = {
     "outbox_id": "outbox-product-123",
     "lease_token": "lease-product-456",

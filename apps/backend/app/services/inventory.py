@@ -1,15 +1,13 @@
-from collections import defaultdict
-
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Order, OrderItem, Product
+from app.models.order import InventoryStatus
 from app.services.product_notifications import (
     BACK_IN_STOCK,
     record_product_notification_event,
 )
-from app.models.order import InventoryStatus
 
 
 async def _order_quantities(db: AsyncSession, order: Order) -> dict:

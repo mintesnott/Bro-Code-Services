@@ -7,7 +7,11 @@ from app.models.order import Order, OrderStatus
 from app.models.payment import Payment, PaymentStatus
 from app.services.admin_assignments import assign_paid_order
 from tests.helpers import (
-    API, claim, get_order, ingest, pending_review, place_order,
+    API,
+    claim,
+    ingest,
+    pending_review,
+    place_order,
     register_customer,
 )
 

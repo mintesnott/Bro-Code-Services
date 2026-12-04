@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models import (
-    BankTransaction, Device, DeviceMessage, MessageStatus, PaymentMethod, ReceivingAccount,
+    BankTransaction,
+    Device,
+    DeviceMessage,
+    MessageStatus,
+    PaymentMethod,
+    ReceivingAccount,
 )
 from app.schemas.payment import BankTransactionIn, SmsIn, SmsResult
 from app.services.cbe_receipts import (
@@ -22,9 +27,14 @@ from app.services.cbe_receipts import (
 )
 from app.services.payments import ingest_transaction
 from app.services.sms_parser import (
-    KIND_FAILED, KIND_NOT_PAYMENT, KIND_PAYMENT, KIND_UNRECOGNIZED,
-    account_tail, names_overlap, parse_sms,
+    KIND_FAILED,
+    KIND_NOT_PAYMENT,
     KIND_OUTGOING_REVIEW,
+    KIND_PAYMENT,
+    KIND_UNRECOGNIZED,
+    account_tail,
+    names_overlap,
+    parse_sms,
 )
 
 _KIND_TO_STATUS = {

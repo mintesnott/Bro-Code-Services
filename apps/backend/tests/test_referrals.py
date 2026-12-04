@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models import AdminUser, Customer, Service
 from app.models.catalog import Category, Product
-from app.models.order import Order, OrderItem, OrderStatus, InventoryStatus
+from app.models.order import InventoryStatus, Order, OrderItem, OrderStatus
 from app.models.rewards import (
     CampaignType,
     Referral,
@@ -349,6 +349,7 @@ async def test_unrelated_customer_order_can_trigger_existing_reward_retry(db):
 @pytest.mark.asyncio
 async def test_automatic_referral_reward_is_idempotent(db):
     from sqlalchemy import select
+
     from app.models.wallet import WalletAccount, WalletTransaction
     from app.services.referrals import qualify_referrals_for_completed_order
 
@@ -651,6 +652,7 @@ async def test_ineligible_product_does_not_qualify_referral(db):
 @pytest.mark.asyncio
 async def test_final_referral_reward_deactivates_campaign_and_enqueues_one_event(db):
     from sqlalchemy import func, select
+
     from app.models.rewards import RewardCampaignEventOutbox
 
     case = await _setup_referral_case(db, max_winners=1)
@@ -737,6 +739,7 @@ async def test_final_referral_reward_deactivates_campaign_and_enqueues_one_event
 @pytest.mark.asyncio
 async def test_referral_reward_slots_follow_first_qualification_time(db):
     from sqlalchemy import select
+
     from app.models.rewards import RewardCampaignEventOutbox
 
     case = await _setup_referral_case(db, max_winners=1)
@@ -801,6 +804,7 @@ async def test_concurrent_referral_allocations_respect_max_winners(
     import uuid
 
     from sqlalchemy import func, select
+
     from app.models.rewards import RewardCampaignEventOutbox
     from app.services.referrals import qualify_referrals_for_completed_order
 

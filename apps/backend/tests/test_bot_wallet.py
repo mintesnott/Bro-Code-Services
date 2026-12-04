@@ -1,8 +1,7 @@
-from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.models import WalletAccount, WalletDeposit
+from app.models import WalletAccount
 from tests.helpers import API, register_customer
 
 

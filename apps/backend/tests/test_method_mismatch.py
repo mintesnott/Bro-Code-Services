@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest_asyncio
@@ -6,7 +6,15 @@ from sqlalchemy import select
 
 from app.models import BankTransaction, Device, PaymentMethod
 from tests import sms_samples as S
-from tests.helpers import API, claim, get_order, pending_review, place_order, register_customer, sms
+from tests.helpers import (
+    API,
+    claim,
+    get_order,
+    pending_review,
+    place_order,
+    register_customer,
+    sms,
+)
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -66,7 +74,7 @@ async def test_rematch_resolves_a_stuck_pending_claim(client, bot_h, device_h, s
     device_id = await db.scalar(select(Device.id))
     db.add(BankTransaction(
         device_id=device_id, method=PaymentMethod.TELEBIRR, reference="STUCK00001",
-        amount=Decimal("5.00"), currency="ETB", received_at=datetime.now(timezone.utc),
+        amount=Decimal("5.00"), currency="ETB", received_at=datetime.now(UTC),
         raw_message="inserted without matching",
     ))
     await db.commit()

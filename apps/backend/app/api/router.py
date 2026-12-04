@@ -1,16 +1,16 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    admin_campaigns,
     admin_catalog,
     admin_customers,
-    admin_campaigns,
-    admin_services,
-    admin_service_transactions,
-    admin_reward_claims,
     admin_dashboard,
     admin_orders,
-    admin_reports,
     admin_payments,
+    admin_reports,
+    admin_reward_claims,
+    admin_service_transactions,
+    admin_services,
     admin_settings,
     admin_users,
     auth,

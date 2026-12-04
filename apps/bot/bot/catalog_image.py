@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 from io import BytesIO
-from PIL import Image, ImageDraw, ImageFont
 
+from PIL import Image, ImageDraw, ImageFont
 
 WIDTH = 1080
 PAD = 54

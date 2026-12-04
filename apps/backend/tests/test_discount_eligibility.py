@@ -419,3 +419,68 @@ async def test_checkout_returns_structured_error_for_unknown_reward_code(
     assert response.json()["detail"]["message"] == (
         "Invalid or unavailable reward code."
     )
+
+
+@pytest.mark.asyncio
+async def test_admin_order_detail_includes_applied_discount_reward(
+    client, bot_h, admin_h, db, catalog
+):
+    telegram_id = 7311
+    code = "ADMIN-DETAIL-DISCOUNT"
+    await register_customer(client, bot_h, telegram_id)
+    await _create_discount_claim(db, telegram_id, code=code)
+
+    order_response = await _place_discounted_order(
+        client,
+        bot_h,
+        telegram_id,
+        [_order_item(catalog.p5.id)],
+        code,
+    )
+    assert order_response.status_code == 201, order_response.text
+    order = order_response.json()
+
+    detail_response = await client.get(
+        f"{API}/admin/orders/{order['order_number']}",
+        headers=admin_h,
+    )
+    assert detail_response.status_code == 200, detail_response.text
+
+    detail = detail_response.json()
+    reward = detail["applied_reward"]
+
+    assert reward["campaign_name"] == f"Discount {code}"
+    assert reward["campaign_type"] == "discount"
+    assert reward["reward_type"] == "percentage"
+    assert Decimal(reward["reward_value"]) == Decimal("50.00")
+    assert reward["currency"] == "ETB"
+    assert reward["claim_status"] == "reserved"
+    assert Decimal(reward["reserved_cost"]) == Decimal("100.00")
+    assert Decimal(reward["actual_cost"]) == Decimal("0.00")
+    assert "code_hash" not in reward
+
+
+@pytest.mark.asyncio
+async def test_admin_order_detail_has_no_applied_reward_without_discount(
+    client, bot_h, admin_h, catalog
+):
+    telegram_id = 7312
+    await register_customer(client, bot_h, telegram_id)
+
+    order_response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": telegram_id,
+            "items": [_order_item(catalog.p5.id)],
+        },
+    )
+    assert order_response.status_code == 201, order_response.text
+    order = order_response.json()
+
+    detail_response = await client.get(
+        f"{API}/admin/orders/{order['order_number']}",
+        headers=admin_h,
+    )
+    assert detail_response.status_code == 200, detail_response.text
+    assert detail_response.json()["applied_reward"] is None

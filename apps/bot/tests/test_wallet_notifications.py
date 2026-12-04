@@ -6,7 +6,6 @@ from aiogram.methods import SendMessage
 
 from bot.wallet_notify import _notification_message, deliver_outbox
 
-
 CUSTOMER_ITEM = {
     "outbox_id": "wallet-outbox-123",
     "lease_token": "wallet-lease-456",

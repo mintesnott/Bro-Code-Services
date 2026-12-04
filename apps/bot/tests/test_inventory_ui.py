@@ -289,7 +289,9 @@ def test_available_products_fetches_nested_categories_and_excludes_zero_stock():
 
 def test_available_products_image_renders_live_catalogue_as_png():
     from io import BytesIO
+
     from PIL import Image
+
     from bot.catalog_image import render_catalog_image
 
     groups = [

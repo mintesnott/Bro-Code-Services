@@ -34,6 +34,21 @@ interface DashboardSummary {
       count: number
       approved_expected_amount: string
     }[]
+    wallet: {
+      total_wallet_customers: number
+      customers_with_positive_balance: number
+      liability_by_currency: {
+        currency: string
+        total_balance: string
+        account_count: number
+      }[]
+      verified_deposits_today: {
+        currency: string
+        method: string
+        count: number
+        total_amount: string
+      }[]
+    }
   } | null
 }
 
@@ -348,6 +363,85 @@ export default function DashboardPage() {
               )}
             </section>
           </div>
+
+          {data.payments && (
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div>
+                <h3 className="font-bold text-brand-dark">Wallet overview</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Current wallet balances and verified deposits today
+                </p>
+              </div>
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <MetricCard
+                  label="Wallet customers"
+                  value={formatNumber(data.payments.wallet.total_wallet_customers)}
+                  detail={`${formatNumber(data.payments.wallet.customers_with_positive_balance)} with a positive balance`}
+                  accent="bg-blue-600"
+                />
+                <article className="rounded-xl border border-slate-100 bg-slate-50 p-5">
+                  <p className="text-sm font-medium text-slate-500">
+                    Current wallet liability
+                  </p>
+                  {data.payments.wallet.liability_by_currency.length ? (
+                    <div className="mt-3 space-y-2">
+                      {data.payments.wallet.liability_by_currency.map((item) => (
+                        <div
+                          key={item.currency}
+                          className="flex items-center justify-between gap-3"
+                        >
+                          <span className="text-sm text-slate-500">
+                            {item.currency}
+                          </span>
+                          <strong className="text-lg text-brand-dark">
+                            {formatMoney(item.total_balance, item.currency)}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-slate-400">
+                      No wallet balances.
+                    </p>
+                  )}
+                  <p className="mt-3 text-xs text-slate-400">
+                    Outstanding customer balances, by currency
+                  </p>
+                </article>
+              </div>
+
+              <div className="mt-6">
+                <h4 className="text-sm font-bold text-brand-dark">
+                  Verified deposits today
+                </h4>
+                {data.payments.wallet.verified_deposits_today.length ? (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {data.payments.wallet.verified_deposits_today.map((item) => (
+                      <article
+                        key={`${item.currency}-${item.method}`}
+                        className="rounded-lg border border-emerald-100 bg-emerald-50 p-4"
+                      >
+                        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                          {formatStatus(item.method)}
+                        </p>
+                        <p className="mt-2 text-xl font-bold text-emerald-900">
+                          {formatMoney(item.total_amount, item.currency)}
+                        </p>
+                        <p className="mt-1 text-xs text-emerald-700">
+                          {formatNumber(item.count)} verified deposit{item.count === 1 ? '' : 's'} · {item.currency}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 rounded-lg bg-slate-50 p-4 text-sm text-slate-400">
+                    No verified wallet deposits today.
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">

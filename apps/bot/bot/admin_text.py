@@ -86,8 +86,8 @@ def render_admin_card(detail: dict) -> str:
     lines.extend([
         "",
         "💳 <b>PAYMENT DETAILS</b>",
-        f"Amount: <b>{money(detail['total_amount'])} "
-        f"{esc(detail.get('currency', 'ETB'))}</b>",
+        (f"Amount: <b>{money(detail['total_amount'])} "
+         f"{esc(detail.get('currency', 'ETB'))}</b>"),
     ])
 
     payment = _payment(detail)
@@ -128,8 +128,8 @@ def render_review_alert(detail: dict) -> str:
         HEADER,
         "",
         f"🧾 Order: <code>{esc(detail['order_number'])}</code>",
-        f"💵 Expected amount: <b>{money(detail['total_amount'])} "
-        f"{esc(detail.get('currency', 'ETB'))}</b>",
+        (f"💵 Expected amount: <b>{money(detail['total_amount'])} "
+         f"{esc(detail.get('currency', 'ETB'))}</b>"),
         f"💳 Payment method: {esc(method)}",
     ]
 
@@ -142,7 +142,7 @@ def render_review_alert(detail: dict) -> str:
     if payment.get("review_reason"):
         lines.extend([
             "",
-            f"❓ <b>Review reason</b>",
+            "❓ <b>Review reason</b>",
             esc(payment["review_reason"]),
         ])
 

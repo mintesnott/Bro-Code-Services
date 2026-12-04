@@ -16,6 +16,13 @@ from app.models.customer import Customer  # noqa: F401
 from app.models.device_message import DeviceMessage, MessageStatus  # noqa: F401
 from app.models.order import FulfillmentStatus, Order, OrderItem, OrderStatus  # noqa: F401
 from app.models.payment import Payment, PaymentMethod, PaymentStatus, VerificationMethod  # noqa: F401
+from app.models.payment_evidence import (  # noqa: F401
+    PaymentEvidence,
+    PaymentEvidenceSource,
+    PaymentEvidenceStatus,
+    PaymentProvider,
+    PaymentTransactionIdentity,
+)
 from app.models.product_notification import (
     ProductNotificationEvent as ProductNotificationEvent,
 )

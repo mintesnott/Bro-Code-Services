@@ -34,6 +34,7 @@ from app.models import (
     WalletDeposit,
     WalletDepositNotificationOutbox,
     WalletTransaction,
+    WalletTransactionNotificationOutbox,
 )
 from app.models.admin_user import AdminUser
 from app.models.referral import ReferralInvite
@@ -130,6 +131,9 @@ from app.services.rewards import (
 from app.services.sms_parser import account_tail, extract_reference
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
 from app.services.wallet_deposits import create_wallet_deposit, match_wallet_deposit
+from app.services.wallet_transaction_notifications import (
+    enqueue_wallet_transaction_notification,
+)
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -1696,7 +1700,7 @@ async def pay_order_with_wallet(
             customer.id,
             order.currency,
         )
-        await post_wallet_transaction(
+        wallet_transaction = await post_wallet_transaction(
             db,
             wallet_account_id=wallet_account.id,
             transaction_type=WalletTransactionType.DEBIT,
@@ -1705,6 +1709,9 @@ async def pay_order_with_wallet(
             source_type="order_payment",
             source_id=order.id,
             note=f"Payment for order {order.order_number}",
+        )
+        await enqueue_wallet_transaction_notification(
+            db, wallet_transaction, "wallet_debited"
         )
 
         payment = Payment(
@@ -2613,6 +2620,168 @@ async def acknowledge_reward_customer_notification_failed(
     db: DbSession,
 ):
     row = await _locked_reward_customer_notification(
+        db, outbox_id, payload.lease_token
+    )
+
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    if payload.permanent:
+        row.status = "failed"
+        await db.commit()
+        return {"status": "failed", "permanent": True}
+
+    delay_seconds = min(
+        1800,
+        30 * (2 ** min(max(row.attempts - 1, 0), 10)),
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "permanent": False,
+        "retry_after_seconds": delay_seconds,
+    }
+
+
+# ------------------------------------------------------------------ wallet transaction notification outbox
+class WalletTransactionNotificationFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+    permanent: bool = False
+
+
+async def _locked_wallet_transaction_notification(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> WalletTransactionNotificationOutbox:
+    row = await db.scalar(
+        select(WalletTransactionNotificationOutbox)
+        .where(WalletTransactionNotificationOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(
+            409,
+            "Wallet transaction notification lease is invalid or expired",
+        )
+
+    return row
+
+
+@router.post("/wallet-transaction-notifications/outbox/claim")
+async def claim_wallet_transaction_notification_outbox(
+    db: DbSession,
+    limit: int = 20,
+):
+    """Claim due wallet ledger notifications for Telegram delivery."""
+    now = now_utc()
+
+    stmt = (
+        select(
+            WalletTransactionNotificationOutbox,
+            WalletTransaction,
+            WalletAccount,
+            Customer,
+        )
+        .join(
+            WalletTransaction,
+            WalletTransaction.id
+            == WalletTransactionNotificationOutbox.wallet_transaction_id,
+        )
+        .join(
+            WalletAccount,
+            WalletAccount.id == WalletTransaction.wallet_account_id,
+        )
+        .join(Customer, Customer.id == WalletAccount.customer_id)
+        .where(
+            WalletTransactionNotificationOutbox.status == "pending",
+            WalletTransactionNotificationOutbox.next_attempt_at <= now,
+            or_(
+                WalletTransactionNotificationOutbox.locked_until.is_(None),
+                WalletTransactionNotificationOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            WalletTransactionNotificationOutbox.next_attempt_at,
+            WalletTransactionNotificationOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(
+            skip_locked=True,
+            of=WalletTransactionNotificationOutbox,
+        )
+    )
+
+    rows = (await db.execute(stmt)).all()
+    result = []
+
+    for outbox, transaction, account, customer in rows:
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+
+        result.append({
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "attempts": outbox.attempts,
+            "event_type": outbox.event_type,
+            "recipient_telegram_id": outbox.recipient_telegram_id,
+            "customer": {
+                "full_name": customer.full_name,
+                "telegram_id": customer.telegram_id,
+            },
+            "transaction": {
+                "id": str(transaction.id),
+                "transaction_type": transaction.transaction_type.value,
+                "amount": str(transaction.amount),
+                "currency": transaction.currency,
+                "balance_after": str(transaction.balance_after),
+            },
+        })
+
+    await db.commit()
+    return result
+
+
+@router.post("/wallet-transaction-notifications/outbox/{outbox_id}/sent")
+async def acknowledge_wallet_transaction_notification_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_wallet_transaction_notification(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/wallet-transaction-notifications/outbox/{outbox_id}/failed")
+async def acknowledge_wallet_transaction_notification_failed(
+    outbox_id: uuid.UUID,
+    payload: WalletTransactionNotificationFailureIn,
+    db: DbSession,
+):
+    row = await _locked_wallet_transaction_notification(
         db, outbox_id, payload.lease_token
     )
 

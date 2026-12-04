@@ -1,11 +1,18 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from app.models import Customer, Order, Payment, PaymentMethod, PaymentStatus
+from app.models import (
+    Customer,
+    Order,
+    Payment,
+    PaymentMethod,
+    PaymentStatus,
+    WalletTransactionNotificationOutbox,
+)
 from app.models.admin_assignment import OrderAssignment
 from app.models.banking import BankTransaction
 from app.models.wallet import WalletAccount, WalletTransaction, WalletTransactionType
@@ -81,6 +88,16 @@ async def test_wallet_checkout_success_settles_order_atomically(client, bot_h, d
     assert ledger.amount == Decimal("5.00")
     assert ledger.source_type == "order_payment"
     assert ledger.source_id == order.id
+
+    debit_notification = await db.scalar(
+        select(WalletTransactionNotificationOutbox).where(
+            WalletTransactionNotificationOutbox.wallet_transaction_id == ledger.id
+        )
+    )
+    assert debit_notification is not None
+    assert debit_notification.event_type == "wallet_debited"
+    assert debit_notification.recipient_telegram_id == 1001
+    assert debit_notification.status == "pending"
 
     assert account.balance == Decimal("95.00")
     assert catalog.p5.stock_quantity == 999
@@ -189,7 +206,7 @@ async def test_expired_order_cannot_be_paid_with_wallet(client, bot_h, db, catal
     order = await db.scalar(
         select(Order).where(Order.order_number == order_data["order_number"])
     )
-    order.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    order.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     await db.commit()
 
     response = await _wallet_checkout(client, bot_h, order_data["order_number"])
@@ -279,6 +296,16 @@ async def test_admin_refund_credits_wallet_once(client, bot_h, super_h, db, cata
     assert refund.source_type == "order_refund"
     assert refund.source_id == order.id
     assert refund.created_by is not None
+
+    refund_notification = await db.scalar(
+        select(WalletTransactionNotificationOutbox).where(
+            WalletTransactionNotificationOutbox.wallet_transaction_id == refund.id
+        )
+    )
+    assert refund_notification is not None
+    assert refund_notification.event_type == "wallet_refunded"
+    assert refund_notification.recipient_telegram_id == 1001
+    assert refund_notification.status == "pending"
 
     # A repeated refund request must not credit the wallet again.
     retry = await client.post(
@@ -372,6 +399,18 @@ async def test_admin_refund_rolls_back_if_wallet_credit_fails(
             WalletTransaction.idempotency_key == f"order-refund:{order.id}"
         )
     ) is None
+    assert await db.scalar(
+        select(func.count())
+        .select_from(WalletTransactionNotificationOutbox)
+        .join(
+            WalletTransaction,
+            WalletTransaction.id
+            == WalletTransactionNotificationOutbox.wallet_transaction_id,
+        )
+        .where(
+            WalletTransaction.idempotency_key == f"order-refund:{order.id}"
+        )
+    ) == 0
 
 
 @pytest.mark.asyncio

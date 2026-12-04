@@ -42,3 +42,18 @@ async def enqueue_wallet_deposit_notifications(db, deposit) -> None:
                 recipient_telegram_id=telegram_id,
             )
         )
+
+async def enqueue_wallet_deposit_rejected_notification(db, deposit) -> None:
+    """Queue a customer rejection notice in the caller's transaction."""
+    customer = await db.get(Customer, deposit.customer_id)
+    if customer is None or customer.telegram_id is None:
+        return
+
+    db.add(
+        WalletDepositNotificationOutbox(
+            deposit_id=deposit.id,
+            recipient_type="customer",
+            event_type="customer_rejected",
+            recipient_telegram_id=customer.telegram_id,
+        )
+    )

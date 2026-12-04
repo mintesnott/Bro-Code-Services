@@ -42,6 +42,9 @@ from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
+from app.services.wallet_transaction_notifications import (
+    enqueue_wallet_transaction_notification,
+)
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 
@@ -393,7 +396,7 @@ async def change_status(
                 order.customer_id,
                 order.currency,
             )
-            await post_wallet_transaction(
+            wallet_transaction = await post_wallet_transaction(
                 db,
                 wallet_account_id=wallet_account.id,
                 transaction_type=WalletTransactionType.REFUND,
@@ -403,6 +406,9 @@ async def change_status(
                 source_id=order.id,
                 note=f"Refund for order {order.order_number}",
                 created_by=admin.id,
+            )
+            await enqueue_wallet_transaction_notification(
+                db, wallet_transaction, "wallet_refunded"
             )
             order.status = OrderStatus.REFUNDED
             await db.commit()

@@ -562,6 +562,42 @@ class Backend:
             },
         )
 
+    # ---- durable wallet transaction notification outbox
+    async def claim_wallet_transaction_notification_outbox(
+        self, limit: int = 20
+    ) -> list[dict]:
+        return await self._request(
+            "POST",
+            "/bot/wallet-transaction-notifications/outbox/claim",
+            params={"limit": limit},
+        )
+
+    async def acknowledge_wallet_transaction_notification_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/wallet-transaction-notifications/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_wallet_transaction_notification_outbox(
+        self,
+        outbox_id: str,
+        lease_token: str,
+        error: str,
+        permanent: bool = False,
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/wallet-transaction-notifications/outbox/{outbox_id}/failed",
+            json={
+                "lease_token": lease_token,
+                "error": error[:1000],
+                "permanent": permanent,
+            },
+        )
+
     # ---- durable customer reward notification outbox
     async def claim_reward_customer_notification_outbox(
         self, limit: int = 20

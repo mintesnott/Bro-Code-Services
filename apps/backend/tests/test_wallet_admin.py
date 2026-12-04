@@ -12,8 +12,8 @@ from app.models import (
     Device,
     PaymentMethod,
     WalletAccount,
-    WalletDepositNotificationOutbox,
     WalletDeposit,
+    WalletDepositNotificationOutbox,
     WalletDepositStatus,
     WalletTransaction,
 )
@@ -175,6 +175,19 @@ async def test_rejection_releases_candidate_transaction_without_crediting(db):
     assert tx.wallet_deposit_id is None
     assert tx.status == BankTransactionStatus.UNMATCHED
     assert wallet is None
+
+    notifications = (
+        await db.scalars(
+            select(WalletDepositNotificationOutbox).where(
+                WalletDepositNotificationOutbox.deposit_id == deposit.id
+            )
+        )
+    ).all()
+    assert len(notifications) == 1
+    assert notifications[0].recipient_type == "customer"
+    assert notifications[0].event_type == "customer_rejected"
+    assert notifications[0].recipient_telegram_id == customer.telegram_id
+    assert notifications[0].status == "pending"
 
 
 @pytest.mark.asyncio

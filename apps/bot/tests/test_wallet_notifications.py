@@ -100,6 +100,28 @@ def test_customer_notification_message(lang):
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
+def test_rejected_customer_notification_message(lang):
+    item = {
+        **CUSTOMER_ITEM,
+        "event_type": "customer_rejected",
+        "deposit": {
+            **CUSTOMER_ITEM["deposit"],
+            "admin_note": "PRIVATE ADMIN NOTE",
+            "review_reason": "INTERNAL REVIEW DETAIL",
+        },
+    }
+
+    message = _notification_message(item, lang)
+
+    assert "125.50" in message
+    assert "ETB" in message
+    assert "telebirr" in message
+    assert "<code>TXN-12345</code>" in message
+    assert "PRIVATE ADMIN NOTE" not in message
+    assert "INTERNAL REVIEW DETAIL" not in message
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
 def test_admin_notification_message(lang):
     message = _notification_message(ADMIN_ITEM, lang)
 

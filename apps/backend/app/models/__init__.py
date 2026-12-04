@@ -60,3 +60,6 @@ from app.models.wallet import (  # noqa: F401
     WalletTransactionType,
 )
 from app.models.wallet_notification import WalletDepositNotificationOutbox  # noqa: F401
+from app.models.wallet_transaction_notification import (
+    WalletTransactionNotificationOutbox,  # noqa: F401
+)

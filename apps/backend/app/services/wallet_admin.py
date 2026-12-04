@@ -17,7 +17,10 @@ from app.models import (
 )
 from app.services.orders import lock_row, now_utc
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
-from app.services.wallet_notifications import enqueue_wallet_deposit_notifications
+from app.services.wallet_notifications import (
+    enqueue_wallet_deposit_notifications,
+    enqueue_wallet_deposit_rejected_notification,
+)
 
 
 async def approve_wallet_deposit(
@@ -162,6 +165,7 @@ async def reject_wallet_deposit(
     deposit.reviewed_by = admin.id
     deposit.reviewed_at = now
     deposit.review_reason = reason.strip()
+    await enqueue_wallet_deposit_rejected_notification(db, deposit)
     await db.commit()
     await db.refresh(deposit)
     return deposit

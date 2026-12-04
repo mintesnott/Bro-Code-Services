@@ -31,6 +31,16 @@ def _notification_message(item: dict, lang: str) -> str:
             reference=reference,
         )
 
+    if event_type == "customer_rejected":
+        return t(
+            lang,
+            "wallet_deposit_rejected_notification",
+            amount=amount,
+            currency=currency,
+            method=method,
+            reference=reference,
+        )
+
     if event_type == "admin_manually_approved":
         return t(
             lang,

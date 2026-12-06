@@ -3,6 +3,8 @@ import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/useAuth'
 
 type DepositStatus = 'pending' | 'needs_review' | 'verified' | 'rejected'
+
+type Tab = 'overview' | 'requests'
 type PaymentMethod = 'telebirr' | 'cbe_birr' | 'bank_transfer'
 
 interface Deposit {
@@ -37,6 +39,39 @@ interface BankTransaction {
   received_at: string
   payment_id: string | null
   receiving_account_id: string | null
+}
+
+interface WalletReceivingAccountSummary {
+  receiving_account_id: string | null
+  receiving_account_label: string
+  verified_amount: string
+  transaction_count: number
+}
+
+interface WalletSummary {
+  total_customer_liability: string
+  customers_with_positive_balance: number
+  total_verified_incoming_funds: string
+  total_wallet_customers: number
+  receiving_accounts: WalletReceivingAccountSummary[]
+}
+
+interface WalletCustomer {
+  wallet_account_id: string
+  customer_id: string
+  customer_full_name: string
+  customer_telegram_id: number | null
+  customer_telegram_username: string | null
+  customer_phone: string | null
+  balance: string
+  currency: string
+}
+
+interface WalletCustomerPage {
+  items: WalletCustomer[]
+  total: number
+  limit: number
+  offset: number
 }
 
 const statuses: Array<'all' | DepositStatus> = [
@@ -74,6 +109,8 @@ export default function WalletPage() {
   const isSuperAdmin = admin?.role === 'super_admin'
   const canManageWallet = isSuperAdmin || admin?.role === 'admin'
 
+  const [tab, setTab] = useState<Tab>('overview')
+
   const [deposits, setDeposits] = useState<Deposit[]>([])
   const [transactions, setTransactions] = useState<BankTransaction[]>([])
   const [status, setStatus] = useState<'all' | DepositStatus>('all')
@@ -82,6 +119,13 @@ export default function WalletPage() {
   const [error, setError] = useState('')
   const [transactionError, setTransactionError] = useState('')
   const [reload, setReload] = useState(0)
+  const [walletSummary, setWalletSummary] = useState<WalletSummary | null>(null)
+  const [summaryError, setSummaryError] = useState('')
+  const [walletCustomers, setWalletCustomers] = useState<WalletCustomerPage | null>(null)
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [customerPage, setCustomerPage] = useState(0)
+  const [customersLoading, setCustomersLoading] = useState(false)
+  const [customersError, setCustomersError] = useState('')
 
   const [selected, setSelected] = useState<Deposit | null>(null)
   const [action, setAction] = useState<'approve' | 'reject' | null>(null)
@@ -105,7 +149,7 @@ export default function WalletPage() {
   }
 
   useEffect(() => {
-    if (!token || !canManageWallet) return
+    if (!token || !canManageWallet || tab !== 'requests') return
     let active = true
 
     const query = status === 'all' ? '' : `&status=${status}`
@@ -117,10 +161,10 @@ export default function WalletPage() {
       .finally(() => { if (active) setLoading(false) })
 
     return () => { active = false }
-  }, [token, status, reload, canManageWallet])
+  }, [token, status, reload, canManageWallet, tab])
 
   useEffect(() => {
-    if (!token || !canManageWallet) return
+    if (!token || !canManageWallet || tab !== 'requests') return
     let active = true
 
     Promise.all([
@@ -140,7 +184,53 @@ export default function WalletPage() {
       })
 
     return () => { active = false }
-  }, [token, reload, canManageWallet])
+  }, [token, reload, canManageWallet, tab])
+
+  useEffect(() => {
+    if (!token || !canManageWallet || tab !== 'overview') return
+    let active = true
+
+    apiRequest<WalletSummary>('/admin/wallet-summary', {}, token)
+      .then((result) => {
+        if (active) {
+          setWalletSummary(result)
+          setSummaryError('')
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) setSummaryError(err instanceof Error ? err.message : 'Unable to load wallet summary.')
+      })
+
+    return () => { active = false }
+  }, [token, reload, canManageWallet, tab])
+
+  useEffect(() => {
+    if (!token || !canManageWallet || tab !== 'overview') return
+    let active = true
+
+    const timer = window.setTimeout(() => {
+      setCustomersLoading(true)
+      setCustomersError('')
+
+      const params = new URLSearchParams({
+        limit: '50',
+        offset: String(customerPage * 50),
+      })
+      if (customerSearch.trim()) params.set('search', customerSearch.trim())
+
+      apiRequest<WalletCustomerPage>(`/admin/wallet-customers?${params.toString()}`, {}, token)
+        .then((result) => { if (active) setWalletCustomers(result) })
+        .catch((err: unknown) => {
+          if (active) setCustomersError(err instanceof Error ? err.message : 'Unable to load wallet customers.')
+        })
+        .finally(() => { if (active) setCustomersLoading(false) })
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [token, reload, canManageWallet, customerSearch, customerPage, tab])
 
   const visibleDeposits = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -263,9 +353,9 @@ export default function WalletPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-sm text-slate-500">Review customer wallet funding requests.</p>
+          <p className="text-sm text-slate-500">Monitor wallet finances and manage customer funding requests.</p>
           <p className="mt-1 text-xs text-slate-400">
-            Approving a deposit credits the customer's wallet.
+            Review incoming funds separately from customer wallet balances.
           </p>
         </div>
         <button
@@ -277,6 +367,187 @@ export default function WalletPage() {
         </button>
       </div>
 
+      <div className="flex flex-wrap gap-2 border-b border-slate-200">
+        {([
+          ['overview', 'Wallet Overview'],
+          ['requests', 'Deposit Requests'],
+        ] as const).map(([value, title]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={tab === value}
+            onClick={() => setTab(value)}
+            className={`shrink-0 border-b-2 px-4 py-3 text-sm font-semibold ${
+              tab === value
+                ? 'border-brand text-brand'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'overview' && (
+        <div className="space-y-6">
+      <section className="space-y-3">
+        <h2 className="text-lg font-bold text-brand-dark">Financial overview</h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            {
+              title: 'Customer wallet liability',
+              value: walletSummary ? money(walletSummary.total_customer_liability, 'ETB') : '—',
+              detail: 'Sum of positive customer balances',
+            },
+            {
+              title: 'Customers with positive balances',
+              value: walletSummary?.customers_with_positive_balance.toLocaleString('en') ?? '—',
+              detail: 'Customers currently owed wallet funds',
+            },
+            {
+              title: 'Verified incoming funds',
+              value: walletSummary ? money(walletSummary.total_verified_incoming_funds, 'ETB') : '—',
+              detail: 'Matched bank receipts for verified wallet deposits',
+            },
+            {
+              title: 'Total wallet customers',
+              value: walletSummary?.total_wallet_customers.toLocaleString('en') ?? '—',
+              detail: 'Customers with a wallet account',
+            },
+          ].map((item) => (
+            <article key={item.title} className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.title}</p>
+              <p className="mt-2 text-2xl font-bold text-brand-dark">{item.value}</p>
+              <p className="mt-1 text-xs text-slate-500">{item.detail}</p>
+            </article>
+          ))}
+        </div>
+        <p className="rounded-lg border border-blue-100 bg-blue-50 p-3 text-xs text-blue-900">
+          Wallet liability is the amount owed to customers. Verified incoming funds are independently matched bank receipts.
+          These are separate financial measures and must not be added together.
+        </p>
+        {summaryError && <p role="alert" className="text-sm text-red-700">{summaryError}</p>}
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="font-bold text-brand-dark">Receiving-account reconciliation</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Verified bank receipts linked to verified wallet deposits.
+        </p>
+        {walletSummary?.receiving_accounts.length ? (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[420px] text-left text-sm">
+              <thead className="border-b text-xs text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 font-semibold">Receiving account</th>
+                  <th className="px-3 py-2 text-right font-semibold">Verified amount</th>
+                  <th className="px-3 py-2 text-right font-semibold">Transactions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {walletSummary.receiving_accounts.map((account) => (
+                  <tr key={account.receiving_account_id ?? 'unassigned'}>
+                    <td className="px-3 py-3 font-medium text-slate-800">{account.receiving_account_label}</td>
+                    <td className="px-3 py-3 text-right font-semibold">{money(account.verified_amount, 'ETB')}</td>
+                    <td className="px-3 py-3 text-right">{account.transaction_count.toLocaleString('en')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mt-3 rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+            {walletSummary ? 'No verified wallet receipts are linked to receiving accounts yet.' : 'Loading receiving-account totals...'}
+          </p>
+        )}
+      </section>
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="border-b p-4">
+          <h2 className="font-bold text-brand-dark">Customer balances</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Search wallet accounts by customer name, Telegram ID, username, or phone.
+          </p>
+          <input
+            type="search"
+            aria-label="Search wallet customers"
+            value={customerSearch}
+            onChange={(event) => {
+              setCustomerSearch(event.target.value)
+              setCustomerPage(0)
+            }}
+            placeholder="Search wallet customers..."
+            className="mt-3 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        {customersError && <p role="alert" className="m-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{customersError}</p>}
+        {customersLoading ? (
+          <p className="p-8 text-center text-sm text-slate-500">Loading customer balances...</p>
+        ) : walletCustomers?.items.length ? (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[650px] text-left text-sm">
+                <thead className="border-b bg-slate-50 text-xs text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Customer</th>
+                    <th className="px-4 py-3 font-semibold">Telegram</th>
+                    <th className="px-4 py-3 font-semibold">Phone</th>
+                    <th className="px-4 py-3 text-right font-semibold">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {walletCustomers.items.map((customer) => (
+                    <tr key={customer.wallet_account_id}>
+                      <td className="px-4 py-3 font-medium text-slate-800">{customer.customer_full_name}</td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {customer.customer_telegram_username
+                          ? `@${customer.customer_telegram_username}`
+                          : customer.customer_telegram_id ?? '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">{customer.customer_phone || '—'}</td>
+                      <td className="px-4 py-3 text-right font-semibold">{money(customer.balance, 'ETB')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t p-4">
+              <p className="text-xs text-slate-500">
+                Showing {walletCustomers.offset + 1}–{walletCustomers.offset + walletCustomers.items.length}
+                {' '}of {walletCustomers.total.toLocaleString('en')} wallet customers
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={customerPage === 0}
+                  onClick={() => setCustomerPage((page) => Math.max(0, page - 1))}
+                  className="rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={(customerPage + 1) * 50 >= walletCustomers.total}
+                  onClick={() => setCustomerPage((page) => page + 1)}
+                  className="rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="p-8 text-center text-sm text-slate-500">
+            {customersError ? 'Customer balances could not be loaded.' : 'No wallet customers found.'}
+          </p>
+        )}
+      </section>
+
+        </div>
+      )}
+
+      {tab === 'requests' && (
+        <div className="space-y-4">
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap gap-2">
           {statuses.map((item) => (
@@ -388,6 +659,9 @@ export default function WalletPage() {
               </article>
             )
           })}
+        </div>
+      )}
+
         </div>
       )}
 

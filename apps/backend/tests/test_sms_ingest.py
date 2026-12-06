@@ -735,6 +735,68 @@ async def test_telebirr_to_cbe_bank_sms_extracts_bank_reference(client, bot_h, d
     assert payment.status.value == "pending"
 
 
+async def test_telebirr_to_cbe_bank_claim_then_receiving_sms_verifies(
+    client, bot_h, device_h, db, catalog, monkeypatch
+):
+    bank_reference = "FT26337NMLD8"
+    token = "telebirrToCbeBank1234"
+
+    async def matching_cbe_receipt(_receipt_id):
+        return CBEReceipt(
+            receipt_id=f"v2-{token}",
+            transaction_id=bank_reference,
+            status="COMPLETED",
+            amount_credited=Decimal("5.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Abebe Kebede Tesfaye",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime.now(UTC),
+        )
+
+    monkeypatch.setattr(
+        "app.services.sms_ingest.fetch_cbe_receipt",
+        matching_cbe_receipt,
+    )
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    telebirr_message = (
+        "You have transferred ETB 5.00 successfully. "
+        "Your telebirr transaction number is DL372T7U59 and "
+        f"your bank transaction number is {bank_reference}."
+    )
+    claim_response = await client.post(
+        f"{API}/bot/orders/{order['order_number']}/payment",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "method": "bank_transfer",
+            "pasted_text": telebirr_message,
+        },
+    )
+
+    assert claim_response.status_code == 201, claim_response.text
+    assert claim_response.json()["payment"]["claimed_reference"] == bank_reference
+    assert claim_response.json()["payment"]["status"] == "pending"
+
+    sms_response = await sms(
+        client,
+        device_h,
+        S.cbe_bank(token=token),
+        sender="CBE",
+    )
+
+    assert sms_response.status_code == 200, sms_response.text
+    assert sms_response.json()["transaction_status"] == "matched"
+    payment = await db.scalar(
+        select(Payment).where(Payment.claimed_reference == bank_reference)
+    )
+    assert payment is not None
+    assert payment.status.value == "verified"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+
 async def test_bank_transfer_can_also_use_a_reference(client, bot_h, device_h, catalog):
     token = "aBcD1234eFgH5678iJkL"
     await sms(client, device_h, S.cbe_bank(amount="5.00", token=token))

@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import or_, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
@@ -17,6 +17,8 @@ from app.models import (
     OrderAssignment,
     Payment,
     PaymentStatus,
+    ReceivingAccount,
+    WalletAccount,
     WalletDeposit,
     WalletDepositStatus,
 )
@@ -29,10 +31,14 @@ from app.schemas.payment import (
     ReasonIn,
 )
 from app.schemas.wallet import (
+    WalletCustomerBalanceOut,
+    WalletCustomerBalancePageOut,
     WalletDepositAdminOut,
     WalletDepositApproveIn,
     WalletDepositOut,
     WalletDepositRejectIn,
+    WalletReceivingAccountSummary,
+    WalletSummaryOut,
 )
 from app.services.orders import lock_row
 from app.services.payments import approve_payment, match_payment, reject_payment
@@ -147,6 +153,134 @@ async def list_wallet_deposits(
         )
         for deposit, customer in rows
     ]
+
+
+@router.get("/wallet-summary", response_model=WalletSummaryOut)
+async def get_wallet_summary(db: DbSession, admin: CurrentAdmin):
+    """Return customer wallet liability separately from verified bank receipts."""
+    etb_accounts = WalletAccount.currency == "ETB"
+    total_liability = await db.scalar(
+        select(func.coalesce(func.sum(WalletAccount.balance), 0)).where(etb_accounts)
+    )
+    positive_customers = await db.scalar(
+        select(func.count(func.distinct(WalletAccount.customer_id))).where(
+            etb_accounts,
+            WalletAccount.balance > 0,
+        )
+    )
+    wallet_customers = await db.scalar(
+        select(func.count(func.distinct(WalletAccount.customer_id))).where(etb_accounts)
+    )
+
+    verified_wallet_receipts = (
+        BankTransaction.wallet_deposit_id.is_not(None),
+        BankTransaction.status == BankTransactionStatus.MATCHED,
+        BankTransaction.currency == "ETB",
+        WalletDeposit.status == WalletDepositStatus.VERIFIED,
+    )
+    receipt_total = await db.scalar(
+        select(func.coalesce(func.sum(BankTransaction.amount), 0))
+        .join(WalletDeposit, WalletDeposit.id == BankTransaction.wallet_deposit_id)
+        .where(*verified_wallet_receipts)
+    )
+
+    account_rows = (
+        await db.execute(
+            select(
+                BankTransaction.receiving_account_id,
+                ReceivingAccount.label,
+                func.coalesce(func.sum(BankTransaction.amount), 0),
+                func.count(BankTransaction.id),
+            )
+            .join(
+                WalletDeposit,
+                WalletDeposit.id == BankTransaction.wallet_deposit_id,
+            )
+            .outerjoin(
+                ReceivingAccount,
+                ReceivingAccount.id == BankTransaction.receiving_account_id,
+            )
+            .where(*verified_wallet_receipts)
+            .group_by(BankTransaction.receiving_account_id, ReceivingAccount.label)
+            .order_by(ReceivingAccount.label)
+        )
+    ).all()
+
+    return WalletSummaryOut(
+        total_customer_liability=total_liability or 0,
+        customers_with_positive_balance=positive_customers or 0,
+        total_verified_incoming_funds=receipt_total or 0,
+        total_wallet_customers=wallet_customers or 0,
+        receiving_accounts=[
+            WalletReceivingAccountSummary(
+                receiving_account_id=account_id,
+                receiving_account_label=label or "Unassigned",
+                verified_amount=amount,
+                transaction_count=count,
+            )
+            for account_id, label, amount, count in account_rows
+        ],
+    )
+
+
+@router.get(
+    "/wallet-customers",
+    response_model=WalletCustomerBalancePageOut,
+)
+async def list_wallet_customers(
+    db: DbSession,
+    admin: CurrentAdmin,
+    search: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """Search and paginate customer wallet balances."""
+    stmt = (
+        select(WalletAccount, Customer)
+        .join(Customer, Customer.id == WalletAccount.customer_id)
+        .where(WalletAccount.currency == "ETB")
+    )
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Customer.full_name.ilike(term),
+                cast(Customer.telegram_id, String).ilike(term),
+                Customer.telegram_username.ilike(term),
+                Customer.phone.ilike(term),
+            )
+        )
+
+    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+    total = await db.scalar(count_stmt) or 0
+
+    rows = (
+        await db.execute(
+            stmt.order_by(WalletAccount.balance.desc(), Customer.full_name)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+
+    return WalletCustomerBalancePageOut(
+        items=[
+            WalletCustomerBalanceOut(
+                wallet_account_id=account.id,
+                customer_id=customer.id,
+                customer_full_name=customer.full_name,
+                customer_telegram_id=customer.telegram_id,
+                customer_telegram_username=customer.telegram_username,
+                customer_phone=customer.phone,
+                balance=account.balance,
+                currency=account.currency,
+            )
+            for account, customer in rows
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post(

@@ -78,3 +78,35 @@ class WalletDepositApproveIn(BaseModel):
 
 class WalletDepositRejectIn(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
+
+class WalletReceivingAccountSummary(BaseModel):
+    receiving_account_id: uuid.UUID | None
+    receiving_account_label: str
+    verified_amount: Decimal
+    transaction_count: int
+
+
+class WalletSummaryOut(BaseModel):
+    total_customer_liability: Decimal
+    customers_with_positive_balance: int
+    total_verified_incoming_funds: Decimal
+    total_wallet_customers: int
+    receiving_accounts: list[WalletReceivingAccountSummary]
+
+
+class WalletCustomerBalanceOut(BaseModel):
+    wallet_account_id: uuid.UUID
+    customer_id: uuid.UUID
+    customer_full_name: str
+    customer_telegram_id: int | None
+    customer_telegram_username: str | None
+    customer_phone: str | None
+    balance: Decimal
+    currency: str
+
+
+class WalletCustomerBalancePageOut(BaseModel):
+    items: list[WalletCustomerBalanceOut]
+    total: int
+    limit: int
+    offset: int

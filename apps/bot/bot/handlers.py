@@ -1149,7 +1149,13 @@ async def wallet_deposit_get_amount(
 
     await state.update_data(amount=f"{amount:.2f}")
     await state.set_state(Flow.wallet_deposit_reference)
-    await message.answer(t(lang, "wallet_deposit_reference_prompt"))
+    data = await state.get_data()
+    prompt_key = (
+        "wallet_deposit_bank_transfer_reference_prompt"
+        if data.get("method") == "bank_transfer"
+        else "wallet_deposit_reference_prompt"
+    )
+    await message.answer(t(lang, prompt_key))
 
 
 @router.message(Flow.wallet_deposit_amount)

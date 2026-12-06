@@ -113,6 +113,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "pay_step_open": "1️⃣ Open {app}",
         "pay_step_send": "2️⃣ Send {amount} ETB to the {target} above",
         "pay_step_paste": "3️⃣ Paste the SMS you get from the bank ({providers}) here",
+        "pay_bank_transfer_note": "If you paid from Telebirr to CBE Bank, use the CBE Bank transaction number starting with <b>FT</b>, not the Telebirr number starting with <b>DL</b>. You can paste the full Telebirr SMS; we will identify the bank number.",
         "pay_important": custom_emoji('warning') + " <b>IMPORTANT PAYMENT NOTES</b>",
         "pay_rule_exact": "• Send the exact amount — a different amount needs manual review.",
         "pay_rule_once": "• Each transaction number can be used once.",
@@ -194,6 +195,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_no_receiving_accounts": "No active receiving accounts are available for this method. Please try again later.",
         "wallet_deposit_amount_prompt": "Enter the deposit amount in ETB:",
         "wallet_deposit_reference_prompt": "Enter the transaction reference (4–100 characters):",
+        "wallet_deposit_bank_transfer_reference_prompt": (
+            "If you paid from Telebirr to CBE Bank, enter the CBE Bank transaction "
+            "number starting with FT. Do not enter the Telebirr transaction number "
+            "starting with DL.\n\n"
+            "Enter the transaction reference (4–100 characters):"
+        ),
         "wallet_deposit_submitted": "✅ <b>Deposit submitted</b>\nAmount: <b>{amount} {currency}</b>\nStatus: <b>{status}</b>\nYour wallet balance updates only after verification.",
         "wallet_deposit_invalid_amount": "⚠️ Enter a positive amount with no more than 2 decimal places.",
         "wallet_deposit_invalid_reference": "⚠️ The reference must contain 4–100 characters. Try again.",
@@ -438,6 +445,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "pay_step_open": "1️⃣ {app} ይክፈቱ",
         "pay_step_send": "2️⃣ {amount} ብር ከላይ ወዳለው {target} ይላኩ",
         "pay_step_paste": "3️⃣ ከባንኩ ({providers}) የደረሰዎትን SMS እዚህ ይለጥፉ",
+        "pay_bank_transfer_note": "ከTelebirr ወደ CBE Bank ከከፈሉ፣ በ<b>FT</b> የሚጀምረውን የCBE Bank የግብይት ቁጥር ይጠቀሙ። በ<b>DL</b> የሚጀምረውን የTelebirr ቁጥር አይጠቀሙ። ሙሉውን የTelebirr SMS መለጠፍም ይችላሉ፤ የባንኩን ቁጥር እንለያለን።",
         "pay_important": custom_emoji('warning') + " <b>ማወቅ ያለብዎት</b>",
         "pay_rule_exact": "• ትክክለኛውን መጠን ይላኩ — የተለየ መጠን በሰው ማረጋገጫ ይታያል።",
         "pay_rule_once": "• እያንዳንዱ የግብይት ቁጥር አንድ ጊዜ ብቻ መጠቀም ይቻላል።",
@@ -519,6 +527,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_no_receiving_accounts": "ለዚህ ዘዴ ንቁ የመቀበያ ሂሳቦች የሉም። እባክዎ ቆይተው ይሞክሩ።",
         "wallet_deposit_amount_prompt": "ማስገባት የሚፈልጉትን የብር መጠን ያስገቡ:",
         "wallet_deposit_reference_prompt": "የግብይቱን ማጣቀሻ ቁጥር ያስገቡ (4–100 ቁምፊዎች):",
+        "wallet_deposit_bank_transfer_reference_prompt": (
+            "ከTelebirr ወደ CBE Bank ከከፈሉ፣ በFT የሚጀምረውን የCBE Bank "
+            "የግብይት ቁጥር ያስገቡ። በDL የሚጀምረውን የTelebirr ቁጥር አያስገቡ።\n\n"
+            "የግብይቱን ማጣቀሻ ቁጥር ያስገቡ (4–100 ቁምፊዎች):"
+        ),
         "wallet_deposit_submitted": "✅ <b>የገንዘብ ማስገቢያ ጥያቄ ተልኳል</b>\nመጠን: <b>{amount} {currency}</b>\nሁኔታ: <b>{status}</b>\nገንዘቡ ከተረጋገጠ በኋላ ብቻ ቀሪ ሂሳብዎ ይጨምራል።",
         "wallet_deposit_invalid_amount": "⚠️ ከዜሮ በላይ የሆነ ትክክለኛ መጠን ያስገቡ። ከ2 የአስርዮሽ ቦታዎች በላይ አይጠቀሙ።",
         "wallet_deposit_invalid_reference": "⚠️ ማጣቀሻው ከ4–100 ቁምፊዎች መሆን አለበት። እንደገና ያስገቡ።",
@@ -879,6 +892,7 @@ def instruction_text(
         t(lang, "pay_step_open", app=names["app"]),
         t(lang, "pay_step_send", amount=amount_text, target=names["target"]),
         t(lang, "pay_step_paste", providers=names["providers"]),
+        *([t(lang, "pay_bank_transfer_note")] if method == "bank_transfer" else []),
         "",
         t(lang, "pay_important"),
         t(lang, "pay_rule_exact"),

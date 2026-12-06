@@ -182,6 +182,17 @@ def test_extract_reference_prefers_a_receipt_link_and_accepts_a_bare_id():
     assert extract_reference("DJO-491-ZPLI") == "DJO-491-ZPLI"
 
 
+def test_extract_reference_prefers_cbe_bank_reference_in_full_telebirr_sms():
+    message = (
+        "You have transferred ETB 5.00 successfully. "
+        "Your telebirr transaction number is DL372T7U59 and "
+        "your bank transaction number is FT26337NMLD8. "
+        "Receipt: https://transactioninfo.ethiotelecom.et/receipt/DL372T7U59"
+    )
+    assert extract_reference(message) == "DL372T7U59"
+    assert extract_reference(message, prefer_cbe_bank=True) == "FT26337NMLD8"
+
+
 def test_extract_reference_does_not_invent_one():
     assert extract_reference("hello there, I paid") is None
     assert extract_reference("Refunded ETB 5.00 to you") is None   # 'Ref' inside another word

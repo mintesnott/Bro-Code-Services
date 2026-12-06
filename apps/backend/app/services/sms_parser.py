@@ -328,6 +328,7 @@ def parse_sms(sender: str | None, body: str) -> ParseResult:
 # A customer pastes the SMS from THEIR bank/wallet (a different text from the one the business
 # phone receives), a receipt link, or just the transaction number. We only need the reference.
 _RECEIPT_URL = re.compile(r"https?://[^\s]*(?:cbe\.com\.et|ethiotelecom\.et)[^\s]*", re.IGNORECASE)
+_CBE_BANK_REFERENCE = re.compile(r"\b(?P<ref>FT[0-9A-Z]{8,})\b", re.IGNORECASE)
 _REFERENCE_PATTERNS = [
     re.compile(r"transaction\s+(?:number|id|no\.?)(?:\s+is\s+|\s*[:#]\s*|\s+)(?P<ref>[A-Za-z0-9]{6,})", re.IGNORECASE),
     re.compile(r"\bTxn\s*ID(?:\s+is\s+|\s*[:#]\s*|\s+)(?P<ref>[A-Za-z0-9]{6,})", re.IGNORECASE),
@@ -335,15 +336,25 @@ _REFERENCE_PATTERNS = [
         r"\bRef(?:erence)?\.?(?:\s*(?:No\.?|Number|ID))?(?:\s+is\s+|\s*[:#]\s*)(?P<ref>[A-Za-z0-9]{6,})",
         re.IGNORECASE,
     ),
-    re.compile(r"\b(?P<ref>FT[0-9A-Z]{8,})\b"),  # CBE core-banking style references
 ]
 
 
-def extract_reference(text: str | None) -> str | None:
+def extract_reference(
+    text: str | None,
+    *,
+    prefer_cbe_bank: bool = False,
+) -> str | None:
     """Best-effort transaction reference from customer-pasted text, or None if there isn't one."""
     value = (text or "").strip()
     if not value:
         return None
+
+    # A Telebirr-to-CBE Bank message contains both DL and FT references.
+    # Only prioritize FT when the receiving payment method is CBE Bank.
+    if prefer_cbe_bank:
+        bank_match = _CBE_BANK_REFERENCE.search(value)
+        if bank_match:
+            return normalize_reference(bank_match["ref"])
 
     link = _RECEIPT_URL.search(value)
     if link:

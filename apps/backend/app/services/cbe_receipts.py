@@ -218,6 +218,33 @@ def extract_cbe_receipt_id_from_text(text: str) -> str | None:
         return None
 
 
+
+def match_cbe_recipient(
+    masked_account: str,
+    account_holder: str | None,
+    configured_account: str,
+    configured_account_name: str,
+) -> bool:
+    """Confirm a CBE recipient using both the visible account tail and full name."""
+    configured_digits = re.sub(r"\D", "", configured_account or "")
+    displayed = (masked_account or "").strip()
+    tail_match = re.search(r"(\d{4})\s*$", displayed)
+
+    if (
+        len(configured_digits) < 4
+        or tail_match is None
+        or not configured_digits.endswith(tail_match.group(1))
+    ):
+        return False
+
+    def name_tokens(value: str | None) -> tuple[str, ...]:
+        return tuple(sorted(re.findall(r"[a-z0-9]+", (value or "").casefold())))
+
+    receipt_name = name_tokens(account_holder)
+    configured_name = name_tokens(configured_account_name)
+
+    return bool(receipt_name and configured_name and receipt_name == configured_name)
+
 def match_cbe_account(masked_account: str, configured_account: str) -> bool | None:
     """
     Compare CBE's displayed recipient account with our configured account.

@@ -8,7 +8,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.models import PaymentMethod, ReceivingAccount
+from app.models import Payment, PaymentMethod, ReceivingAccount
 from app.services.cbe_receipts import CBEReceipt
 from tests import sms_samples as S
 from tests.helpers import (
@@ -57,7 +57,7 @@ def mock_cbe_receipt_lookup(monkeypatch):
             credit_account="1**9029",
             debit_account_holder="Abebe Kebede Tesfaye",
             credit_account_holder="Test Owner",
-            occurred_at=datetime(2026, 11, 18, 10, 0, tzinfo=UTC),
+            occurred_at=datetime.now(UTC),
         )
 
     monkeypatch.setattr(
@@ -90,30 +90,28 @@ async def test_customer_can_paste_a_receipt_link_instead_of_the_id(client, bot_h
     assert c.json()["payment"]["status"] == "verified"
 
 
-async def test_customer_can_paste_a_cbe_bank_receipt_link(client, bot_h, device_h, catalog):
+async def test_customer_can_paste_a_cbe_bank_receipt_link_without_device_sms(
+    client, bot_h, device_h, catalog
+):
     token = "aBcD1234eFgH5678iJkL"
     receipt_id = f"v2-{token}"
     transaction_id = "FT" + hashlib.sha256(receipt_id.encode()).hexdigest()[:16].upper()
     link = f"https://mbreciept.cbe.com.et/{receipt_id}"
 
     order = await place_order(client, bot_h, catalog.p5.id)
-    claim_response = await claim(
+    response = await claim(
         client, bot_h, order["order_number"], link, method="bank_transfer"
     )
 
-    assert claim_response.status_code == 201, claim_response.text
-    assert claim_response.json()["payment"]["status"] == "pending"
-    assert claim_response.json()["payment"]["claimed_reference"] == transaction_id
-
-    sms_response = await sms(
-        client, device_h, S.cbe_bank(amount="5.00", token=token)
-    )
-    assert sms_response.status_code == 200, sms_response.text
-    assert sms_response.json()["transaction_status"] == "matched"
+    assert response.status_code == 201, response.text
+    assert response.json()["payment"]["status"] == "verified"
+    assert response.json()["payment"]["claimed_reference"] == transaction_id
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
 
 
-async def test_customer_can_paste_cbe_bank_receipt_inside_text(client, bot_h, device_h, catalog):
+async def test_customer_can_paste_cbe_bank_receipt_inside_text_without_device_sms(
+    client, bot_h, device_h, catalog
+):
     token = "zYxW9876vU543210tSrQ"
     receipt_id = f"v2-{token}"
     transaction_id = "FT" + hashlib.sha256(receipt_id.encode()).hexdigest()[:16].upper()
@@ -131,15 +129,31 @@ async def test_customer_can_paste_cbe_bank_receipt_inside_text(client, bot_h, de
     )
 
     assert response.status_code == 201, response.text
-    assert response.json()["payment"]["status"] == "pending"
+    assert response.json()["payment"]["status"] == "verified"
     assert response.json()["payment"]["claimed_reference"] == transaction_id
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
 
+
+async def test_conflicting_android_sms_sends_cbe_receipt_payment_to_review(
+    client, bot_h, device_h, catalog
+):
+    token = "conflict1234567890"
+    receipt_id = f"v2-{token}"
+    link = f"https://mbreciept.cbe.com.et/{receipt_id}"
+
+    order = await place_order(client, bot_h, catalog.p5.id)
     sms_response = await sms(
-        client, device_h, S.cbe_bank(amount="5.00", token=token)
+        client, device_h, S.cbe_bank(amount="6.00", token=token)
     )
     assert sms_response.status_code == 200, sms_response.text
-    assert sms_response.json()["transaction_status"] == "matched"
-    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+    response = await claim(
+        client, bot_h, order["order_number"], link, method="bank_transfer"
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["payment"]["status"] == "needs_review"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] != "paid"
 
 
 async def test_cbe_receipt_currency_mismatch_is_rejected(client, bot_h, catalog, monkeypatch):
@@ -351,7 +365,7 @@ async def test_cbe_bank_with_ambiguous_receiving_accounts_requires_review(
     second_account = ReceivingAccount(
         method=PaymentMethod.BANK_TRANSFER,
         label="Another matching CBE account",
-        account_name="Another Owner",
+        account_name="Test Owner",
         account_number="119029",
         instructions="Test only",
         is_active=True,
@@ -689,6 +703,36 @@ async def test_one_bank_transaction_cannot_pay_two_orders(client, bot_h, device_
     c = await claim(client, bot_h, second["order_number"], method="bank_transfer",
                     payer_account="7537", payer_name="Abebe Tesfaye")
     assert c.json()["payment"]["status"] == "pending"  # the only matching transaction is already used
+
+
+async def test_telebirr_to_cbe_bank_sms_extracts_bank_reference(client, bot_h, device_h, db, catalog):
+    order = await place_order(client, bot_h, catalog.p5.id)
+    message = (
+        "You have transferred ETB 5.00 successfully. "
+        "Your telebirr transaction number is DL372T7U59 and "
+        "your bank transaction number is FT26337NMLD8. "
+        "Receipt: https://transactioninfo.ethiotelecom.et/receipt/DL372T7U59"
+    )
+
+    response = await client.post(
+        f"{API}/bot/orders/{order['order_number']}/payment",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "method": "bank_transfer",
+            "pasted_text": message,
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["payment"]["status"] == "pending"
+
+    payment = await db.scalar(
+        select(Payment).where(Payment.claimed_reference == "FT26337NMLD8")
+    )
+    assert payment is not None
+    assert payment.method == PaymentMethod.BANK_TRANSFER
+    assert payment.status.value == "pending"
 
 
 async def test_bank_transfer_can_also_use_a_reference(client, bot_h, device_h, catalog):

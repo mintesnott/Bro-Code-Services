@@ -103,6 +103,7 @@ from app.schemas.wallet import (
 from app.services.admin_assignments import assign_paid_order, configured_admin_ids
 from app.services.catalog import category_chain_active
 from app.services.cbe_receipts import (
+    CBEReceipt,
     CBEReceiptInvalid,
     CBEReceiptUnavailable,
     extract_cbe_receipt_id_from_text,
@@ -156,8 +157,8 @@ async def _resolve_reference(
     payload: PaymentClaimIn,
     expected_amount,
     expected_currency: str,
-) -> PaymentClaimIn:
-    """Resolve pasted CBE receipts to canonical references; never treat a link as proof."""
+) -> tuple[PaymentClaimIn, CBEReceipt | None, str | None]:
+    """Resolve customer input and retain verified CBE receipt evidence."""
     supplied = (payload.reference or payload.pasted_text or "").strip()
 
     if payload.method == PaymentMethod.BANK_TRANSFER and supplied:
@@ -227,15 +228,19 @@ async def _resolve_reference(
                     },
                 )
 
-            return payload.model_copy(
-                update={
-                    "reference": receipt.transaction_id,
-                    "pasted_text": None,
-                }
+            return (
+                payload.model_copy(
+                    update={
+                        "reference": receipt.transaction_id,
+                        "pasted_text": None,
+                    }
+                ),
+                receipt,
+                supplied,
             )
 
     if payload.reference:
-        return payload
+        return payload, None, None
 
     if not (payload.pasted_text or "").strip():
         has_identity = (
@@ -243,7 +248,7 @@ async def _resolve_reference(
             and bool((payload.payer_name or "").strip())
         )
         if payload.method == PaymentMethod.BANK_TRANSFER and has_identity:
-            return payload
+            return payload, None, None
         raise HTTPException(
             422,
             detail={
@@ -252,16 +257,19 @@ async def _resolve_reference(
             },
         )
 
-    found = extract_reference(payload.pasted_text)
+    found = extract_reference(
+        payload.pasted_text,
+        prefer_cbe_bank=payload.method == PaymentMethod.BANK_TRANSFER,
+    )
     if found:
-        return payload.model_copy(update={"reference": found})
+        return payload.model_copy(update={"reference": found}), None, None
 
     has_identity = (
         bool(account_tail(payload.payer_account))
         and bool((payload.payer_name or "").strip())
     )
     if payload.method == PaymentMethod.BANK_TRANSFER and has_identity:
-        return payload
+        return payload, None, None
 
     raise HTTPException(
         422,
@@ -1607,10 +1615,16 @@ async def get_order(order_number: str, telegram_id: int, db: DbSession):
 async def submit_payment(order_number: str, payload: PaymentClaimIn, db: DbSession):
     await _customer(db, payload.telegram_id)
     order = await get_customer_order(db, order_number, payload.telegram_id)
-    payload = await _resolve_reference(
+    payload, cbe_receipt, receipt_input = await _resolve_reference(
         payload, order.total_amount, order.currency
     )
-    payment = await submit_claim(db, order, payload)
+    payment = await submit_claim(
+        db,
+        order,
+        payload,
+        cbe_receipt=cbe_receipt,
+        receipt_input=receipt_input,
+    )
     order = await load_order(db, order.id)
     return PaymentClaimResult(payment=PaymentPublic.model_validate(payment), order_status=order.status)
 

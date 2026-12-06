@@ -10,6 +10,7 @@ from app.services.cbe_receipts import (
     _parse_receipt,
     extract_cbe_receipt_id,
     fetch_cbe_receipt,
+    match_cbe_recipient,
 )
 
 RECEIPT_ID = "v2-AbCdEf1234567890"
@@ -341,3 +342,22 @@ def test_match_cbe_account_with_full_number():
 
     assert match_cbe_account("1000000009029", "1000000009029") is True
     assert match_cbe_account("1000000009029", "1000000001234") is False
+
+
+
+@pytest.mark.parametrize(
+    ("masked", "holder", "number", "name", "expected"),
+    [
+        ("1********9029", "Test Owner", "19029", "Test Owner", True),
+        ("********9029", "OWNER TEST", "119029", "Test Owner", True),
+        ("1********9029", "Test", "19029", "Test Owner", False),
+        ("1********9029", "Test Owner", "19028", "Test Owner", False),
+        ("1********9029", None, "19029", "Test Owner", False),
+        ("1********9029", "Different Owner", "19029", "Test Owner", False),
+        ("1********9028", "Test Owner", "19029", "Test Owner", False),
+    ],
+)
+def test_match_cbe_recipient_requires_account_tail_and_full_name(
+    masked, holder, number, name, expected
+):
+    assert match_cbe_recipient(masked, holder, number, name) is expected

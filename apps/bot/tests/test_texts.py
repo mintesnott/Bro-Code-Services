@@ -34,6 +34,19 @@ def test_methods_are_defined_for_every_language():
         assert set(METHODS[lang]) == {"telebirr", "cbe_birr", "bank_transfer", "wallet"}
 
 
+def test_wallet_deposit_reference_prompts_distinguish_transfer_routes():
+    for lang in LANGS:
+        bank_transfer_prompt = t(
+            lang, "wallet_deposit_bank_transfer_reference_prompt"
+        )
+        telebirr_prompt = t(lang, "wallet_deposit_reference_prompt")
+
+        assert "FT" in bank_transfer_prompt
+        assert "DL" in bank_transfer_prompt
+        assert "FT" not in telebirr_prompt
+        assert "DL" not in telebirr_prompt
+
+
 def test_every_status_has_a_label_in_both_languages():
     for lang in LANGS:
         for status in ("pending_payment", "payment_submitted", "paid", "processing", "completed", "cancelled", "expired", "refunded"):
@@ -60,6 +73,25 @@ def test_payment_instruction_contains_the_essentials_in_both_languages():
             assert "<code>0911000000</code>" in text          # tap-to-copy account number
             assert "Test &lt;Name&gt;" in text                  # admin/user text is escaped
             assert "<blockquote>" in text and "30" in text
+
+
+
+def test_bank_transfer_explains_telebirr_to_cbe_reference_in_both_languages():
+    english = _instruction("en", method="bank_transfer")
+    amharic = _instruction("am", method="bank_transfer")
+
+    assert "CBE Bank transaction number" in english
+    assert "<b>FT</b>" in english
+    assert "<b>DL</b>" in english
+    assert "full Telebirr SMS" in english
+
+    assert "CBE Bank" in amharic
+    assert "<b>FT</b>" in amharic
+    assert "<b>DL</b>" in amharic
+
+    for method in ("telebirr", "cbe_birr"):
+        assert "CBE Bank transaction number" not in _instruction("en", method=method)
+        assert "<b>FT</b>" not in _instruction("am", method=method)
 
 
 def test_automatic_verification_threshold_boundary():

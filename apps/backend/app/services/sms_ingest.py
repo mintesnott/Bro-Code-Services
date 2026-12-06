@@ -23,7 +23,7 @@ from app.services.cbe_receipts import (
     CBEReceiptUnavailable,
     extract_cbe_receipt_id_from_text,
     fetch_cbe_receipt,
-    match_cbe_account,
+    match_cbe_recipient,
 )
 from app.services.payments import ingest_transaction
 from app.services.sms_parser import (
@@ -159,20 +159,21 @@ async def _cbe_receipt_evidence(
         matches = [
             account
             for account in receiving_accounts
-            if match_cbe_account(receipt.credit_account, account.account_number) is True
+            if match_cbe_recipient(
+                receipt.credit_account,
+                receipt.credit_account_holder,
+                account.account_number,
+                account.account_name,
+            )
         ]
-        uncertain = any(
-            match_cbe_account(receipt.credit_account, account.account_number) is None
-            for account in receiving_accounts
-        )
 
-        if len(matches) == 1 and not uncertain:
+        if len(matches) == 1:
             evidence["cbe_recipient_matches"] = True
             evidence["receiving_account_id"] = matches[0].id
-        elif len(matches) > 1 or uncertain:
+        elif len(matches) > 1:
             evidence["cbe_recipient_matches"] = None
             evidence["receiving_account_id"] = None
-            problems.append("CBE recipient account matches multiple accounts or cannot be uniquely confirmed")
+            problems.append("CBE recipient matches multiple accounts")
         else:
             evidence["cbe_recipient_matches"] = False
             evidence["receiving_account_id"] = None

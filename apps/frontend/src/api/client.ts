@@ -9,15 +9,25 @@ function formatErrorDetail(detail: unknown): string {
       if (typeof item !== 'object' || item === null) return String(item)
 
       const entry = item as Record<string, unknown>
-      const message = typeof entry.msg === 'string'
+      const location = Array.isArray(entry.loc)
+        ? entry.loc.join('.')
+        : ''
+      const rawMessage = typeof entry.msg === 'string'
         ? entry.msg
         : typeof entry.message === 'string'
           ? entry.message
           : ''
+      const message = rawMessage === 'String should have at least 3 characters'
+        && location.endsWith('currency')
+          ? 'Currency shall be at least 3 letters.'
+          : rawMessage
 
-      const location = Array.isArray(entry.loc)
-        ? entry.loc.join('.')
-        : ''
+      if (
+        location.endsWith('currency')
+        && message === 'Currency shall be at least 3 letters.'
+      ) {
+        return message
+      }
 
       return location && message
         ? `${location}: ${message}`

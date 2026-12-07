@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select, update
@@ -9,6 +10,7 @@ from app.models import (
     Customer,
     Device,
     Order,
+    OrderStatus,
     Payment,
     PaymentMethod,
     PaymentStatus,
@@ -17,6 +19,19 @@ from app.models import (
     WalletAccount,
     WalletDeposit,
     WalletDepositStatus,
+    WalletTransaction,
+    WalletTransactionType,
+)
+from app.models.rewards import (
+    CampaignType,
+    Referral,
+    ReferralStatus,
+    RewardCampaign,
+    RewardClaim,
+    RewardClaimStatus,
+    RewardTransaction,
+    RewardTransactionType,
+    RewardType,
 )
 from tests.helpers import API, place_order, register_customer
 
@@ -368,3 +383,370 @@ async def test_receiving_account_reconciliation_counts_both_funding_paths_by_cur
     assert {
         item["currency"] for item in result["totals_by_currency"]
     } == {"ETB", "USD"}
+
+async def test_wallet_transactions_filters_pagination_dates_and_permissions(
+    client, bot_h, db, super_h, support_h
+):
+    await register_customer(client, bot_h, 7001)
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 7001)
+    )
+    account = WalletAccount(
+        customer_id=customer.id,
+        currency="ETB",
+        balance=Decimal("75.00"),
+    )
+    db.add(account)
+    await db.flush()
+
+    db.add_all([
+        WalletTransaction(
+            wallet_account_id=account.id,
+            transaction_type=WalletTransactionType.CREDIT,
+            amount=Decimal("50.00"),
+            balance_after=Decimal("50.00"),
+            currency="ETB",
+            source_type="deposit",
+            idempotency_key="report-wallet-credit-7001",
+            note="Wallet deposit",
+            created_at=datetime(2026, 1, 15, 20, 59, tzinfo=UTC),
+        ),
+        WalletTransaction(
+            wallet_account_id=account.id,
+            transaction_type=WalletTransactionType.DEBIT,
+            amount=Decimal("10.00"),
+            balance_after=Decimal("40.00"),
+            currency="ETB",
+            source_type="order",
+            idempotency_key="report-wallet-debit-7001",
+            note="Order checkout",
+            created_at=datetime(2026, 1, 15, 21, 0, tzinfo=UTC),
+        ),
+        WalletTransaction(
+            wallet_account_id=account.id,
+            transaction_type=WalletTransactionType.REFUND,
+            amount=Decimal("25.00"),
+            balance_after=Decimal("75.00"),
+            currency="ETB",
+            source_type="deposit",
+            idempotency_key="report-wallet-refund-7001",
+            note="Refund",
+            created_at=datetime(2026, 1, 14, 20, 59, tzinfo=UTC),
+        ),
+    ])
+    await db.commit()
+
+    filtered = await client.get(
+        f"{API}/admin/reports/wallet-transactions",
+        params={
+            "search": "7001",
+            "transaction_type": "credit",
+            "source_type": "deposit",
+            "currency": "etb",
+            "start_date": "2026-01-15",
+            "end_date": "2026-01-15",
+        },
+        headers=super_h,
+    )
+    assert filtered.status_code == 200, filtered.text
+    payload = filtered.json()
+    assert payload["total"] == 1
+    assert len(payload["items"]) == 1
+    item = payload["items"][0]
+    assert item["customer_name"] == customer.full_name
+    assert item["telegram_id"] == 7001
+    assert item["transaction_type"] == "credit"
+    assert item["amount"] == "50.00"
+    assert item["balance_after"] == "50.00"
+    assert item["currency"] == "ETB"
+    assert item["source_type"] == "deposit"
+    assert item["note"] == "Wallet deposit"
+    assert item["created_by_name"] is None
+
+    paginated = await client.get(
+        f"{API}/admin/reports/wallet-transactions",
+        params={"search": "7001", "limit": 1, "offset": 1},
+        headers=super_h,
+    )
+    assert paginated.status_code == 200, paginated.text
+    page = paginated.json()
+    assert page["total"] == 3
+    assert page["limit"] == 1
+    assert page["offset"] == 1
+    assert len(page["items"]) == 1
+
+    forbidden = await client.get(
+        f"{API}/admin/reports/wallet-transactions",
+        headers=support_h,
+    )
+    assert forbidden.status_code == 403
+
+    incomplete_dates = await client.get(
+        f"{API}/admin/reports/wallet-transactions",
+        params={"start_date": "2026-01-15"},
+        headers=super_h,
+    )
+    assert incomplete_dates.status_code == 400
+
+    reversed_dates = await client.get(
+        f"{API}/admin/reports/wallet-transactions",
+        params={
+            "start_date": "2026-01-16",
+            "end_date": "2026-01-15",
+        },
+        headers=super_h,
+    )
+    assert reversed_dates.status_code == 400
+
+async def test_campaign_reports_include_activity_and_progress_snapshots(
+    client, bot_h, db, super_h, support_h
+):
+    period_start = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    campaign_start = datetime(2026, 1, 1, tzinfo=UTC)
+    campaign_end = datetime(2026, 2, 1, tzinfo=UTC)
+
+    telegram_ids = (8101, 8102, 8103, 8104, 8105, 8106)
+    for telegram_id in telegram_ids:
+        await register_customer(client, bot_h, telegram_id)
+
+    customers = {}
+    for telegram_id in telegram_ids:
+        customers[telegram_id] = await db.scalar(
+            select(Customer).where(Customer.telegram_id == telegram_id)
+        )
+
+    def make_campaign(name, campaign_type, **kwargs):
+        return RewardCampaign(
+            name=name,
+            description=f"{name} description",
+            campaign_type=campaign_type,
+            reward_type=RewardType.STORE_CREDIT,
+            reward_value=Decimal("20.00"),
+            reward_cost=Decimal("10.00"),
+            currency="ETB",
+            minimum_paid_orders=kwargs.get("minimum_paid_orders", 0),
+            referrals_required=kwargs.get("referrals_required", 1),
+            max_winners=kwargs.get("max_winners"),
+            budget_limit=Decimal("100.00"),
+            reserved_budget=Decimal("10.00"),
+            spent_budget=Decimal("5.00"),
+            starts_at=campaign_start,
+            ends_at=campaign_end,
+            is_active=True,
+        )
+
+    discount = make_campaign("January discount", CampaignType.DISCOUNT)
+    referral_campaign = make_campaign(
+        "January referrals",
+        CampaignType.REFERRAL,
+        max_winners=5,
+    )
+    milestone = make_campaign(
+        "January milestone",
+        CampaignType.MILESTONE,
+        minimum_paid_orders=2,
+        max_winners=5,
+    )
+    lucky_draw = make_campaign(
+        "January lucky draw",
+        CampaignType.LUCKY_DRAW,
+        max_winners=1,
+    )
+    db.add_all([discount, referral_campaign, milestone, lucky_draw])
+    await db.flush()
+
+    db.add_all([
+        Referral(
+            campaign_id=referral_campaign.id,
+            referrer_customer_id=customers[8101].id,
+            referred_customer_id=customers[8102].id,
+            status=ReferralStatus.PENDING,
+        ),
+        Referral(
+            campaign_id=referral_campaign.id,
+            referrer_customer_id=customers[8101].id,
+            referred_customer_id=customers[8103].id,
+            status=ReferralStatus.QUALIFIED,
+            qualified_at=period_start,
+        ),
+    ])
+
+    async def add_completed_order(customer, completed_at):
+        db.add(
+            Order(
+                order_number=uuid.uuid4().hex[:20],
+                customer_id=customer.id,
+                status=OrderStatus.COMPLETED,
+                completed_at=completed_at,
+                subtotal_amount=Decimal("20.00"),
+                discount_amount=Decimal("0.00"),
+                total_amount=Decimal("20.00"),
+                expires_at=completed_at + timedelta(days=1),
+                currency="ETB",
+            )
+        )
+
+    # Customer 8104 reached the threshold but has a cancelled claim.
+    await add_completed_order(customers[8104], period_start)
+    await add_completed_order(
+        customers[8104], period_start + timedelta(hours=1)
+    )
+    db.add(
+        RewardClaim(
+            campaign_id=milestone.id,
+            customer_id=customers[8104].id,
+            status=RewardClaimStatus.CANCELLED,
+            claimed_at=period_start,
+            created_at=period_start,
+        )
+    )
+
+    # Customer 8105 is still progressing toward the threshold.
+    await add_completed_order(customers[8105], period_start)
+
+    # Customer 8106 reached the threshold and is awaiting allocation.
+    await add_completed_order(customers[8106], period_start)
+    await add_completed_order(
+        customers[8106], period_start + timedelta(hours=2)
+    )
+
+    db.add_all([
+        RewardClaim(
+            campaign_id=referral_campaign.id,
+            customer_id=customers[8101].id,
+            status=RewardClaimStatus.RESERVED,
+            claimed_at=period_start,
+            created_at=period_start,
+        ),
+        RewardClaim(
+            campaign_id=referral_campaign.id,
+            customer_id=customers[8102].id,
+            status=RewardClaimStatus.REJECTED,
+            claimed_at=period_start - timedelta(days=1),
+            created_at=period_start - timedelta(days=1),
+        ),
+    ])
+
+    for transaction_type, amount in (
+        (RewardTransactionType.RESERVE, "10.00"),
+        (RewardTransactionType.RELEASE, "10.00"),
+        (RewardTransactionType.SPEND, "7.00"),
+        (RewardTransactionType.ADJUSTMENT, "2.00"),
+    ):
+        db.add(
+            RewardTransaction(
+                campaign_id=milestone.id,
+                customer_id=customers[8104].id,
+                transaction_type=transaction_type,
+                amount=Decimal(amount),
+                currency="ETB",
+                idempotency_key=f"campaign-report-{transaction_type.value}",
+                created_at=period_start,
+            )
+        )
+
+    db.add(
+        RewardTransaction(
+            campaign_id=milestone.id,
+            customer_id=customers[8104].id,
+            transaction_type=RewardTransactionType.ADJUSTMENT,
+            amount=Decimal("99.00"),
+            currency="ETB",
+            idempotency_key="campaign-report-outside-period",
+            created_at=period_start - timedelta(days=1),
+        )
+    )
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reports/campaigns",
+        params={
+            "start_date": "2026-01-15",
+            "end_date": "2026-01-15",
+        },
+        headers=super_h,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["total"] == 3
+
+    items = {item["name"]: item for item in data["items"]}
+    assert "January lucky draw" not in items
+
+    referral_item = items["January referrals"]
+    assert referral_item["claim_activity"] == {"reserved": 1}
+    assert referral_item["referral_progress_snapshot"] == {
+        "referrals_required": 1,
+        "total_referrals": 2,
+        "status_counts": {"pending": 1, "qualified": 1},
+        "qualified_or_rewarded": 1,
+    }
+
+    milestone_item = items["January milestone"]
+    progress = milestone_item["milestone_progress_snapshot"]
+    assert progress["customers_tracked"] == 3
+    assert progress["allocation_statuses"] == {
+        "claim_exists": 1,
+        "in_progress": 1,
+        "awaiting_allocation": 1,
+    }
+
+    transactions = {
+        item["transaction_type"]: item
+        for item in milestone_item["reward_transaction_activity"]
+    }
+    assert set(transactions) == {"reserve", "release", "spend", "adjustment"}
+    assert transactions["reserve"]["gross_amount"] == "10.00"
+    assert transactions["release"]["gross_amount"] == "10.00"
+    assert transactions["spend"]["gross_amount"] == "7.00"
+    assert transactions["adjustment"]["gross_amount"] == "2.00"
+    assert all(item["count"] == 1 for item in transactions.values())
+
+    assert milestone_item["budget_snapshot"] == {
+        "budget_limit": "100.00",
+        "reserved_budget": "10.00",
+        "spent_budget": "5.00",
+        "remaining_budget": "85.00",
+    }
+
+    filtered = await client.get(
+        f"{API}/admin/reports/campaigns",
+        params={"campaign_type": "milestone", "currency": "etb"},
+        headers=super_h,
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["name"] == "January milestone"
+
+    paginated = await client.get(
+        f"{API}/admin/reports/campaigns",
+        params={"limit": 1, "offset": 1},
+        headers=super_h,
+    )
+    assert paginated.status_code == 200
+    assert paginated.json()["total"] == 3
+    assert len(paginated.json()["items"]) == 1
+    assert paginated.json()["offset"] == 1
+
+    denied = await client.get(
+        f"{API}/admin/reports/campaigns",
+        headers=support_h,
+    )
+    assert denied.status_code == 403
+
+    incomplete_dates = await client.get(
+        f"{API}/admin/reports/campaigns",
+        params={"start_date": "2026-01-15"},
+        headers=super_h,
+    )
+    assert incomplete_dates.status_code == 400
+
+    reversed_dates = await client.get(
+        f"{API}/admin/reports/campaigns",
+        params={
+            "start_date": "2026-01-16",
+            "end_date": "2026-01-15",
+        },
+        headers=super_h,
+    )
+    assert reversed_dates.status_code == 400

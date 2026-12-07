@@ -88,12 +88,13 @@ async def client(session_factory):
 # ---------------------------------------------------------------- actors
 @pytest_asyncio.fixture
 async def make_admin(db):
-    async def _make(role: str) -> dict:
+    async def _make(role: str, telegram_id: int | None = None) -> dict:
         admin = AdminUser(
             email=f"{role}-{uuid.uuid4().hex[:8]}@test.local",
             full_name=f"Test {role}",
             password_hash=hash_password("unused-in-tests"),
             role=role,
+            telegram_id=telegram_id,
         )
         db.add(admin)
         await db.commit()

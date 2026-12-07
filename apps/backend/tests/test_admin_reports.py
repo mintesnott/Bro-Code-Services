@@ -10,6 +10,7 @@ from app.models import (
     Customer,
     Device,
     Order,
+    OrderAssignment,
     OrderStatus,
     Payment,
     PaymentMethod,
@@ -750,3 +751,84 @@ async def test_campaign_reports_include_activity_and_progress_snapshots(
         headers=super_h,
     )
     assert reversed_dates.status_code == 400
+
+
+async def test_main_report_respects_admin_scope_and_support_financial_permissions(
+    client, bot_h, catalog, db, make_admin, support_h
+):
+    for telegram_id in (9101, 9102):
+        await register_customer(client, bot_h, telegram_id)
+
+    first = await place_order(
+        client, bot_h, catalog.p5.id, telegram_id=9101
+    )
+    second = await place_order(
+        client, bot_h, catalog.p5.id, telegram_id=9102
+    )
+
+    orders = (
+        await db.execute(
+            select(Order).where(
+                Order.order_number.in_([
+                    first["order_number"],
+                    second["order_number"],
+                ])
+            )
+        )
+    ).scalars().all()
+    by_number = {order.order_number: order for order in orders}
+
+    assigned_admin_telegram_id = 987654321
+    db.add(
+        OrderAssignment(
+            order_id=by_number[first["order_number"]].id,
+            assigned_admin_telegram_id=assigned_admin_telegram_id,
+        )
+    )
+
+    report_date = datetime(2026, 1, 15, 12, tzinfo=UTC)
+    await db.execute(
+        update(Order)
+        .where(Order.id.in_([order.id for order in orders]))
+        .values(created_at=report_date)
+    )
+    await db.commit()
+
+    admin_headers = await make_admin(
+        "admin",
+        telegram_id=assigned_admin_telegram_id,
+    )
+    admin_without_telegram_headers = await make_admin("admin")
+
+    params = {
+        "period": "custom",
+        "start_date": "2026-01-10",
+        "end_date": "2026-01-20",
+    }
+
+    assigned_admin_response = await client.get(
+        f"{API}/admin/reports",
+        params=params,
+        headers=admin_headers,
+    )
+    assert assigned_admin_response.status_code == 200
+    assert assigned_admin_response.json()["summary"]["orders"] == 1
+    assert assigned_admin_response.json()["financial"] is not None
+
+    unassigned_admin_response = await client.get(
+        f"{API}/admin/reports",
+        params=params,
+        headers=admin_without_telegram_headers,
+    )
+    assert unassigned_admin_response.status_code == 200
+    assert unassigned_admin_response.json()["summary"]["orders"] == 0
+    assert unassigned_admin_response.json()["financial"] is not None
+
+    support_response = await client.get(
+        f"{API}/admin/reports",
+        params=params,
+        headers=support_h,
+    )
+    assert support_response.status_code == 200
+    assert support_response.json()["summary"]["orders"] == 2
+    assert support_response.json()["financial"] is None

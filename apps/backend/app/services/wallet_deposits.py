@@ -12,9 +12,6 @@ from app.models import (
     BankTransactionStatus,
     PaymentMethod,
     PaymentProvider,
-    PaymentTransactionIdentity,
-    PaymentTransactionReference,
-    PaymentTransactionReferenceSource,
     ReceivingAccount,
     VerificationMethod,
     WalletDeposit,
@@ -26,7 +23,7 @@ from app.models.payment_evidence import (
     PaymentEvidenceSource,
     PaymentEvidenceStatus,
 )
-from app.services.cbe_receipts import CBEReceipt, match_cbe_recipient
+from app.services.cbe_receipts import CBEReceipt
 from app.services.orders import lock_row, now_utc
 from app.services.sms_parser import normalize_reference
 from app.services.wallet import (
@@ -267,188 +264,34 @@ async def reconcile_cbe_wallet_deposit(
     receipt: CBEReceipt,
     receipt_input: str,
 ) -> None:
-    """Verify a wallet deposit from an independently fetched CBE receipt."""
+    """Verify and credit a wallet deposit from an independently fetched CBE receipt."""
+    from app.services.cbe_reconciliation import verify_cbe_transaction
+
     deposit = await lock_row(db, WalletDeposit, deposit_id)
     if deposit is None or deposit.status == WalletDepositStatus.VERIFIED:
         return
     if deposit.method != PaymentMethod.BANK_TRANSFER:
         raise HTTPException(400, "CBE receipts are only accepted for CBE Bank Transfer deposits.")
 
-    problems: list[str] = []
+    result = await verify_cbe_transaction(
+        db,
+        receipt,
+        expected_amount=deposit.amount,
+        expected_currency=deposit.currency,
+        claimed_at=deposit.created_at,
+        receiving_account_id=deposit.receiving_account_id,
+        funding_target="wallet_deposit",
+        funding_target_id=deposit.id,
+        max_auto_amount=settings.AUTO_VERIFY_MAX_AMOUNT,
+    )
 
-    if receipt.status.upper() != "COMPLETED":
-        problems.append("CBE receipt transaction is not completed")
-    if receipt.currency.upper() != deposit.currency.upper():
-        problems.append("CBE receipt currency does not match the deposit")
-    if receipt.amount_credited != deposit.amount:
-        problems.append("CBE credited amount does not match the deposit")
-
-    accounts = (
-        await db.scalars(
-            select(ReceivingAccount).where(
-                ReceivingAccount.method == PaymentMethod.BANK_TRANSFER,
-                ReceivingAccount.is_active.is_(True),
-            )
-        )
-    ).all()
-    matching_accounts = [
-        account
-        for account in accounts
-        if match_cbe_recipient(
-            receipt.credit_account,
-            receipt.credit_account_holder,
-            account.account_number,
-            account.account_name,
-        )
-    ]
-
-    matched_account = matching_accounts[0] if len(matching_accounts) == 1 else None
-    if not matching_accounts:
-        problems.append("CBE receipt recipient could not be matched to an active store account")
-    elif len(matching_accounts) > 1:
-        problems.append("CBE receipt recipient matches multiple active store accounts")
-
-    if (
-        matched_account is not None
-        and deposit.receiving_account_id is not None
-        and deposit.receiving_account_id != matched_account.id
-    ):
-        problems.append("CBE receipt was credited to a different receiving account")
-
+    matched_account = result.matched_account
     if matched_account is not None and deposit.receiving_account_id is None:
         deposit.receiving_account_id = matched_account.id
 
-    if receipt.occurred_at is None:
-        problems.append("CBE receipt does not contain a transaction timestamp")
-    elif receipt.occurred_at < (
-        deposit.created_at - timedelta(minutes=settings.RECEIVED_AT_TOLERANCE_MINUTES)
-    ):
-        problems.append("CBE transaction occurred before the deposit claim was created")
-
-    if deposit.amount > settings.AUTO_VERIFY_MAX_AMOUNT:
-        problems.append(
-            f"Amount exceeds the automatic verification limit of "
-            f"{settings.AUTO_VERIFY_MAX_AMOUNT} {deposit.currency}"
-        )
-
-    reference = normalize_reference(receipt.transaction_id)
-    if not reference:
-        raise HTTPException(422, "CBE receipt has no valid transaction reference.")
-
-    identity = await db.scalar(
-        select(PaymentTransactionIdentity)
-        .where(
-            PaymentTransactionIdentity.provider == PaymentProvider.CBE_BANK,
-            PaymentTransactionIdentity.normalized_reference == reference,
-        )
-        .with_for_update()
-    )
-
-    if identity is None:
-        identity = PaymentTransactionIdentity(
-            provider=PaymentProvider.CBE_BANK,
-            normalized_reference=reference,
-            amount=receipt.amount_credited,
-            currency=receipt.currency.upper(),
-            recipient_account=(
-                matched_account.account_number if matched_account is not None else None
-            ),
-            occurred_at=receipt.occurred_at,
-        )
-        db.add(identity)
-        await db.flush()
-    else:
-        if identity.amount != receipt.amount_credited:
-            problems.append("Transaction reference has a conflicting amount")
-        if identity.currency.upper() != receipt.currency.upper():
-            problems.append("Transaction reference has a conflicting currency")
-        if (
-            identity.recipient_account
-            and matched_account is not None
-            and "".join(c for c in identity.recipient_account if c.isdigit())
-            != "".join(c for c in matched_account.account_number if c.isdigit())
-        ):
-            problems.append("Transaction reference is associated with another receiving account")
-        if identity.payment_id is not None:
-            problems.append("This transaction is already allocated to an order payment")
-        if identity.wallet_deposit_id not in (None, deposit.id):
-            problems.append("This transaction is already allocated to another wallet deposit")
-
-    provider_reference = await db.scalar(
-        select(PaymentTransactionReference)
-        .where(
-            PaymentTransactionReference.provider == PaymentProvider.CBE_BANK,
-            PaymentTransactionReference.normalized_reference == reference,
-        )
-        .with_for_update()
-    )
-    if (
-        provider_reference is not None
-        and provider_reference.transaction_identity_id != identity.id
-    ):
-        problems.append("Transaction reference is linked to a different canonical identity")
-    elif provider_reference is None:
-        db.add(
-            PaymentTransactionReference(
-                transaction_identity_id=identity.id,
-                provider=PaymentProvider.CBE_BANK,
-                normalized_reference=reference,
-                source=PaymentTransactionReferenceSource.PROVIDER_RECEIPT,
-            )
-        )
-
-    matching_sms = (
-        await db.scalars(
-            select(BankTransaction)
-            .where(
-                (BankTransaction.transaction_identity_id == identity.id)
-                | (
-                    (BankTransaction.method == PaymentMethod.BANK_TRANSFER)
-                    & (BankTransaction.reference == reference)
-                )
-            )
-            .with_for_update()
-        )
-    ).all()
-
-    tx_to_link: BankTransaction | None = None
-    if len(matching_sms) > 1:
-        problems.append("Multiple Android SMS records match this CBE transaction")
-
-    for tx in matching_sms:
-        if tx.amount != receipt.amount_credited:
-            problems.append("Android SMS reports a conflicting transaction amount")
-        if tx.currency.upper() != receipt.currency.upper():
-            problems.append("Android SMS reports a conflicting transaction currency")
-        if tx.source_receipt_id and tx.source_receipt_id != receipt.receipt_id:
-            problems.append("Matching Android SMS references a different CBE receipt")
-        if tx.cbe_status and tx.cbe_status.upper() != "COMPLETED":
-            problems.append("Matching Android SMS reports a non-completed CBE transaction")
-        if tx.cbe_recipient_matches is False:
-            problems.append("Matching Android SMS confirms a different store recipient")
-        if tx.admin_note and (
-            "CBE sender account does not match the SMS sender account" in tx.admin_note
-            or "CBE sender name does not match the SMS sender name" in tx.admin_note
-        ):
-            problems.append("Matching Android SMS reports sender details that conflict with its CBE receipt")
-        if (
-            matched_account is not None
-            and tx.receiving_account_id is not None
-            and tx.receiving_account_id != matched_account.id
-        ):
-            problems.append("Android SMS is associated with a different receiving account")
-        if tx.status == BankTransactionStatus.IGNORED:
-            problems.append("Matching Android SMS was dismissed by an admin")
-        if tx.payment_id is not None:
-            problems.append("Matching Android SMS is allocated to an order payment")
-        if tx.wallet_deposit_id not in (None, deposit.id):
-            problems.append("Matching Android SMS is allocated to another wallet deposit")
-        if (
-            tx.status not in (BankTransactionStatus.UNMATCHED, BankTransactionStatus.MATCHED)
-            and tx.wallet_deposit_id != deposit.id
-        ):
-            problems.append("Matching Android SMS is not available for wallet matching")
-        tx_to_link = tx
+    identity = result.identity
+    problems = result.problems
+    tx_to_link = result.matching_sms[0] if len(result.matching_sms) == 1 else None
 
     current_evidence = await db.scalar(
         select(PaymentEvidence)
@@ -468,7 +311,7 @@ async def reconcile_cbe_wallet_deposit(
         source=PaymentEvidenceSource.CUSTOMER_LINK,
         provider=PaymentProvider.CBE_BANK,
         submitted_url=f"https://mbreciept.cbe.com.et/{receipt.receipt_id}",
-        normalized_reference=reference,
+        normalized_reference=result.reference,
         verification_status=(
             PaymentEvidenceStatus.REVIEW_REQUIRED
             if problems

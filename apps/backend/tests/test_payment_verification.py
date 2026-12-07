@@ -385,13 +385,12 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
     assert tx.cbe_recipient_matches is True
 
 
-async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
+async def test_duplicate_ingestion_accepts_different_cbe_receipt_id_for_same_reference(
     client, device_h, db
 ):
     from datetime import datetime
     from decimal import Decimal
 
-    from fastapi import HTTPException
     from sqlalchemy import select
 
     from app.core.security import hash_device_key
@@ -413,7 +412,7 @@ async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
         amount=Decimal("5.00"),
         currency="ETB",
         received_at=datetime.now(UTC),
-        raw_message="retry with receipt evidence",
+        raw_message="retry with another receipt link",
     )
     first_evidence = {
         "source_receipt_id": "v2-ReceiptOriginal123",
@@ -428,23 +427,21 @@ async def test_duplicate_ingestion_rejects_conflicting_cbe_receipt_evidence(
         db, device, payload, cbe_evidence=first_evidence
     )
     assert duplicate is True
-    await db.refresh(tx)
     await db.refresh(device)
-    assert tx.source_receipt_id == "v2-ReceiptOriginal123"
 
-    conflicting_evidence = {
+    second_evidence = {
         **first_evidence,
         "source_receipt_id": "v2-DifferentReceipt456",
     }
+    tx, duplicate = await ingest_transaction(
+        db, device, payload, cbe_evidence=second_evidence
+    )
 
-    with pytest.raises(HTTPException) as exc:
-        await ingest_transaction(
-            db, device, payload, cbe_evidence=conflicting_evidence
-        )
-
-    assert exc.value.status_code == 409
+    assert duplicate is True
     await db.refresh(tx)
     assert tx.source_receipt_id == "v2-ReceiptOriginal123"
+    assert tx.reference == "CBE-CONFLICT-01"
+    assert tx.cbe_status == "COMPLETED"
     assert tx.cbe_verified is True
     assert tx.cbe_recipient_matches is True
 

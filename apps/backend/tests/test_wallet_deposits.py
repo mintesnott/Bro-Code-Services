@@ -292,6 +292,76 @@ async def test_cbe_receipt_alone_verifies_and_credits_wallet(db):
 
 
 @pytest.mark.asyncio
+async def test_cbe_receipt_matches_android_sms_with_different_receipt_id(db):
+    customer = await make_customer(db, telegram_id=987654322)
+    account = await make_cbe_receiving_account(db)
+    device = await make_device(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        method=PaymentMethod.BANK_TRANSFER,
+        receiving_account_id=account.id,
+        proof_url="https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+    tx = BankTransaction(
+        device_id=device.id,
+        receiving_account_id=account.id,
+        method=PaymentMethod.BANK_TRANSFER,
+        reference="FT12345678",
+        amount=Decimal("75.00"),
+        currency="ETB",
+        received_at=now_utc(),
+        occurred_at=now_utc(),
+        raw_message="Independent Android CBE transaction notification",
+        source_receipt_id="v2-SenderDifferent123",
+        cbe_status="COMPLETED",
+        cbe_recipient_matches=True,
+        status=BankTransactionStatus.UNMATCHED,
+    )
+    db.add(tx)
+    await db.flush()
+
+    await reconcile_cbe_wallet_deposit(
+        db,
+        deposit.id,
+        make_cbe_receipt(),
+        "https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+    await db.commit()
+    await db.refresh(deposit)
+    await db.refresh(tx)
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    entries = (
+        await db.scalars(
+            select(WalletTransaction).where(
+                WalletTransaction.source_type == "wallet_deposit",
+                WalletTransaction.source_id == deposit.id,
+            )
+        )
+    ).all()
+    evidence = await db.scalar(
+        select(PaymentEvidence).where(
+            PaymentEvidence.wallet_deposit_id == deposit.id
+        )
+    )
+
+    assert deposit.status == WalletDepositStatus.VERIFIED
+    assert tx.status == BankTransactionStatus.MATCHED
+    assert tx.wallet_deposit_id == deposit.id
+    assert tx.source_receipt_id == "v2-SenderDifferent123"
+    assert wallet.balance == Decimal("75.00")
+    assert len(entries) == 1
+    assert evidence.verification_status == PaymentEvidenceStatus.VERIFIED
+
+
+@pytest.mark.asyncio
 async def test_cbe_receipt_for_transaction_allocated_to_another_deposit_requires_review(db):
     customer = await make_customer(db)
     account = await make_cbe_receiving_account(db)
@@ -339,5 +409,67 @@ async def test_cbe_receipt_for_transaction_allocated_to_another_deposit_requires
     assert deposit.status == WalletDepositStatus.NEEDS_REVIEW
     assert "already allocated to another wallet deposit" in deposit.review_reason
     assert identity.wallet_deposit_id == other_deposit.id
+    assert wallet is None
+
+@pytest.mark.asyncio
+async def test_cbe_receipt_sms_linked_to_different_identity_requires_review(db):
+    customer = await make_customer(db)
+    account = await make_cbe_receiving_account(db)
+    device = await make_device(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        method=PaymentMethod.BANK_TRANSFER,
+        receiving_account_id=account.id,
+    )
+    other_identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="FTOTHER12345",
+        amount=Decimal("75.00"),
+        currency="ETB",
+        recipient_account=account.account_number,
+        occurred_at=now_utc(),
+    )
+    db.add(other_identity)
+    await db.flush()
+
+    tx = BankTransaction(
+        device_id=device.id,
+        receiving_account_id=account.id,
+        method=PaymentMethod.BANK_TRANSFER,
+        reference="FT12345678",
+        amount=Decimal("75.00"),
+        currency="ETB",
+        received_at=now_utc(),
+        occurred_at=now_utc(),
+        raw_message="Independent Android CBE transaction notification",
+        transaction_identity_id=other_identity.id,
+        status=BankTransactionStatus.UNMATCHED,
+    )
+    db.add(tx)
+    await db.flush()
+
+    await reconcile_cbe_wallet_deposit(
+        db,
+        deposit.id,
+        make_cbe_receipt(),
+        "https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+    await db.commit()
+    await db.refresh(deposit)
+    await db.refresh(tx)
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+
+    assert deposit.status == WalletDepositStatus.NEEDS_REVIEW
+    assert "different canonical transaction identity" in deposit.review_reason
+    assert tx.transaction_identity_id == other_identity.id
+    assert tx.wallet_deposit_id is None
     assert wallet is None
 

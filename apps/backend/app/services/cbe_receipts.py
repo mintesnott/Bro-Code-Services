@@ -1,6 +1,8 @@
 """CBE public receipt lookup and strict response validation."""
 
+import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +10,8 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 CBE_RECEIPT_ENDPOINT = (
     "https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/"
@@ -136,7 +140,7 @@ MAX_CBE_RECEIPT_RESPONSE_BYTES = 64 * 1024
 
 
 async def fetch_cbe_receipt(value: str) -> CBEReceipt:
-    """Fetch and validate a bounded JSON receipt using a fixed CBE endpoint."""
+    """Fetch and validate a bounded JSON receipt with one transient retry."""
     receipt_id = extract_cbe_receipt_id(value)
 
     headers = {
@@ -145,62 +149,111 @@ async def fetch_cbe_receipt(value: str) -> CBEReceipt:
         "Accept": "application/json",
     }
 
+    body = bytearray()
+    retryable_statuses = {502, 503, 504}
+
     try:
-        async with (
-            httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client,
-            client.stream(
-                "GET",
-                f"{CBE_RECEIPT_ENDPOINT}{receipt_id}",
-                headers=headers,
-            ) as response,
-        ):
-            response.raise_for_status()
+        for attempt in range(2):
+            try:
+                async with (
+                    httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client,
+                    client.stream(
+                        "GET",
+                        f"{CBE_RECEIPT_ENDPOINT}{receipt_id}",
+                        headers=headers,
+                    ) as response,
+                ):
+                    response.raise_for_status()
 
-            content_type = response.headers.get("content-type", "")
-            media_type = content_type.split(";", 1)[0].strip().lower()
-            if not (
-                media_type == "application/json"
-                or (
-                    media_type.startswith("application/")
-                    and media_type.endswith("+json")
-                )
-            ):
-                raise CBEReceiptInvalid(
-                    "CBE receipt service returned a non-JSON response"
-                )
+                    content_type = response.headers.get("content-type", "")
+                    media_type = content_type.split(";", 1)[0].strip().lower()
+                    if not (
+                        media_type == "application/json"
+                        or (
+                            media_type.startswith("application/")
+                            and media_type.endswith("+json")
+                        )
+                    ):
+                        raise CBEReceiptInvalid(
+                            "CBE receipt service returned a non-JSON response"
+                        )
 
-            content_length = response.headers.get("content-length")
-            if content_length is not None:
-                try:
-                    declared_size = int(content_length)
-                except ValueError:
-                    raise CBEReceiptInvalid(
-                        "CBE receipt service returned an invalid response size"
-                    ) from None
+                    content_length = response.headers.get("content-length")
+                    if content_length is not None:
+                        try:
+                            declared_size = int(content_length)
+                        except ValueError:
+                            raise CBEReceiptInvalid(
+                                "CBE receipt service returned an invalid response size"
+                            ) from None
 
-                if declared_size < 0 or declared_size > MAX_CBE_RECEIPT_RESPONSE_BYTES:
-                    raise CBEReceiptInvalid(
-                        "CBE receipt response exceeds the allowed size"
+                        if (
+                            declared_size < 0
+                            or declared_size > MAX_CBE_RECEIPT_RESPONSE_BYTES
+                        ):
+                            raise CBEReceiptInvalid(
+                                "CBE receipt response exceeds the allowed size"
+                            )
+
+                    body.clear()
+                    async for chunk in response.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > MAX_CBE_RECEIPT_RESPONSE_BYTES:
+                            raise CBEReceiptInvalid(
+                                "CBE receipt response exceeds the allowed size"
+                            )
+
+                break
+
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in retryable_statuses and attempt == 0:
+                    logger.warning(
+                        "CBE receipt lookup temporarily failed: status_code=%s; retrying once",
+                        exc.response.status_code,
                     )
+                    await asyncio.sleep(0.5)
+                    continue
 
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > MAX_CBE_RECEIPT_RESPONSE_BYTES:
-                    raise CBEReceiptInvalid(
-                        "CBE receipt response exceeds the allowed size"
+                logger.warning(
+                    "CBE receipt lookup failed: category=http_status status_code=%s",
+                    exc.response.status_code,
+                )
+                raise CBEReceiptUnavailable(
+                    "CBE receipt service is temporarily unavailable"
+                ) from None
+
+            except httpx.TransportError as exc:
+                if attempt == 0:
+                    logger.warning(
+                        "CBE receipt lookup encountered a transient network error: "
+                        "error_type=%s; retrying once",
+                        type(exc).__name__,
                     )
+                    await asyncio.sleep(0.5)
+                    continue
+
+                logger.warning(
+                    "CBE receipt lookup failed: category=network_error error_type=%s",
+                    type(exc).__name__,
+                )
+                raise CBEReceiptUnavailable(
+                    "CBE receipt service is temporarily unavailable"
+                ) from None
 
         data = json.loads(body)
+
     except CBEReceiptInvalid:
         raise
-    except (httpx.HTTPError, ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError) as exc:
+        logger.warning(
+            "CBE receipt lookup failed: category=invalid_response error_type=%s",
+            type(exc).__name__,
+        )
         raise CBEReceiptUnavailable(
             "CBE receipt service is temporarily unavailable"
         ) from None
 
     return _parse_receipt(data, receipt_id)
-
 
 def extract_cbe_receipt_id_from_text(text: str) -> str | None:
     """Extract a receipt ID only from CBE's known receipt-link host."""

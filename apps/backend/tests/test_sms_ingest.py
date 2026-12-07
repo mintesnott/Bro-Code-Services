@@ -156,6 +156,57 @@ async def test_conflicting_android_sms_sends_cbe_receipt_payment_to_review(
     assert (await get_order(client, bot_h, order["order_number"]))["status"] != "paid"
 
 
+async def test_customer_receipt_with_different_id_matches_android_sms_by_ft_reference(
+    client, bot_h, device_h, catalog, monkeypatch
+):
+    async def same_transaction_different_receipts(receipt_id):
+        token = receipt_id.rsplit("/", 1)[-1]
+        return CBEReceipt(
+            receipt_id=token,
+            transaction_id="FT26341W4XNL",
+            status="COMPLETED",
+            amount_credited=Decimal("5.00"),
+            currency="ETB",
+            debit_account="1**7537",
+            credit_account="1**9029",
+            debit_account_holder="Abebe Kebede Tesfaye",
+            credit_account_holder="Test Owner",
+            occurred_at=datetime.now(UTC),
+        )
+
+    monkeypatch.setattr(
+        "app.services.sms_ingest.fetch_cbe_receipt",
+        same_transaction_different_receipts,
+    )
+    monkeypatch.setattr(
+        "app.api.routes.bot.fetch_cbe_receipt",
+        same_transaction_different_receipts,
+    )
+
+    customer_receipt_id = "v2-CustomerReceipt67890"
+
+    sms_response = await sms(
+        client,
+        device_h,
+        S.cbe_bank(amount="5.00", token="SenderReceipt12345"),
+    )
+    assert sms_response.status_code == 200, sms_response.text
+
+    order = await place_order(client, bot_h, catalog.p5.id)
+    response = await claim(
+        client,
+        bot_h,
+        order["order_number"],
+        f"https://mbreciept.cbe.com.et/{customer_receipt_id}",
+        method="bank_transfer",
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["payment"]["status"] == "verified"
+    assert response.json()["payment"]["claimed_reference"] == "FT26341W4XNL"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+
 async def test_cbe_receipt_currency_mismatch_is_rejected(client, bot_h, catalog, monkeypatch):
     from app.services.cbe_receipts import CBEReceipt
 

@@ -273,8 +273,6 @@ async def _apply_cbe_receipt(
             problems.append("Android SMS reports a conflicting transaction amount")
         if tx.currency.upper() != receipt.currency.upper():
             problems.append("Android SMS reports a conflicting transaction currency")
-        if tx.source_receipt_id and tx.source_receipt_id != receipt.receipt_id:
-            problems.append("Matching Android SMS references a different CBE receipt")
         if tx.cbe_status and tx.cbe_status.upper() != "COMPLETED":
             problems.append("Matching Android SMS reports a non-completed CBE transaction")
         if tx.cbe_recipient_matches is False:
@@ -730,15 +728,6 @@ async def ingest_transaction(
                 if existing.receiving_account_id != incoming_receiving_account_id:
                     existing.receiving_account_id = incoming_receiving_account_id
                     enriched = True
-
-            if (
-                existing.source_receipt_id is not None
-                and existing.source_receipt_id != incoming_receipt_id
-            ):
-                raise HTTPException(
-                    409,
-                    "Conflicting CBE receipt evidence for this transaction reference",
-                )
 
             evidence_fields = (
                 "cbe_status",

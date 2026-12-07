@@ -46,7 +46,9 @@ async def test_customer_can_create_telebirr_wallet_deposit(client, bot_h):
     assert not {"admin_note", "reviewed_by", "created_by"} & body.keys()
 
 
-async def test_customer_can_create_bank_transfer_wallet_deposit(client, bot_h):
+async def test_customer_cannot_create_bank_transfer_wallet_deposit_without_receipt(
+    client, bot_h
+):
     await register_customer(client, bot_h)
 
     response = await client.post(
@@ -59,9 +61,8 @@ async def test_customer_can_create_bank_transfer_wallet_deposit(client, bot_h):
         },
     )
 
-    assert response.status_code == 201, response.text
-    assert response.json()["method"] == "bank_transfer"
-    assert response.json()["status"] == "pending"
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "invalid_cbe_receipt"
 
 
 async def test_wallet_deposit_history_is_customer_scoped(client, bot_h):

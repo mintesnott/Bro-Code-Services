@@ -155,7 +155,7 @@ async def test_fetch_cbe_receipt_uses_fixed_endpoint_and_parses_response(monkeyp
     assert calls["method"] == "GET"
     assert calls["url"].endswith(RECEIPT_ID)
     assert calls["client_kwargs"]["follow_redirects"] is False
-    assert calls["client_kwargs"]["timeout"] == 8.0
+    assert calls["client_kwargs"]["timeout"] == 15.0
 
 
 @pytest.mark.asyncio
@@ -280,6 +280,118 @@ async def test_fetch_cbe_receipt_rejects_oversized_streamed_body(monkeypatch):
 
     with pytest.raises(CBEReceiptInvalid, match="exceeds"):
         await fetch_cbe_receipt(RECEIPT_ID)
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_retries_transient_connection_error(monkeypatch):
+    import json
+
+    body = json.dumps(VALID_RESPONSE).encode()
+    calls = {"attempts": 0}
+
+    class MockStream:
+        def __init__(self):
+            self.headers = {"content-type": "application/json"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self):
+            yield body
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            assert kwargs["timeout"] == 15.0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            calls["attempts"] += 1
+            if calls["attempts"] == 1:
+                raise httpx.ConnectError("temporary connection failure")
+            return MockStream()
+
+    async def no_delay(_seconds):
+        pass
+
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
+    monkeypatch.setattr("app.services.cbe_receipts.asyncio.sleep", no_delay)
+
+    receipt = await fetch_cbe_receipt(RECEIPT_ID)
+
+    assert calls["attempts"] == 2
+    assert receipt.transaction_id == "FT26320Q4HBD"
+
+
+@pytest.mark.asyncio
+async def test_fetch_cbe_receipt_retries_http_503(monkeypatch):
+    import json
+
+    body = json.dumps(VALID_RESPONSE).encode()
+    calls = {"attempts": 0}
+
+    class MockStream:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.headers = {"content-type": "application/json"}
+            self.request = httpx.Request("GET", "https://cbe.example/receipt")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                response = httpx.Response(
+                    self.status_code,
+                    request=self.request,
+                )
+                raise httpx.HTTPStatusError(
+                    "temporary server error",
+                    request=self.request,
+                    response=response,
+                )
+
+        async def aiter_bytes(self):
+            yield body
+
+    class MockClient:
+        def __init__(self, **kwargs):
+            assert kwargs["timeout"] == 15.0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            calls["attempts"] += 1
+            status_code = 503 if calls["attempts"] == 1 else 200
+            return MockStream(status_code)
+
+    async def no_delay(_seconds):
+        pass
+
+    monkeypatch.setattr("app.services.cbe_receipts.httpx.AsyncClient", MockClient)
+    monkeypatch.setattr("app.services.cbe_receipts.asyncio.sleep", no_delay)
+
+    receipt = await fetch_cbe_receipt(RECEIPT_ID)
+
+    assert calls["attempts"] == 2
+    assert receipt.transaction_id == "FT26320Q4HBD"
 
 
 @pytest.mark.asyncio

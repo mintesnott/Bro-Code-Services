@@ -364,7 +364,9 @@ async def create_my_wallet_deposit(payload: WalletDepositCreateIn, db: DbSession
         amount=payload.amount,
         method=method,
         receiving_account_id=payload.receiving_account_id,
-        claimed_reference=payload.reference,
+        claimed_reference=(
+            receipt.transaction_id if receipt is not None else payload.reference
+        ),
         payer_name=payload.payer_name,
         payer_phone=payload.payer_phone,
         payer_account=payload.payer_account,

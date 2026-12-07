@@ -430,6 +430,14 @@ async def test_regular_admin_completion_triggers_milestone_reward(
         response = await client.post(url, json={"status": "completed"}, headers=super_h)
         assert response.status_code == 200, response.text
 
+        retry = await client.post(
+            url, json={"status": "completed"}, headers=super_h
+        )
+        assert retry.status_code == 409
+        assert retry.json()["detail"] == (
+            "Cannot move an order from completed to completed"
+        )
+
     claims = list(
         (
             await db.scalars(

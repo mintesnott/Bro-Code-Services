@@ -87,6 +87,17 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
         params=_admin_params(),
     )
     assert r.status_code == 200 and r.json()["status"] == "completed"
+
+    retry = await client.post(
+        url,
+        json={"status": "completed"},
+        headers=bot_h,
+        params=_admin_params(),
+    )
+    assert retry.status_code == 409
+    assert retry.json()["detail"] == (
+        "Cannot move an order from completed to completed"
+    )
     assert (await get_order(client, bot_h, number))["status"] == "completed"
 
     order = await db.scalar(select(Order).where(Order.order_number == number))

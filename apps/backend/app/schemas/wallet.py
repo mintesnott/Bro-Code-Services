@@ -66,6 +66,9 @@ class WalletDepositAdminOut(WalletDepositOut):
     customer_id: uuid.UUID
     customer_full_name: str
     customer_telegram_id: int | None
+    customer_telegram_username: str | None
+    customer_phone: str | None
+    receiving_account_label: str | None
     admin_note: str | None
     reviewed_by: uuid.UUID | None
     reviewed_at: datetime | None

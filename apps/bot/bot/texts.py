@@ -196,10 +196,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_deposit_amount_prompt": "Enter the deposit amount in ETB:",
         "wallet_deposit_reference_prompt": "Enter the transaction reference (4–100 characters):",
         "wallet_deposit_bank_transfer_reference_prompt": (
-            "If you paid from Telebirr to CBE Bank, enter the CBE Bank transaction "
-            "number starting with FT. Do not enter the Telebirr transaction number "
-            "starting with DL.\n\n"
-            "Enter the transaction reference (4–100 characters):"
+            "For CBE Bank Transfer deposits, submit only your official CBE receipt "
+            "link. Do not enter a transaction number or paste receipt text.\n\n"
+            "Paste the CBE receipt link (HTTPS) below:"
+        ),
+        "wallet_deposit_invalid_cbe_receipt_link": (
+            "⚠️ Please submit only the official HTTPS CBE receipt link for a "
+            "CBE Bank Transfer deposit."
         ),
         "wallet_deposit_submitted": "✅ <b>Deposit submitted</b>\nAmount: <b>{amount} {currency}</b>\nStatus: <b>{status}</b>\nYour wallet balance updates only after verification.",
         "wallet_deposit_invalid_amount": "⚠️ Enter a positive amount with no more than 2 decimal places.",
@@ -528,9 +531,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_deposit_amount_prompt": "ማስገባት የሚፈልጉትን የብር መጠን ያስገቡ:",
         "wallet_deposit_reference_prompt": "የግብይቱን ማጣቀሻ ቁጥር ያስገቡ (4–100 ቁምፊዎች):",
         "wallet_deposit_bank_transfer_reference_prompt": (
-            "ከTelebirr ወደ CBE Bank ከከፈሉ፣ በFT የሚጀምረውን የCBE Bank "
-            "የግብይት ቁጥር ያስገቡ። በDL የሚጀምረውን የTelebirr ቁጥር አያስገቡ።\n\n"
-            "የግብይቱን ማጣቀሻ ቁጥር ያስገቡ (4–100 ቁምፊዎች):"
+            "ለCBE Bank Transfer ገንዘብ ማስገቢያ፣ የCBE ኦፊሴላዊ የደረሰኝ "
+            "ሊንክን ብቻ ይላኩ። የግብይት ቁጥር ወይም የደረሰኝ ጽሑፍ "
+            "አይላኩ።\n\n"
+            "የCBE ደረሰኝ ሊንኩን (HTTPS) ከታች ይለጥፉ:"
+        ),
+        "wallet_deposit_invalid_cbe_receipt_link": (
+            "⚠️ ለCBE Bank Transfer ገንዘብ ማስገቢያ የCBE ኦፊሴላዊ HTTPS "
+            "የደረሰኝ ሊንክን ብቻ ይላኩ።"
         ),
         "wallet_deposit_submitted": "✅ <b>የገንዘብ ማስገቢያ ጥያቄ ተልኳል</b>\nመጠን: <b>{amount} {currency}</b>\nሁኔታ: <b>{status}</b>\nገንዘቡ ከተረጋገጠ በኋላ ብቻ ቀሪ ሂሳብዎ ይጨምራል።",
         "wallet_deposit_invalid_amount": "⚠️ ከዜሮ በላይ የሆነ ትክክለኛ መጠን ያስገቡ። ከ2 የአስርዮሽ ቦታዎች በላይ አይጠቀሙ።",

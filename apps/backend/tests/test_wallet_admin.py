@@ -113,7 +113,7 @@ async def test_wallet_summary_separates_liability_from_verified_receipts(
         ),
         BankTransaction(
             device_id=device.id,
-            receiving_account_id=account_b.id,
+            receiving_account_id=None,
             method=PaymentMethod.BANK_TRANSFER,
             reference="WALLET-ACCOUNT-B",
             amount=Decimal("40000.00"),

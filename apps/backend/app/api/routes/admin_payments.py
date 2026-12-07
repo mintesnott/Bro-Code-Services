@@ -133,8 +133,12 @@ async def list_wallet_deposits(
 ):
     """List wallet funding claims for admins with payment-review permission."""
     stmt = (
-        select(WalletDeposit, Customer)
+        select(WalletDeposit, Customer, ReceivingAccount.label)
         .join(Customer, Customer.id == WalletDeposit.customer_id)
+        .outerjoin(
+            ReceivingAccount,
+            ReceivingAccount.id == WalletDeposit.receiving_account_id,
+        )
         .order_by(WalletDeposit.created_at.desc())
     )
     if status is not None:
@@ -147,11 +151,14 @@ async def list_wallet_deposits(
             customer_id=customer.id,
             customer_full_name=customer.full_name,
             customer_telegram_id=customer.telegram_id,
+            customer_telegram_username=customer.telegram_username,
+            customer_phone=customer.phone,
+            receiving_account_label=account_label,
             admin_note=deposit.admin_note,
             reviewed_by=deposit.reviewed_by,
             reviewed_at=deposit.reviewed_at,
         )
-        for deposit, customer in rows
+        for deposit, customer, account_label in rows
     ]
 
 
@@ -184,10 +191,14 @@ async def get_wallet_summary(db: DbSession, admin: CurrentAdmin):
         .where(*verified_wallet_receipts)
     )
 
+    effective_receiving_account_id = func.coalesce(
+        BankTransaction.receiving_account_id,
+        WalletDeposit.receiving_account_id,
+    )
     account_rows = (
         await db.execute(
             select(
-                BankTransaction.receiving_account_id,
+                effective_receiving_account_id,
                 ReceivingAccount.label,
                 func.coalesce(func.sum(BankTransaction.amount), 0),
                 func.count(BankTransaction.id),
@@ -198,10 +209,10 @@ async def get_wallet_summary(db: DbSession, admin: CurrentAdmin):
             )
             .outerjoin(
                 ReceivingAccount,
-                ReceivingAccount.id == BankTransaction.receiving_account_id,
+                ReceivingAccount.id == effective_receiving_account_id,
             )
             .where(*verified_wallet_receipts)
-            .group_by(BankTransaction.receiving_account_id, ReceivingAccount.label)
+            .group_by(effective_receiving_account_id, ReceivingAccount.label)
             .order_by(ReceivingAccount.label)
         )
     ).all()
@@ -307,6 +318,17 @@ async def approve_wallet_deposit_route(
         customer_id=customer.id,
         customer_full_name=customer.full_name,
         customer_telegram_id=customer.telegram_id,
+        customer_telegram_username=customer.telegram_username,
+        customer_phone=customer.phone,
+        receiving_account_label=(
+            await db.scalar(
+                select(ReceivingAccount.label).where(
+                    ReceivingAccount.id == deposit.receiving_account_id
+                )
+            )
+            if deposit.receiving_account_id
+            else None
+        ),
         admin_note=deposit.admin_note,
         reviewed_by=deposit.reviewed_by,
         reviewed_at=deposit.reviewed_at,
@@ -330,6 +352,17 @@ async def reject_wallet_deposit_route(
         customer_id=customer.id,
         customer_full_name=customer.full_name,
         customer_telegram_id=customer.telegram_id,
+        customer_telegram_username=customer.telegram_username,
+        customer_phone=customer.phone,
+        receiving_account_label=(
+            await db.scalar(
+                select(ReceivingAccount.label).where(
+                    ReceivingAccount.id == deposit.receiving_account_id
+                )
+            )
+            if deposit.receiving_account_id
+            else None
+        ),
         admin_note=deposit.admin_note,
         reviewed_by=deposit.reviewed_by,
         reviewed_at=deposit.reviewed_at,

@@ -34,17 +34,18 @@ def test_methods_are_defined_for_every_language():
         assert set(METHODS[lang]) == {"telebirr", "cbe_birr", "bank_transfer", "wallet"}
 
 
-def test_wallet_deposit_reference_prompts_distinguish_transfer_routes():
+def test_wallet_deposit_prompts_require_the_correct_evidence_type():
     for lang in LANGS:
         bank_transfer_prompt = t(
             lang, "wallet_deposit_bank_transfer_reference_prompt"
         )
         telebirr_prompt = t(lang, "wallet_deposit_reference_prompt")
+        invalid_cbe_link = t(lang, "wallet_deposit_invalid_cbe_receipt_link")
 
-        assert "FT" in bank_transfer_prompt
-        assert "DL" in bank_transfer_prompt
-        assert "FT" not in telebirr_prompt
-        assert "DL" not in telebirr_prompt
+        assert "HTTPS" in bank_transfer_prompt
+        assert "receipt" in bank_transfer_prompt.lower() or "ደረሰኝ" in bank_transfer_prompt
+        assert "HTTPS" in invalid_cbe_link
+        assert "4–100" in telebirr_prompt
 
 
 def test_every_status_has_a_label_in_both_languages():

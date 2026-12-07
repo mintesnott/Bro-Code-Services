@@ -1170,18 +1170,36 @@ async def wallet_deposit_get_reference(
 ) -> None:
     lang = await _lang(store, message.from_user.id)
     reference = (message.text or "").strip()
-    if not 4 <= len(reference) <= 100:
+    data = await state.get_data()
+    method = str(data["method"])
+    is_receipt_url = reference.startswith("https://")
+
+    if method == "bank_transfer":
+        if not is_receipt_url or len(reference) > 500:
+            await message.answer(t(lang, "wallet_deposit_invalid_cbe_receipt_link"))
+            return
+    elif method == "telebirr":
+        if (
+            is_receipt_url
+            or reference.startswith("http://")
+            or not 4 <= len(reference) <= 100
+        ):
+            await message.answer(t(lang, "wallet_deposit_invalid_reference"))
+            return
+    else:
         await message.answer(t(lang, "wallet_deposit_invalid_reference"))
         return
 
-    data = await state.get_data()
     payload = {
         "telegram_id": message.from_user.id,
         "amount": data["amount"],
         "method": data["method"],
-        "reference": reference,
         "receiving_account_id": data["receiving_account_id"],
     }
+    if is_receipt_url:
+        payload["proof_url"] = reference
+    else:
+        payload["reference"] = reference
     try:
         deposit = await backend.create_wallet_deposit(payload)
     except BackendError as exc:

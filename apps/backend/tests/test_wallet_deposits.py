@@ -9,16 +9,23 @@ from app.models import (
     BankTransactionStatus,
     Customer,
     Device,
+    PaymentEvidence,
+    PaymentEvidenceStatus,
     PaymentMethod,
+    PaymentProvider,
+    PaymentTransactionIdentity,
+    ReceivingAccount,
     WalletAccount,
     WalletDepositNotificationOutbox,
     WalletDepositStatus,
     WalletTransaction,
 )
+from app.services.cbe_receipts import CBEReceipt
 from app.services.orders import now_utc
 from app.services.wallet_deposits import (
     create_wallet_deposit,
     match_wallet_deposit,
+    reconcile_cbe_wallet_deposit,
 )
 
 
@@ -197,3 +204,140 @@ async def test_cbe_birr_is_rejected_for_wallet_deposits(db):
 
     assert exc_info.value.status_code == 400
     assert "Telebirr and CBE Bank Transfer only" in exc_info.value.detail
+
+async def make_cbe_receiving_account(db):
+    account = ReceivingAccount(
+        method=PaymentMethod.BANK_TRANSFER,
+        label="Test CBE receiving account",
+        account_name="Test Owner",
+        account_number="19029",
+        instructions="Test only",
+        is_active=True,
+    )
+    db.add(account)
+    await db.flush()
+    return account
+
+
+def make_cbe_receipt(*, amount=Decimal("75.00"), transaction_id="FT12345678"):
+    return CBEReceipt(
+        receipt_id="v2-AbCdEf123456",
+        transaction_id=transaction_id,
+        status="COMPLETED",
+        amount_credited=amount,
+        currency="ETB",
+        debit_account="1**7537",
+        credit_account="1**9029",
+        debit_account_holder="Payer Name",
+        credit_account_holder="Test Owner",
+        occurred_at=now_utc(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_cbe_receipt_alone_verifies_and_credits_wallet(db):
+    customer = await make_customer(db, telegram_id=987654321)
+    account = await make_cbe_receiving_account(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        method=PaymentMethod.BANK_TRANSFER,
+        receiving_account_id=account.id,
+        proof_url="https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+
+    await reconcile_cbe_wallet_deposit(
+        db,
+        deposit.id,
+        make_cbe_receipt(),
+        "https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+    await db.commit()
+    await db.refresh(deposit)
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    entries = (
+        await db.scalars(
+            select(WalletTransaction).where(
+                WalletTransaction.source_type == "wallet_deposit",
+                WalletTransaction.source_id == deposit.id,
+            )
+        )
+    ).all()
+    identity = await db.scalar(
+        select(PaymentTransactionIdentity).where(
+            PaymentTransactionIdentity.provider == PaymentProvider.CBE_BANK,
+            PaymentTransactionIdentity.normalized_reference == "FT12345678",
+        )
+    )
+    evidence = await db.scalar(
+        select(PaymentEvidence).where(
+            PaymentEvidence.wallet_deposit_id == deposit.id
+        )
+    )
+
+    assert deposit.status == WalletDepositStatus.VERIFIED
+    assert deposit.verification_method.value == "auto"
+    assert wallet.balance == Decimal("75.00")
+    assert len(entries) == 1
+    assert identity.wallet_deposit_id == deposit.id
+    assert evidence.verification_status == PaymentEvidenceStatus.VERIFIED
+    assert evidence.normalized_reference == "FT12345678"
+
+
+@pytest.mark.asyncio
+async def test_cbe_receipt_for_transaction_allocated_to_another_deposit_requires_review(db):
+    customer = await make_customer(db)
+    account = await make_cbe_receiving_account(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        method=PaymentMethod.BANK_TRANSFER,
+        receiving_account_id=account.id,
+    )
+    other_deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("75.00"),
+        method=PaymentMethod.BANK_TRANSFER,
+        receiving_account_id=account.id,
+    )
+    identity = PaymentTransactionIdentity(
+        provider=PaymentProvider.CBE_BANK,
+        normalized_reference="FT12345678",
+        amount=Decimal("75.00"),
+        currency="ETB",
+        recipient_account=account.account_number,
+        occurred_at=now_utc(),
+        wallet_deposit_id=other_deposit.id,
+    )
+    db.add(identity)
+    await db.flush()
+
+    await reconcile_cbe_wallet_deposit(
+        db,
+        deposit.id,
+        make_cbe_receipt(),
+        "https://mbreciept.cbe.com.et/v2-AbCdEf123456",
+    )
+    await db.commit()
+    await db.refresh(deposit)
+
+    wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == customer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    assert deposit.status == WalletDepositStatus.NEEDS_REVIEW
+    assert "already allocated to another wallet deposit" in deposit.review_reason
+    assert identity.wallet_deposit_id == other_deposit.id
+    assert wallet is None
+

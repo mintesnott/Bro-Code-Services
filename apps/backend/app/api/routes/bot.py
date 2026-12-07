@@ -106,6 +106,7 @@ from app.services.cbe_receipts import (
     CBEReceipt,
     CBEReceiptInvalid,
     CBEReceiptUnavailable,
+    extract_cbe_receipt_id,
     extract_cbe_receipt_id_from_text,
     fetch_cbe_receipt,
 )
@@ -131,7 +132,11 @@ from app.services.rewards import (
 )
 from app.services.sms_parser import account_tail, extract_reference
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
-from app.services.wallet_deposits import create_wallet_deposit, match_wallet_deposit
+from app.services.wallet_deposits import (
+    create_wallet_deposit,
+    match_wallet_deposit,
+    reconcile_cbe_wallet_deposit,
+)
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
@@ -318,11 +323,46 @@ async def my_wallet(telegram_id: int, db: DbSession):
 )
 async def create_my_wallet_deposit(payload: WalletDepositCreateIn, db: DbSession):
     customer = await _customer(db, payload.telegram_id)
+    method = PaymentMethod(payload.method)
+    receipt = None
+    receipt_input = None
+
+    if method == PaymentMethod.BANK_TRANSFER:
+        receipt_input = (payload.proof_url or "").strip()
+        if not receipt_input.startswith("https://"):
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "invalid_cbe_receipt",
+                    "message": "A valid HTTPS CBE receipt link is required for CBE Bank Transfer deposits.",
+                },
+            )
+
+        try:
+            receipt_id = extract_cbe_receipt_id(receipt_input)
+            receipt = await fetch_cbe_receipt(receipt_id)
+        except CBEReceiptUnavailable:
+            raise HTTPException(
+                503,
+                detail={
+                    "code": "cbe_receipt_unavailable",
+                    "message": "CBE receipt verification is temporarily unavailable. Please try again.",
+                },
+            ) from None
+        except CBEReceiptInvalid:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "invalid_cbe_receipt",
+                    "message": "CBE could not validate this receipt link.",
+                },
+            ) from None
+
     deposit = await create_wallet_deposit(
         db,
         customer_id=customer.id,
         amount=payload.amount,
-        method=PaymentMethod(payload.method),
+        method=method,
         receiving_account_id=payload.receiving_account_id,
         claimed_reference=payload.reference,
         payer_name=payload.payer_name,
@@ -330,7 +370,17 @@ async def create_my_wallet_deposit(payload: WalletDepositCreateIn, db: DbSession
         payer_account=payload.payer_account,
         proof_url=payload.proof_url,
     )
-    await match_wallet_deposit(db, deposit.id)
+
+    if receipt is not None:
+        await reconcile_cbe_wallet_deposit(
+            db,
+            deposit.id,
+            receipt,
+            receipt_input,
+        )
+    else:
+        await match_wallet_deposit(db, deposit.id)
+
     await db.commit()
     await db.refresh(deposit)
     return deposit

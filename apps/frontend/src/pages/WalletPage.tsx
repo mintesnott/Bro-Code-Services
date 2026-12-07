@@ -12,6 +12,9 @@ interface Deposit {
   customer_id: string
   customer_full_name: string
   customer_telegram_id: number | null
+  customer_telegram_username: string | null
+  customer_phone: string | null
+  receiving_account_label: string | null
   amount: string
   currency: string
   method: PaymentMethod
@@ -599,7 +602,13 @@ export default function WalletPage() {
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">
-                      {deposit.customer_telegram_id ? `Telegram ID: ${deposit.customer_telegram_id} · ` : ''}
+                      {deposit.customer_telegram_username
+                        ? `@${deposit.customer_telegram_username} · `
+                        : ''}
+                      {deposit.customer_telegram_id
+                        ? `Telegram ID: ${deposit.customer_telegram_id} · `
+                        : ''}
+                      {deposit.customer_phone ? `${deposit.customer_phone} · ` : ''}
                       {dateTime(deposit.created_at)}
                     </p>
                   </div>
@@ -611,10 +620,8 @@ export default function WalletPage() {
 
                 <dl className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
                   {([
-                    ['Payer name', deposit.payer_name],
-                    ['Payer phone', deposit.payer_phone],
                     ['Claimed reference', deposit.claimed_reference],
-                    ['Receiving account ID', deposit.receiving_account_id],
+                    ['Receiving account', deposit.receiving_account_label ?? 'Unassigned'],
                     ['Verification method', deposit.verification_method ? label(deposit.verification_method) : null],
                     ['Verified at', dateTime(deposit.verified_at)],
                     ['Review reason', deposit.review_reason],

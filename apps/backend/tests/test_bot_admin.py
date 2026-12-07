@@ -4,9 +4,11 @@ from decimal import Decimal
 import pytest_asyncio
 from sqlalchemy import select
 
-from app.models import Order, OrderAssignment
+from app.models import Customer, Order, OrderAssignment
 from app.models.rewards import (
     CampaignType,
+    Referral,
+    ReferralStatus,
     RewardCampaign,
     RewardClaim,
     RewardClaimStatus,
@@ -261,6 +263,45 @@ async def test_telegram_admin_completion_triggers_milestone_reward(
     second = await _paid_order(client, bot_h, device_h, catalog, "MILESTONEBOT002")
 
     now = datetime.now(UTC)
+
+    referred_customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    assert referred_customer is not None
+
+    referrer = Customer(full_name="Bot admin referral test referrer")
+    db.add(referrer)
+    await db.flush()
+
+    referral_campaign = RewardCampaign(
+        name="Telegram admin route referral test",
+        campaign_type=CampaignType.REFERRAL,
+        reward_type="STORE_CREDIT",
+        reward_value=Decimal("10.00"),
+        reward_cost=Decimal("5.00"),
+        currency="ETB",
+        referrals_required=1,
+        minimum_qualifying_order_amount=Decimal("5.00"),
+        max_winners=1,
+        budget_limit=Decimal("5.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=1),
+        is_active=True,
+    )
+    referral_campaign.eligible_products = [catalog.p5]
+    db.add(referral_campaign)
+    await db.flush()
+
+    referral = Referral(
+        campaign_id=referral_campaign.id,
+        referrer_customer_id=referrer.id,
+        referred_customer_id=referred_customer.id,
+        status=ReferralStatus.PENDING,
+    )
+    db.add(referral)
+
     campaign = RewardCampaign(
         name="Telegram admin route milestone test",
         campaign_type=CampaignType.MILESTONE,
@@ -339,3 +380,41 @@ async def test_telegram_admin_completion_triggers_milestone_reward(
         ).all()
     )
     assert len(transactions) == 1
+
+    await db.refresh(referral)
+    assert referral.status == ReferralStatus.REWARDED
+
+    first_order = await db.scalar(
+        select(Order).where(Order.order_number == first)
+    )
+    assert first_order is not None
+    assert referral.qualifying_order_id == first_order.id
+
+    referral_claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == referral_campaign.id,
+            RewardClaim.customer_id == referrer.id,
+        )
+    )
+    assert referral_claim is not None
+    assert referral_claim.status == RewardClaimStatus.FULFILLED
+
+    referrer_wallet = await db.scalar(
+        select(WalletAccount).where(
+            WalletAccount.customer_id == referrer.id,
+            WalletAccount.currency == "ETB",
+        )
+    )
+    assert referrer_wallet is not None
+    assert referrer_wallet.balance == Decimal("10.00")
+
+    referral_transactions = list(
+        (
+            await db.scalars(
+                select(WalletTransaction).where(
+                    WalletTransaction.source_id == referral_claim.id
+                )
+            )
+        ).all()
+    )
+    assert len(referral_transactions) == 1

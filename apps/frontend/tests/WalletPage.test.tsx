@@ -80,6 +80,18 @@ function mockWalletApi() {
     if (path.startsWith('/admin/wallet-deposits')) {
       return [pendingDeposit] as never
     }
+    if (path === '/admin/wallet-summary') {
+      return {
+        total_customer_liability: '0.00',
+        customers_with_positive_balance: 0,
+        total_verified_incoming_funds: '0.00',
+        total_wallet_customers: 0,
+        receiving_accounts: [],
+      } as never
+    }
+    if (path.startsWith('/admin/wallet-customers')) {
+      return { items: [], total: 0, limit: 50, offset: 0 } as never
+    }
     if (path.includes('status=unmatched')) {
       return [mismatchedTransaction] as never
     }
@@ -109,6 +121,7 @@ describe('WalletPage bank evidence review', () => {
 
     renderWalletPage()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Deposit Requests' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Approve deposit' }))
 
     const select = await screen.findByLabelText('Bank transaction evidence')
@@ -134,6 +147,7 @@ describe('WalletPage bank evidence review', () => {
 
     renderWalletPage()
 
+    fireEvent.click(screen.getByRole('button', { name: 'Deposit Requests' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Approve deposit' }))
 
     const select = await screen.findByLabelText('Bank transaction evidence')

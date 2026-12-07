@@ -2,9 +2,41 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/useAuth'
 
-type Tab = 'campaigns' | 'claims'
-type CampaignType = 'referral' | 'discount'
+type Tab = 'campaigns' | 'claims' | 'deliveries'
+type CampaignType = 'referral' | 'discount' | 'personal_gift' | 'milestone'
 type RewardType = 'percentage' | 'fixed_amount' | 'store_credit' | 'free_addon' | 'physical_gift'
+
+interface Customer {
+  id: string
+  telegram_id: number | null
+  full_name: string
+  telegram_username: string | null
+  phone: string | null
+  is_blocked: boolean
+}
+
+interface DeliveryInputField {
+  key: string
+  label: string
+  required: boolean
+  type: string
+}
+
+interface Delivery {
+  id: string
+  claim_id: string
+  product_id: string
+  product_name_snapshot: string
+  product_details_snapshot: Record<string, unknown>
+  product_input_fields_snapshot: DeliveryInputField[]
+  quantity: number
+  customer_snapshot: Record<string, unknown>
+  status: string
+  delivery_reference: string | null
+  delivery_notes: string | null
+  delivery_details: Record<string, string>
+  created_at: string
+}
 
 interface Product {
   id: string
@@ -21,6 +53,8 @@ interface Campaign {
   reward_value: string
   reward_cost: string
   currency: string
+  reward_product_id: string | null
+  reward_quantity: number
   max_discount_amount: string | null
   minimum_purchase_amount: string | null
   minimum_paid_orders: number
@@ -41,6 +75,13 @@ interface Claim {
   id: string
   campaign_id: string
   customer_id: string
+  campaign_name: string
+  campaign_type: CampaignType
+  reward_type: RewardType
+  customer_full_name: string | null
+  customer_telegram_id: number | null
+  customer_telegram_username: string | null
+  customer_phone: string | null
   status: string
   reserved_cost: string
   actual_cost: string
@@ -53,7 +94,7 @@ const inputClass =
   'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
 const labelClass = 'block text-xs font-semibold text-slate-600'
 
-const campaignTypes: CampaignType[] = ['referral', 'discount']
+const campaignTypes: CampaignType[] = ['referral', 'discount', 'personal_gift', 'milestone']
 
 const rewardTypes: RewardType[] = [
   'percentage', 'fixed_amount', 'store_credit', 'free_addon',
@@ -68,6 +109,8 @@ const emptyCampaign = {
   reward_value: '10',
   reward_cost: '10',
   currency: 'ETB',
+  reward_product_id: '',
+  reward_quantity: '1',
   max_discount_amount: '',
   minimum_purchase_amount: '',
   minimum_paid_orders: '0',
@@ -88,34 +131,27 @@ function label(value: string) {
 function claimStatusMessage(claim: Claim): string {
   switch (claim.status) {
     case 'reserved':
-      return 'Reserved. Waiting for admin approval.'
-    case 'approved':
-      return 'Approved. Waiting for the reward to be fulfilled.'
+      return 'Reserved while the campaign reward is being processed.'
+    case 'late_reserved':
+      return 'Reserved after the normal claim window.'
+    case 'awarded':
+      return claim.reward_type === 'store_credit'
+        ? 'Awarded. Store credit is posted to the customer wallet.'
+        : 'Awarded. A delivery task is available in Deliveries.'
     case 'fulfilled':
       return 'Fulfilled. The reward has been delivered.'
     case 'redeemed':
       return 'Redeemed. This reward has already been used.'
+    case 'late_redeemed':
+      return 'Late redemption recorded.'
     case 'rejected':
-      return claim.rejection_reason
-        ? `Rejected: ${claim.rejection_reason}`
-        : 'Rejected. The claim remains in history; an eligible replacement may be issued.'
+      return claim.rejection_reason ? `Rejected: ${claim.rejection_reason}` : 'Rejected.'
     case 'cancelled':
       return 'Cancelled. No further action is available.'
     case 'expired':
       return 'Expired. No further action is available.'
     default:
       return 'No further action is available for this claim.'
-  }
-}
-
-function claimActionSuccessMessage(action: 'approve' | 'fulfill' | 'reject') {
-  switch (action) {
-    case 'approve':
-      return 'Claim approved. It is now waiting for fulfillment.'
-    case 'fulfill':
-      return 'Claim fulfilled. The reward has been marked as delivered.'
-    case 'reject':
-      return 'Claim rejected. Its history is retained; an eligible replacement may be issued later.'
   }
 }
 
@@ -177,6 +213,18 @@ export default function RewardsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [claims, setClaims] = useState<Claim[]>([])
+  const [deliveries, setDeliveries] = useState<Delivery[]>([])
+  const [deliveryStatus, setDeliveryStatus] = useState('pending')
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [selectedGiftCampaign, setSelectedGiftCampaign] = useState<Campaign | null>(null)
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
+  const [assignmentSaving, setAssignmentSaving] = useState(false)
+  const [selectedDelivery, setSelectedDelivery] = useState<Delivery | null>(null)
+  const [deliveryReference, setDeliveryReference] = useState('')
+  const [deliveryNotes, setDeliveryNotes] = useState('')
+  const [deliveryDetails, setDeliveryDetails] = useState<Record<string, string>>({})
+  const [deliverySaving, setDeliverySaving] = useState(false)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -205,18 +253,22 @@ export default function RewardsPage() {
         ])
         setCampaigns(campaignResult)
         setProducts(productResult)
-      } else {
+      } else if (tab === 'claims') {
         const params = new URLSearchParams({ limit: '100' })
         if (claimStatus !== 'all') params.set('status', claimStatus)
         const result = await apiRequest<Claim[]>(`/admin/reward-claims?${params}`, {}, token)
         setClaims(result)
+      } else {
+        const params = new URLSearchParams({ limit: '100', status: deliveryStatus })
+        const result = await apiRequest<Delivery[]>(`/admin/reward-claims/deliveries?${params}`, {}, token)
+        setDeliveries(result)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load rewards data.')
     } finally {
       setLoading(false)
     }
-  }, [token, tab, claimStatus])
+  }, [token, tab, claimStatus, deliveryStatus])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -225,6 +277,31 @@ export default function RewardsPage() {
 
     return () => window.clearTimeout(timer)
   }, [loadData, reload])
+
+  useEffect(() => {
+    if (!selectedGiftCampaign || !token) return
+
+    const term = customerSearch.trim()
+    if (term.length < 2) return
+
+    let active = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ search: term, limit: '30' })
+        const result = await apiRequest<Customer[]>(`/admin/customers?${params}`, {}, token)
+        if (active) setCustomers(result)
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Unable to search customers.')
+        }
+      }
+    }, 250)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [token, selectedGiftCampaign, customerSearch])
 
   const stats = useMemo(() => ({
     activeCampaigns: campaigns.filter((item) => item.is_active).length,
@@ -252,6 +329,8 @@ export default function RewardsPage() {
       reward_value: item.reward_value,
       reward_cost: item.reward_cost,
       currency: item.currency,
+      reward_product_id: item.reward_product_id ?? '',
+      reward_quantity: String(item.reward_quantity ?? 1),
       max_discount_amount: item.max_discount_amount ?? '',
       minimum_purchase_amount: item.minimum_purchase_amount ?? '',
       minimum_paid_orders: String(item.minimum_paid_orders),
@@ -279,7 +358,9 @@ export default function RewardsPage() {
       currency: form.currency.toUpperCase(),
       minimum_paid_orders: Number(form.minimum_paid_orders),
       referrals_required: Number(form.referrals_required),
-      eligible_product_ids: form.campaign_type === 'referral' ? form.eligible_product_ids : [],
+      eligible_product_ids: ['referral', 'discount'].includes(form.campaign_type) ? form.eligible_product_ids : [],
+      reward_product_id: ['free_addon', 'physical_gift'].includes(form.reward_type) ? form.reward_product_id || null : null,
+      reward_quantity: Number(form.reward_quantity),
       max_claims: form.max_claims ? Number(form.max_claims) : null,
       max_winners: form.max_winners ? Number(form.max_winners) : null,
       budget_limit: form.budget_limit,
@@ -332,32 +413,107 @@ export default function RewardsPage() {
     }
   }
 
-  async function claimAction(item: Claim, action: 'approve' | 'fulfill' | 'reject') {
-    if (!token) return
-    let body: string | undefined
-    if (action === 'reject') {
-      const reason = window.prompt('Reason for rejecting this claim:')
-      if (!reason?.trim()) return
-      body = JSON.stringify({ reason: reason.trim() })
-    }
-    if (!window.confirm(`${label(action)} this reward claim?`)) return
+  function openGiftAssignment(item: Campaign) {
+    setSelectedGiftCampaign(item)
+    setCustomerSearch('')
+    setCustomers([])
+    setSelectedCustomer(null)
+    setError('')
+    setSuccess('')
+  }
 
+  async function assignPersonalGift() {
+    if (!token || !selectedGiftCampaign || !selectedCustomer || assignmentSaving) return
+
+    setAssignmentSaving(true)
+    setError('')
+    setSuccess('')
     try {
       await apiRequest(
-        `/admin/reward-claims/${item.id}/${action}`,
-        { method: 'POST', ...(body ? { body } : {}) },
+        `/admin/reward-claims/personal-gifts/${selectedGiftCampaign.id}/assign`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ customer_id: selectedCustomer.id }),
+        },
         token,
       )
-      setSuccess(claimActionSuccessMessage(action))
+      setSuccess(
+        selectedGiftCampaign.reward_type === 'store_credit'
+          ? 'Personal store credit assigned and posted to the customer wallet.'
+          : 'Personal gift assigned. A delivery task has been created.',
+      )
+      setSelectedGiftCampaign(null)
+      setSelectedCustomer(null)
+      setCustomerSearch('')
+      setCustomers([])
       refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Unable to ${action} claim.`)
+      setError(err instanceof Error ? err.message : 'Unable to assign personal gift.')
+    } finally {
+      setAssignmentSaving(false)
+    }
+  }
+
+  function openDelivery(item: Delivery) {
+    setSelectedDelivery(item)
+    setDeliveryReference('')
+    setDeliveryNotes('')
+    setDeliveryDetails({})
+    setError('')
+    setSuccess('')
+  }
+
+  async function confirmDelivery(event: React.FormEvent) {
+    event.preventDefault()
+    if (!token || !selectedDelivery || deliverySaving) return
+
+    const hasReferenceOrNotes = Boolean(deliveryReference.trim() || deliveryNotes.trim())
+    if (!hasReferenceOrNotes) {
+      setError('Enter a delivery reference or delivery note before confirming.')
+      return
+    }
+
+    const missingField = selectedDelivery.product_input_fields_snapshot.find(
+      (field) => field.required !== false && !deliveryDetails[field.key]?.trim(),
+    )
+    if (missingField) {
+      setError(`${missingField.label || missingField.key} is required.`)
+      return
+    }
+
+    setDeliverySaving(true)
+    setError('')
+    setSuccess('')
+    try {
+      await apiRequest(
+        `/admin/reward-claims/${selectedDelivery.claim_id}/confirm-delivery`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            delivery_reference: deliveryReference.trim() || null,
+            delivery_notes: deliveryNotes.trim() || null,
+            delivery_details: deliveryDetails,
+          }),
+        },
+        token,
+      )
+      setSuccess('Reward delivery confirmed.')
+      setSelectedDelivery(null)
+      setDeliveryReference('')
+      setDeliveryNotes('')
+      setDeliveryDetails({})
+      refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to confirm reward delivery.')
+    } finally {
+      setDeliverySaving(false)
     }
   }
 
   const tabs: { id: Tab; title: string }[] = [
     { id: 'campaigns', title: 'Campaigns' },
     { id: 'claims', title: 'Reward claims' },
+    { id: 'deliveries', title: 'Deliveries' },
   ]
 
   return (
@@ -418,6 +574,46 @@ export default function RewardsPage() {
               </div>
             ))}
           </div>
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="mb-4">
+              <h3 className="font-bold text-brand-dark">Personal gifts</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Assign an active personal gift campaign directly to a customer.
+              </p>
+            </div>
+            {campaigns.filter((item) => item.campaign_type === 'personal_gift' && item.is_active).length === 0 ? (
+              <p className="text-sm text-slate-500">
+                No active personal gift campaigns. Create and activate one to assign gifts.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {campaigns
+                  .filter((item) => item.campaign_type === 'personal_gift' && item.is_active)
+                  .map((item) => (
+                    <div key={item.id} className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">
+                      <div>
+                        <p className="font-semibold text-brand-dark">{item.name}</p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {label(item.reward_type)}
+                          {['free_addon', 'physical_gift'].includes(item.reward_type)
+                            ? ` · ${products.find((product) => product.id === item.reward_product_id)?.name ?? 'Product'} × ${item.reward_quantity}`
+                            : ` · ${money(item.reward_value, item.currency)}`}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Assignment cost: {money(item.reward_cost, item.currency)}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => openGiftAssignment(item)}
+                        className="shrink-0 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
+                      >
+                        Assign to customer
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading campaigns...</div> :
               campaigns.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No campaigns created yet.</div> :
@@ -475,44 +671,69 @@ export default function RewardsPage() {
       {tab === 'claims' && (
         <>
           <div className="flex flex-col gap-3 sm:flex-row">
-            <select value={claimStatus} onChange={(event) => setClaimStatus(event.target.value)} className={`${inputClass} mt-0 sm:max-w-xs`}>
+            <select
+              value={claimStatus}
+              onChange={(event) => setClaimStatus(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
               <option value="all">All statuses</option>
-              {['reserved', 'approved', 'fulfilled', 'rejected', 'redeemed', 'cancelled', 'expired'].map((value) => <option key={value} value={value}>{label(value)}</option>)}
+              {[
+                'reserved', 'late_reserved', 'approved', 'awarded',
+                'redeemed', 'late_redeemed', 'fulfilled', 'rejected',
+                'cancelled', 'expired',
+              ].map((value) => (
+                <option key={value} value={value}>{label(value)}</option>
+              ))}
             </select>
-            <button onClick={refresh} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Refresh</button>
+            <button onClick={refresh} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Refresh
+            </button>
           </div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading reward claims...</div> :
               claims.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No reward claims found.</div> :
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[850px] text-left text-sm">
+                <table className="w-full min-w-[900px] text-left text-sm">
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                    <tr><th className="px-5 py-3">Claim</th><th className="px-5 py-3">Customer ID</th><th className="px-5 py-3">Campaign ID</th><th className="px-5 py-3">Reserved</th><th className="px-5 py-3">Status</th><th className="px-5 py-3 text-right">Actions</th></tr>
+                    <tr>
+                      <th className="px-5 py-3">Claim</th>
+                      <th className="px-5 py-3">Customer</th>
+                      <th className="px-5 py-3">Campaign</th>
+                      <th className="px-5 py-3">Reward cost</th>
+                      <th className="px-5 py-3">Status</th>
+                    </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {claims.map((item) => (
-                      <tr key={item.id}>
-                        <td className="px-5 py-4"><p className="font-semibold text-brand-dark">{item.id.slice(0, 8)}</p><p className="mt-1 text-xs text-slate-400">{dateTime(item.claimed_at)}</p></td>
-                        <td className="px-5 py-4 font-mono text-xs text-slate-500">{item.customer_id.slice(0, 12)}…</td>
-                        <td className="px-5 py-4 font-mono text-xs text-slate-500">{item.campaign_id.slice(0, 12)}…</td>
-                        <td className="px-5 py-4 text-slate-600">{money(item.reserved_cost)}</td>
+                      <tr key={item.id} className="hover:bg-slate-50">
                         <td className="px-5 py-4">
-                          <Badge active={item.status === 'approved' || item.status === 'fulfilled'}>
+                          <p className="font-semibold text-brand-dark">{item.id.slice(0, 8)}</p>
+                          <p className="mt-1 text-xs text-slate-400">{dateTime(item.claimed_at)}</p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <p className="font-semibold text-slate-700">{item.customer_full_name || 'Unknown customer'}</p>
+                          {item.customer_telegram_username && (
+                            <p className="mt-1 text-xs text-slate-500">@{item.customer_telegram_username}</p>
+                          )}
+                          <p className="mt-1 text-xs text-slate-400">
+                            {item.customer_phone || (item.customer_telegram_id ? `Telegram ID: ${item.customer_telegram_id}` : item.customer_id.slice(0, 12))}
+                          </p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <p className="font-semibold text-slate-700">{item.campaign_name}</p>
+                          <p className="mt-1 text-xs text-slate-500">{label(item.campaign_type)} · {label(item.reward_type)}</p>
+                        </td>
+                        <td className="px-5 py-4 text-slate-600">
+                          <p>{money(item.actual_cost || item.reserved_cost)}</p>
+                          <p className="mt-1 text-xs text-slate-400">Reserved {money(item.reserved_cost)}</p>
+                        </td>
+                        <td className="px-5 py-4">
+                          <Badge active={['awarded', 'fulfilled', 'redeemed', 'late_redeemed'].includes(item.status)}>
                             {label(item.status)}
                           </Badge>
                           <p className="mt-1 max-w-xs text-xs text-slate-500">
                             {claimStatusMessage(item)}
                           </p>
-                        </td>
-                        <td className="px-5 py-4">
-                          <div className="flex flex-wrap justify-end gap-2">
-                            {item.status === 'reserved' && <button onClick={() => void claimAction(item, 'approve')} className="rounded-md border border-green-200 px-2.5 py-1.5 text-xs font-semibold text-green-700">Approve</button>}
-                            {item.status === 'approved' && <button onClick={() => void claimAction(item, 'fulfill')} className="rounded-md border border-blue-200 px-2.5 py-1.5 text-xs font-semibold text-blue-700">Fulfill</button>}
-                            {['reserved', 'approved'].includes(item.status) && <button onClick={() => void claimAction(item, 'reject')} className="rounded-md border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600">Reject</button>}
-                            {!['reserved', 'approved'].includes(item.status) && (
-                              <span className="text-xs text-slate-400">No actions available</span>
-                            )}
-                          </div>
                         </td>
                       </tr>
                     ))}
@@ -522,6 +743,293 @@ export default function RewardsPage() {
             }
           </div>
         </>
+      )}
+
+      {tab === 'deliveries' && (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <select
+              value={deliveryStatus}
+              onChange={(event) => setDeliveryStatus(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
+              <option value="pending">Pending delivery</option>
+              <option value="delivered">Delivered</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <button
+              onClick={refresh}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Refresh
+            </button>
+          </div>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading delivery tasks...</div> :
+              deliveries.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No delivery tasks found.</div> :
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[850px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Reward</th>
+                      <th className="px-5 py-3">Customer</th>
+                      <th className="px-5 py-3">Quantity</th>
+                      <th className="px-5 py-3">Created</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {deliveries.map((item) => {
+                      const customer = item.customer_snapshot
+                      const customerName = String(customer.full_name ?? 'Unknown customer')
+                      const username = customer.telegram_username == null ? '' : String(customer.telegram_username)
+                      const phone = customer.phone == null ? '' : String(customer.phone)
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50">
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-brand-dark">{item.product_name_snapshot}</p>
+                            <p className="mt-1 text-xs text-slate-400">Claim {item.claim_id.slice(0, 8)}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{customerName}</p>
+                            {username.length > 0 && <p className="mt-1 text-xs text-slate-500">@{username}</p>}
+                            {phone.length > 0 && <p className="mt-1 text-xs text-slate-400">{phone}</p>}
+                          </td>
+                          <td className="px-5 py-4 text-slate-600">{item.quantity}</td>
+                          <td className="px-5 py-4 text-xs text-slate-500">{dateTime(item.created_at)}</td>
+                          <td className="px-5 py-4">
+                            <Badge active={item.status === 'delivered'}>{label(item.status)}</Badge>
+                          </td>
+                          <td className="px-5 py-4 text-right">
+                            {item.status === 'pending' ? (
+                              <button
+                                onClick={() => openDelivery(item)}
+                                className="rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                              >
+                                Complete delivery
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-400">
+                                {item.delivery_reference || item.delivery_notes || 'No further action'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+        </>
+      )}
+
+      {selectedGiftCampaign && (
+        <Modal
+          title="Assign personal gift"
+          onClose={() => {
+            setSelectedGiftCampaign(null)
+            setSelectedCustomer(null)
+            setCustomerSearch('')
+            setCustomers([])
+          }}
+        >
+          <div className="space-y-4">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-800">{selectedGiftCampaign.name}</p>
+              <p className="mt-1 text-sm text-slate-600">
+                {label(selectedGiftCampaign.reward_type)}
+                {selectedGiftCampaign.reward_product_id
+                  ? ` · ${products.find((item) => item.id === selectedGiftCampaign.reward_product_id)?.name || 'Reward product'}`
+                  : ` · ${money(selectedGiftCampaign.reward_value)}`}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Assignment cost: {money(selectedGiftCampaign.reward_cost)}
+              </p>
+            </div>
+
+            <div>
+              <label className={labelClass}>Find customer</label>
+              <input
+                type="search"
+                value={customerSearch}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setCustomerSearch(value)
+                  setSelectedCustomer(null)
+                  if (value.trim().length < 2) setCustomers([])
+                }}
+                placeholder="Search by name, username, phone or Telegram ID"
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Enter at least 2 characters to search customers.
+              </p>
+            </div>
+
+            {customerSearch.trim().length >= 2 && (
+              <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border border-slate-200 p-2">
+                {customers.length === 0 ? (
+                  <p className="p-3 text-center text-sm text-slate-500">
+                    No matching customers found.
+                  </p>
+                ) : customers.map((customer) => (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    disabled={customer.is_blocked}
+                    onClick={() => setSelectedCustomer(customer)}
+                    className={`w-full rounded-lg border p-3 text-left ${
+                      selectedCustomer?.id === customer.id
+                        ? 'border-brand bg-brand/5'
+                        : 'border-slate-200 hover:bg-slate-50'
+                    } disabled:cursor-not-allowed disabled:opacity-50`}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800">{customer.full_name}</span>
+                      {customer.is_blocked && (
+                        <span className="text-xs font-semibold text-red-600">Blocked</span>
+                      )}
+                    </span>
+                    <span className="mt-1 block text-xs text-slate-500">
+                      {customer.telegram_username ? `@${customer.telegram_username}` : 'No username'}
+                      {customer.telegram_id ? ` · Telegram ${customer.telegram_id}` : ''}
+                      {customer.phone ? ` · ${customer.phone}` : ''}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedCustomer && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+                <p className="font-semibold text-emerald-800">Selected customer</p>
+                <p className="mt-1 text-emerald-700">{selectedCustomer.full_name}</p>
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGiftCampaign(null)
+                  setSelectedCustomer(null)
+                  setCustomerSearch('')
+                  setCustomers([])
+                }}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedCustomer || assignmentSaving}
+                onClick={() => void assignPersonalGift()}
+                className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {assignmentSaving ? 'Assigning...' : 'Assign gift'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {selectedDelivery && (
+        <Modal
+          title="Confirm reward delivery"
+          onClose={() => {
+            setSelectedDelivery(null)
+            setDeliveryReference('')
+            setDeliveryNotes('')
+            setDeliveryDetails({})
+          }}
+        >
+          <form onSubmit={(event) => void confirmDelivery(event)} className="space-y-4">
+            <div className="rounded-lg bg-slate-50 p-3">
+              <p className="font-semibold text-slate-800">{selectedDelivery.product_name_snapshot}</p>
+              <p className="mt-1 text-sm text-slate-600">Quantity: {selectedDelivery.quantity}</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Customer: {String(selectedDelivery.customer_snapshot.full_name ?? 'Unknown customer')}
+              </p>
+            </div>
+
+            {selectedDelivery.product_input_fields_snapshot.map((field) => (
+              <div key={field.key}>
+                <label className={labelClass}>
+                  {field.label}{field.required !== false ? ' *' : ' (optional)'}
+                </label>
+                <input
+                  type={field.type === 'number' ? 'number' : 'text'}
+                  required={field.required !== false}
+                  value={deliveryDetails[field.key] ?? ''}
+                  onChange={(event) => setDeliveryDetails((current) => ({
+                    ...current,
+                    [field.key]: event.target.value,
+                  }))}
+                  className={inputClass}
+                />
+              </div>
+            ))}
+
+            <div>
+              <label className={labelClass}>Delivery reference</label>
+              <input
+                maxLength={255}
+                value={deliveryReference}
+                onChange={(event) => setDeliveryReference(event.target.value)}
+                placeholder="Tracking number or handover reference"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>Delivery notes</label>
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={deliveryNotes}
+                onChange={(event) => setDeliveryNotes(event.target.value)}
+                placeholder="Record how and when the reward was delivered"
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Provide a delivery reference or delivery notes to confirm completion.
+              </p>
+            </div>
+
+            {error && (
+              <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDelivery(null)
+                  setDeliveryReference('')
+                  setDeliveryNotes('')
+                  setDeliveryDetails({})
+                }}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deliverySaving || (!deliveryReference.trim() && !deliveryNotes.trim())}
+                className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {deliverySaving ? 'Saving...' : 'Confirm delivery'}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {campaignModal && (
@@ -536,6 +1044,9 @@ export default function RewardsPage() {
                   ...campaignForm,
                   campaign_type,
                   reward_type: campaign_type === 'discount' ? 'fixed_amount' : 'store_credit',
+                  minimum_paid_orders: campaign_type === 'milestone'
+                    ? String(Math.max(1, Number(campaignForm.minimum_paid_orders)))
+                    : campaignForm.minimum_paid_orders,
                 })
               }} className={inputClass}>{campaignTypes.map((item) => <option key={item} value={item}>{label(item)}</option>)}</select></div>
               <div><label className={labelClass}>Reward type *</label><select value={campaignForm.reward_type} onChange={(event) => setCampaignForm({ ...campaignForm, reward_type: event.target.value as RewardType })} className={inputClass}>{rewardTypes.filter((item) => campaignForm.campaign_type === 'discount' ? ['percentage', 'fixed_amount'].includes(item) : item !== 'percentage' && item !== 'fixed_amount').map((item) => <option key={item} value={item}>{label(item)}</option>)}</select></div>
@@ -545,10 +1056,69 @@ export default function RewardsPage() {
               <div><label className={labelClass}>Reward cost *</label><input required type="number" min="0.01" step="0.01" value={campaignForm.reward_cost} onChange={(event) => setCampaignForm({ ...campaignForm, reward_cost: event.target.value })} className={inputClass} /></div>
               <div><label className={labelClass}>Currency</label><input required minLength={3} maxLength={3} value={campaignForm.currency} onChange={(event) => setCampaignForm({ ...campaignForm, currency: event.target.value })} className={inputClass} /></div>
             </div>
+            {['free_addon', 'physical_gift'].includes(campaignForm.reward_type) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>Reward product *</label>
+                  <select
+                    required
+                    value={campaignForm.reward_product_id}
+                    onChange={(event) => setCampaignForm({ ...campaignForm, reward_product_id: event.target.value })}
+                    className={inputClass}
+                  >
+                    <option value="">Select an active product</option>
+                    {products.filter((item) => item.is_active).map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelClass}>Reward quantity *</label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={campaignForm.reward_quantity}
+                    onChange={(event) => setCampaignForm({ ...campaignForm, reward_quantity: event.target.value })}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            )}
             {campaignForm.campaign_type === 'discount' && (
               <div className="grid gap-3 sm:grid-cols-2">
                 {campaignForm.reward_type === 'percentage' && <div><label className={labelClass}>Maximum discount amount *</label><input required type="number" min="0.01" step="0.01" value={campaignForm.max_discount_amount} onChange={(event) => setCampaignForm({ ...campaignForm, max_discount_amount: event.target.value })} className={inputClass} /></div>}
                 <div><label className={labelClass}>Minimum purchase amount</label><input type="number" min="0" step="0.01" value={campaignForm.minimum_purchase_amount} onChange={(event) => setCampaignForm({ ...campaignForm, minimum_purchase_amount: event.target.value })} className={inputClass} /></div>
+              </div>
+            )}
+            {['referral', 'milestone'].includes(campaignForm.campaign_type) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass}>Maximum winners *</label>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    value={campaignForm.max_winners}
+                    onChange={(event) => setCampaignForm({ ...campaignForm, max_winners: event.target.value })}
+                    className={inputClass}
+                  />
+                </div>
+                {campaignForm.campaign_type === 'milestone' && (
+                  <div>
+                    <label className={labelClass}>Minimum paid orders *</label>
+                    <input
+                      required
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={campaignForm.minimum_paid_orders}
+                      onChange={(event) => setCampaignForm({ ...campaignForm, minimum_paid_orders: event.target.value })}
+                      className={inputClass}
+                    />
+                  </div>
+                )}
               </div>
             )}
             {campaignForm.campaign_type === 'referral' && (
@@ -601,7 +1171,18 @@ export default function RewardsPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div><label className={labelClass}>Starts at *</label><input required type="datetime-local" value={campaignForm.starts_at} onChange={(event) => setCampaignForm({ ...campaignForm, starts_at: event.target.value })} className={inputClass} /></div>
-              <div><label className={labelClass}>Ends at (optional)</label><input type="datetime-local" value={campaignForm.ends_at} onChange={(event) => setCampaignForm({ ...campaignForm, ends_at: event.target.value })} className={inputClass} /></div>
+              <div>
+                <label className={labelClass}>
+                  Ends at {campaignForm.campaign_type === 'referral' ? '*' : '(optional)'}
+                </label>
+                <input
+                  required={campaignForm.campaign_type === 'referral'}
+                  type="datetime-local"
+                  value={campaignForm.ends_at}
+                  onChange={(event) => setCampaignForm({ ...campaignForm, ends_at: event.target.value })}
+                  className={inputClass}
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
               <button type="button" onClick={() => setCampaignModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>

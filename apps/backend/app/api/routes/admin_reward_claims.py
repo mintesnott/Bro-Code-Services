@@ -6,8 +6,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
+from app.models import Customer
 from app.models.rewards import (
     CampaignType,
+    Referral,
+    ReferralStatus,
     RewardCampaign,
     RewardClaim,
     RewardClaimStatus,
@@ -15,6 +18,7 @@ from app.models.rewards import (
 from app.schemas.reward_claim import (
     PersonalGiftAssignIn,
     RewardClaimAdminOut,
+    RewardClaimListAdminOut,
     RewardDeliveryAdminOut,
     RewardDeliveryConfirmIn,
 )
@@ -30,8 +34,8 @@ router = APIRouter(
 )
 
 
-@router.get("", response_model=list[RewardClaimAdminOut])
-async def list_referral_reward_claims(
+@router.get("", response_model=list[RewardClaimListAdminOut])
+async def list_reward_claims(
     db: DbSession,
     status: RewardClaimStatus | None = None,
     campaign_id: uuid.UUID | None = None,
@@ -39,9 +43,20 @@ async def list_referral_reward_claims(
     offset: int = Query(default=0, ge=0),
 ):
     stmt = (
-        select(RewardClaim)
+        select(
+            RewardClaim,
+            RewardCampaign.name,
+            RewardCampaign.campaign_type,
+            RewardCampaign.reward_type,
+            RewardCampaign.referrals_required,
+            Customer.full_name,
+            Customer.telegram_id,
+            Customer.telegram_username,
+            Customer.phone,
+        )
         .join(RewardCampaign, RewardCampaign.id == RewardClaim.campaign_id)
-        .where(RewardCampaign.campaign_type == CampaignType.REFERRAL)
+        .join(Customer, Customer.id == RewardClaim.customer_id)
+        .where(RewardCampaign.campaign_type != CampaignType.LUCKY_DRAW)
         .order_by(RewardClaim.claimed_at.desc())
     )
 
@@ -50,7 +65,93 @@ async def list_referral_reward_claims(
     if campaign_id is not None:
         stmt = stmt.where(RewardClaim.campaign_id == campaign_id)
 
-    return (await db.scalars(stmt.limit(limit).offset(offset))).all()
+    rows = (
+        await db.execute(stmt.limit(limit).offset(offset))
+    ).all()
+
+    referral_qualified_at = {}
+    referral_campaign_ids = {
+        claim.campaign_id
+        for claim, _, campaign_type, _, _, _, _, _, _ in rows
+        if campaign_type == CampaignType.REFERRAL
+    }
+    referral_customer_ids = {
+        claim.customer_id
+        for claim, _, campaign_type, _, _, _, _, _, _ in rows
+        if campaign_type == CampaignType.REFERRAL
+    }
+
+    if referral_campaign_ids and referral_customer_ids:
+        referrals = await db.scalars(
+            select(Referral)
+            .where(
+                Referral.campaign_id.in_(referral_campaign_ids),
+                Referral.referrer_customer_id.in_(referral_customer_ids),
+                Referral.status.in_(
+                    (ReferralStatus.QUALIFIED, ReferralStatus.REWARDED)
+                ),
+                Referral.qualified_at.is_not(None),
+            )
+            .order_by(Referral.qualified_at.asc())
+        )
+        grouped_referrals = {}
+        for referral in referrals:
+            key = (referral.campaign_id, referral.referrer_customer_id)
+            grouped_referrals.setdefault(key, []).append(referral.qualified_at)
+
+        for (
+            claim,
+            _,
+            campaign_type,
+            _,
+            referrals_required,
+            *_,
+        ) in rows:
+            if campaign_type == CampaignType.REFERRAL:
+                timestamps = grouped_referrals.get(
+                    (claim.campaign_id, claim.customer_id), []
+                )
+                if referrals_required and len(timestamps) >= referrals_required:
+                    referral_qualified_at[
+                        (claim.campaign_id, claim.customer_id)
+                    ] = timestamps[referrals_required - 1]
+
+    result = []
+    for (
+        claim,
+        campaign_name,
+        campaign_type,
+        reward_type,
+        _,
+        customer_full_name,
+        customer_telegram_id,
+        customer_telegram_username,
+        customer_phone,
+    ) in rows:
+        qualified_at = None
+        if campaign_type == CampaignType.MILESTONE:
+            qualified_at = claim.claimed_at
+        elif campaign_type == CampaignType.REFERRAL:
+            qualified_at = referral_qualified_at.get(
+                (claim.campaign_id, claim.customer_id)
+            )
+
+        result.append(
+            RewardClaimListAdminOut(
+                **RewardClaimAdminOut.model_validate(claim).model_dump(),
+                campaign_name=campaign_name,
+                campaign_type=campaign_type.value,
+                reward_type=reward_type.value,
+                customer_full_name=customer_full_name,
+                customer_telegram_id=customer_telegram_id,
+                customer_telegram_username=customer_telegram_username,
+                customer_phone=customer_phone,
+                created_at=claim.created_at,
+                qualified_at=qualified_at,
+            )
+        )
+
+    return result
 
 
 async def _save_claim(db: DbSession, claim: RewardClaim):

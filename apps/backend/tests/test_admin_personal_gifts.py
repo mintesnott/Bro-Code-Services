@@ -612,3 +612,41 @@ async def test_support_cannot_access_or_confirm_reward_deliveries(
     assert listing.status_code == 403
     assert detail.status_code == 403
     assert confirmation.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_admin_reward_claim_list_includes_campaign_and_customer_details(
+    client, db, admin_h
+):
+    customer = Customer(
+        full_name="Claims List Customer",
+        telegram_id=123456789,
+        telegram_username="claims_customer",
+        phone="+251911000000",
+    )
+    customer, campaign = await _create_personal_gift(db, customer=customer)
+
+    assigned = await _assign(client, admin_h, campaign.id, customer.id)
+    assert assigned.status_code == 200, assigned.text
+
+    response = await client.get(
+        f"{API}/admin/reward-claims",
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    claims = response.json()
+    claim = next(
+        item for item in claims if item["id"] == assigned.json()["id"]
+    )
+
+    assert claim["campaign_id"] == str(campaign.id)
+    assert claim["campaign_name"] == campaign.name
+    assert claim["campaign_type"] == CampaignType.PERSONAL_GIFT.value
+    assert claim["reward_type"] == "store_credit"
+    assert claim["customer_full_name"] == customer.full_name
+    assert claim["customer_telegram_id"] == customer.telegram_id
+    assert claim["customer_telegram_username"] == customer.telegram_username
+    assert claim["customer_phone"] == customer.phone
+    assert claim["created_at"] is not None
+    assert claim["qualified_at"] is None

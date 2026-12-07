@@ -27,6 +27,18 @@ class RewardClaimAdminOut(BaseModel):
     rejection_reason: str | None
 
 
+class RewardClaimListAdminOut(RewardClaimAdminOut):
+    campaign_name: str
+    campaign_type: str
+    reward_type: str
+    customer_full_name: str
+    customer_telegram_id: int | None
+    customer_telegram_username: str | None
+    customer_phone: str | None
+    created_at: datetime
+    qualified_at: datetime | None
+
+
 class PersonalGiftAssignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

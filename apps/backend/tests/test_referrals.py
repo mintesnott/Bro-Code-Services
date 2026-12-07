@@ -19,6 +19,7 @@ from app.models.rewards import (
 )
 from app.schemas.service_transaction import ServiceTransactionCreate
 from app.services.referrals import record_service_transaction
+from tests.helpers import API
 
 
 async def _setup_referral_case(
@@ -907,3 +908,72 @@ async def test_concurrent_referral_allocations_respect_max_winners(
 
     assert claim_count == 1
     assert event_count == 1
+
+
+
+@pytest.mark.asyncio
+async def test_admin_claim_list_uses_referral_threshold_qualification_time(
+    client, db, admin_h
+):
+    case = await _setup_referral_case(db, referrals_required=2)
+
+    _first_order, _, _ = await _record_order(
+        db, case, case["referred"]
+    )
+
+    second_referred = Customer(full_name="Second Referred")
+    db.add(second_referred)
+    await db.flush()
+
+    second_referral = Referral(
+        campaign_id=case["campaign"].id,
+        referrer_customer_id=case["referrer"].id,
+        referred_customer_id=second_referred.id,
+        status=ReferralStatus.PENDING,
+    )
+    db.add(second_referral)
+    await db.flush()
+
+    second_order, qualified, issued = await _record_order(
+        db, case, second_referred
+    )
+    await db.refresh(second_referral)
+
+    assert qualified == 1
+    assert issued == 1
+    assert second_referral.qualified_at is not None
+    assert second_referral.qualifying_order_id == second_order.id
+
+    reward_claim = await db.scalar(
+        __import__("sqlalchemy").select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["referrer"].id,
+        )
+    )
+    assert reward_claim is not None
+    reward_claim.claimed_at = second_referral.qualified_at + timedelta(minutes=1)
+
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims",
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    claim = next(
+        item
+        for item in response.json()
+        if item["campaign_id"] == str(case["campaign"].id)
+        and item["customer_id"] == str(case["referrer"].id)
+    )
+
+    assert claim["campaign_type"] == CampaignType.REFERRAL.value
+    api_qualified_at = datetime.fromisoformat(
+        claim["qualified_at"]
+    )
+    api_claimed_at = datetime.fromisoformat(
+        claim["claimed_at"]
+    )
+    assert api_qualified_at == second_referral.qualified_at
+    assert api_qualified_at != api_claimed_at

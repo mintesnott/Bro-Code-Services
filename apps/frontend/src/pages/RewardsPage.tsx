@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/useAuth'
 
-type Tab = 'campaigns' | 'claims' | 'deliveries'
+type Tab = 'campaigns' | 'claims' | 'deliveries' | 'referrals' | 'milestones'
 type CampaignType = 'referral' | 'discount' | 'personal_gift' | 'milestone'
 type RewardType = 'percentage' | 'fixed_amount' | 'store_credit' | 'free_addon' | 'physical_gift'
 
@@ -88,6 +88,58 @@ interface Claim {
   claimed_at: string
   expires_at: string | null
   rejection_reason: string | null
+}
+
+interface ProgressClaim {
+  id: string
+  status: string
+  reserved_cost: string
+  actual_cost: string
+  claimed_at: string
+}
+
+interface ReferralProgress {
+  id: string
+  campaign_id: string
+  campaign_name: string
+  referrals_required: number
+  referral_status: string
+  created_at: string
+  qualified_at: string | null
+  qualifying_order_id: string | null
+  referrer_customer_id: string
+  referrer_full_name: string
+  referrer_telegram_id: number | null
+  referrer_telegram_username: string | null
+  referrer_phone: string | null
+  referred_customer_id: string
+  referred_full_name: string
+  referred_telegram_id: number | null
+  referred_telegram_username: string | null
+  referred_phone: string | null
+  referrer_qualified_count: number
+  reward_claim: ProgressClaim | null
+}
+
+interface MilestoneProgress {
+  campaign_id: string
+  campaign_name: string
+  currency: string
+  is_active: boolean
+  minimum_paid_orders: number
+  budget_limit: string
+  reserved_budget: string
+  spent_budget: string
+  customer_id: string
+  customer_full_name: string
+  customer_telegram_id: number | null
+  customer_telegram_username: string | null
+  customer_phone: string | null
+  completed_order_count: number
+  qualifying_order_id: string | null
+  qualified_at: string | null
+  reward_claim: ProgressClaim | null
+  allocation_status: string
 }
 
 const inputClass =
@@ -215,6 +267,12 @@ export default function RewardsPage() {
   const [claims, setClaims] = useState<Claim[]>([])
   const [deliveries, setDeliveries] = useState<Delivery[]>([])
   const [deliveryStatus, setDeliveryStatus] = useState('pending')
+  const [referrals, setReferrals] = useState<ReferralProgress[]>([])
+  const [referralStatus, setReferralStatus] = useState('all')
+  const [referralCampaignId, setReferralCampaignId] = useState('all')
+  const [milestones, setMilestones] = useState<MilestoneProgress[]>([])
+  const [milestoneCampaignId, setMilestoneCampaignId] = useState('all')
+  const [milestoneActive, setMilestoneActive] = useState('all')
   const [customers, setCustomers] = useState<Customer[]>([])
   const [customerSearch, setCustomerSearch] = useState('')
   const [selectedGiftCampaign, setSelectedGiftCampaign] = useState<Campaign | null>(null)
@@ -258,17 +316,46 @@ export default function RewardsPage() {
         if (claimStatus !== 'all') params.set('status', claimStatus)
         const result = await apiRequest<Claim[]>(`/admin/reward-claims?${params}`, {}, token)
         setClaims(result)
-      } else {
+      } else if (tab === 'deliveries') {
         const params = new URLSearchParams({ limit: '100', status: deliveryStatus })
         const result = await apiRequest<Delivery[]>(`/admin/reward-claims/deliveries?${params}`, {}, token)
         setDeliveries(result)
+      } else if (tab === 'referrals') {
+        const params = new URLSearchParams({ limit: '100' })
+        if (referralStatus !== 'all') params.set('status', referralStatus)
+        if (referralCampaignId !== 'all') params.set('campaign_id', referralCampaignId)
+        const [campaignResult, progressResult] = await Promise.all([
+          apiRequest<Campaign[]>('/admin/campaigns?limit=100', {}, token),
+          apiRequest<ReferralProgress[]>(`/admin/reward-claims/referrals?${params}`, {}, token),
+        ])
+        setCampaigns(campaignResult)
+        setReferrals(progressResult)
+      } else {
+        const params = new URLSearchParams({ limit: '100' })
+        if (milestoneCampaignId !== 'all') params.set('campaign_id', milestoneCampaignId)
+        if (milestoneActive !== 'all') params.set('is_active', milestoneActive)
+        const [campaignResult, progressResult] = await Promise.all([
+          apiRequest<Campaign[]>('/admin/campaigns?limit=100', {}, token),
+          apiRequest<MilestoneProgress[]>(`/admin/reward-claims/milestones?${params}`, {}, token),
+        ])
+        setCampaigns(campaignResult)
+        setMilestones(progressResult)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load rewards data.')
     } finally {
       setLoading(false)
     }
-  }, [token, tab, claimStatus, deliveryStatus])
+  }, [
+    token,
+    tab,
+    claimStatus,
+    deliveryStatus,
+    referralStatus,
+    referralCampaignId,
+    milestoneCampaignId,
+    milestoneActive,
+  ])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -514,6 +601,8 @@ export default function RewardsPage() {
     { id: 'campaigns', title: 'Campaigns' },
     { id: 'claims', title: 'Reward claims' },
     { id: 'deliveries', title: 'Deliveries' },
+    { id: 'referrals', title: 'Referral progress' },
+    { id: 'milestones', title: 'Milestone progress' },
   ]
 
   return (
@@ -814,6 +903,201 @@ export default function RewardsPage() {
                                 {item.delivery_reference || item.delivery_notes || 'No further action'}
                               </span>
                             )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+        </>
+      )}
+
+      {tab === 'referrals' && (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <select
+              aria-label="Referral campaign"
+              value={referralCampaignId}
+              onChange={(event) => setReferralCampaignId(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
+              <option value="all">All referral campaigns</option>
+              {campaigns.filter((item) => item.campaign_type === 'referral').map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Referral status"
+              value={referralStatus}
+              onChange={(event) => setReferralStatus(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
+              <option value="all">All statuses</option>
+              {['pending', 'qualified', 'rewarded', 'rejected'].map((value) => (
+                <option key={value} value={value}>{label(value)}</option>
+              ))}
+            </select>
+            <button onClick={refresh} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Refresh
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">
+            Each row represents one referred customer. The progress count is the referrer’s total qualified referrals in that campaign.
+          </p>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading referral progress...</div> :
+              referrals.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No referral progress found.</div> :
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1050px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Campaign</th>
+                      <th className="px-5 py-3">Referrer</th>
+                      <th className="px-5 py-3">Referred customer</th>
+                      <th className="px-5 py-3">Campaign progress</th>
+                      <th className="px-5 py-3">Referral status</th>
+                      <th className="px-5 py-3">Reward claim</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {referrals.map((item) => {
+                      const progress = Math.min(
+                        100,
+                        (item.referrer_qualified_count / Math.max(1, item.referrals_required)) * 100,
+                      )
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50">
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.campaign_name}</p>
+                            <p className="mt-1 text-xs text-slate-400">Requires {item.referrals_required} qualified referrals</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.referrer_full_name}</p>
+                            {item.referrer_telegram_username && <p className="mt-1 text-xs text-slate-500">@{item.referrer_telegram_username}</p>}
+                            <p className="mt-1 text-xs text-slate-400">{item.referrer_phone || (item.referrer_telegram_id ? `Telegram ID: ${item.referrer_telegram_id}` : item.referrer_customer_id.slice(0, 12))}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.referred_full_name}</p>
+                            {item.referred_telegram_username && <p className="mt-1 text-xs text-slate-500">@{item.referred_telegram_username}</p>}
+                            <p className="mt-1 text-xs text-slate-400">{item.referred_phone || (item.referred_telegram_id ? `Telegram ID: ${item.referred_telegram_id}` : item.referred_customer_id.slice(0, 12))}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.referrer_qualified_count} / {item.referrals_required}</p>
+                            <div className="mt-2 h-2 w-32 overflow-hidden rounded-full bg-slate-100">
+                              <div className="h-full rounded-full bg-brand" style={{ width: `${progress}%` }} />
+                            </div>
+                          </td>
+                          <td className="px-5 py-4">
+                            <Badge active={['qualified', 'rewarded'].includes(item.referral_status)}>{label(item.referral_status)}</Badge>
+                            <p className="mt-1 text-xs text-slate-400">{item.qualified_at ? `Qualified ${dateTime(item.qualified_at)}` : `Joined ${dateTime(item.created_at)}`}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            {item.reward_claim ? (
+                              <>
+                                <Badge active={['awarded', 'fulfilled', 'redeemed'].includes(item.reward_claim.status)}>{label(item.reward_claim.status)}</Badge>
+                                <p className="mt-1 text-xs text-slate-500">{money(item.reward_claim.actual_cost || item.reward_claim.reserved_cost)}</p>
+                              </>
+                            ) : <span className="text-xs text-slate-400">No claim</span>}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+        </>
+      )}
+
+      {tab === 'milestones' && (
+        <>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <select
+              aria-label="Milestone campaign"
+              value={milestoneCampaignId}
+              onChange={(event) => setMilestoneCampaignId(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
+              <option value="all">All milestone campaigns</option>
+              {campaigns.filter((item) => item.campaign_type === 'milestone').map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Milestone campaign activity"
+              value={milestoneActive}
+              onChange={(event) => setMilestoneActive(event.target.value)}
+              className={`${inputClass} mt-0 sm:max-w-xs`}
+            >
+              <option value="all">All campaign states</option>
+              <option value="true">Active campaigns</option>
+              <option value="false">Inactive campaigns</option>
+            </select>
+            <button onClick={refresh} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Refresh
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">
+            Only customers with at least one qualifying completed order are returned by this report. Customers with zero qualifying orders are not listed.
+          </p>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {loading ? <div className="p-10 text-center text-sm text-slate-500">Loading milestone progress...</div> :
+              milestones.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No milestone progress found.</div> :
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1050px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Campaign</th>
+                      <th className="px-5 py-3">Customer</th>
+                      <th className="px-5 py-3">Paid-order progress</th>
+                      <th className="px-5 py-3">Allocation</th>
+                      <th className="px-5 py-3">Qualification</th>
+                      <th className="px-5 py-3">Reward claim</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {milestones.map((item) => {
+                      const progress = Math.min(
+                        100,
+                        (item.completed_order_count / Math.max(1, item.minimum_paid_orders)) * 100,
+                      )
+                      return (
+                        <tr key={`${item.campaign_id}-${item.customer_id}`} className="hover:bg-slate-50">
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.campaign_name}</p>
+                            <Badge active={item.is_active}>{item.is_active ? 'Active' : 'Inactive'}</Badge>
+                            <p className="mt-2 text-xs text-slate-400">Budget {money(item.budget_limit, item.currency)}</p>
+                            <p className="mt-1 text-xs text-slate-400">Reserved {money(item.reserved_budget, item.currency)} · Spent {money(item.spent_budget, item.currency)}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.customer_full_name}</p>
+                            {item.customer_telegram_username && <p className="mt-1 text-xs text-slate-500">@{item.customer_telegram_username}</p>}
+                            <p className="mt-1 text-xs text-slate-400">{item.customer_phone || (item.customer_telegram_id ? `Telegram ID: ${item.customer_telegram_id}` : item.customer_id.slice(0, 12))}</p>
+                          </td>
+                          <td className="px-5 py-4">
+                            <p className="font-semibold text-slate-700">{item.completed_order_count} / {item.minimum_paid_orders} orders</p>
+                            <div className="mt-2 h-2 w-32 overflow-hidden rounded-full bg-slate-100">
+                              <div className="h-full rounded-full bg-brand" style={{ width: `${progress}%` }} />
+                            </div>
+                          </td>
+                          <td className="px-5 py-4">
+                            <Badge active={item.allocation_status === 'allocated'}>{label(item.allocation_status)}</Badge>
+                          </td>
+                          <td className="px-5 py-4 text-xs text-slate-500">
+                            {item.qualified_at ? dateTime(item.qualified_at) : 'Not yet qualified'}
+                            {item.qualifying_order_id && <p className="mt-1 text-slate-400">Order {item.qualifying_order_id.slice(0, 8)}</p>}
+                          </td>
+                          <td className="px-5 py-4">
+                            {item.reward_claim ? (
+                              <>
+                                <Badge active={['awarded', 'fulfilled', 'redeemed'].includes(item.reward_claim.status)}>{label(item.reward_claim.status)}</Badge>
+                                <p className="mt-1 text-xs text-slate-500">{money(item.reward_claim.actual_cost || item.reward_claim.reserved_cost, item.currency)}</p>
+                              </>
+                            ) : <span className="text-xs text-slate-400">No claim</span>}
                           </td>
                         </tr>
                       )

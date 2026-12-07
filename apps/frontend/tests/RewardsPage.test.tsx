@@ -221,3 +221,137 @@ describe('RewardsPage delivery confirmation', () => {
     expect(await screen.findByText('Reward delivery confirmed.')).toBeTruthy()
   })
 })
+
+const referralCampaign = {
+  ...personalGiftCampaign,
+  id: 'campaign-referral-1',
+  name: 'Refer a Friend',
+  campaign_type: 'referral',
+  referrals_required: 3,
+}
+
+const milestoneCampaign = {
+  ...personalGiftCampaign,
+  id: 'campaign-milestone-1',
+  name: 'Order Milestone',
+  campaign_type: 'milestone',
+  minimum_paid_orders: 5,
+}
+
+const referralProgress = {
+  id: 'referral-1',
+  campaign_id: 'campaign-referral-1',
+  campaign_name: 'Refer a Friend',
+  referrals_required: 3,
+  referral_status: 'qualified',
+  created_at: '2026-12-01T10:00:00Z',
+  qualified_at: '2026-12-02T10:00:00Z',
+  qualifying_order_id: 'order-12345678',
+  referrer_customer_id: 'customer-referrer',
+  referrer_full_name: 'Referrer Person',
+  referrer_telegram_id: 111111,
+  referrer_telegram_username: 'referrer',
+  referrer_phone: '0911111111',
+  referred_customer_id: 'customer-referred',
+  referred_full_name: 'Referred Person',
+  referred_telegram_id: 222222,
+  referred_telegram_username: 'referred',
+  referred_phone: '0922222222',
+  referrer_qualified_count: 2,
+  reward_claim: null,
+}
+
+const milestoneProgress = {
+  campaign_id: 'campaign-milestone-1',
+  campaign_name: 'Order Milestone',
+  currency: 'ETB',
+  is_active: true,
+  minimum_paid_orders: 5,
+  budget_limit: '5000',
+  reserved_budget: '500',
+  spent_budget: '250',
+  customer_id: 'customer-milestone',
+  customer_full_name: 'Milestone Customer',
+  customer_telegram_id: 333333,
+  customer_telegram_username: 'milestone_customer',
+  customer_phone: '0933333333',
+  completed_order_count: 3,
+  qualifying_order_id: null,
+  qualified_at: null,
+  reward_claim: null,
+  allocation_status: 'in_progress',
+}
+
+describe('RewardsPage referral progress', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows referrer progress and filters referrals by status', async () => {
+    setAdmin()
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/admin/campaigns?limit=100') return [referralCampaign] as never
+      if (path.startsWith('/admin/reward-claims/referrals?')) return [referralProgress] as never
+      return [] as never
+    })
+
+    renderRewardsPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Referral progress' }))
+
+    expect(await screen.findByText('Referrer Person')).toBeTruthy()
+    expect(screen.getByText('Referred Person')).toBeTruthy()
+    expect(screen.getByText('2 / 3')).toBeTruthy()
+    const referralRow = screen.getByText('Referrer Person').closest('tr')
+    expect(referralRow).toBeTruthy()
+    expect(within(referralRow as HTMLElement).getByText('Qualified')).toBeTruthy()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Referral status' }), {
+      target: { value: 'qualified' },
+    })
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith(
+        '/admin/reward-claims/referrals?limit=100&status=qualified',
+        {},
+        'test-token',
+      )
+    })
+  })
+})
+
+describe('RewardsPage milestone progress', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows completed-order progress and filters by campaign activity', async () => {
+    setAdmin()
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/admin/campaigns?limit=100') return [milestoneCampaign] as never
+      if (path.startsWith('/admin/reward-claims/milestones?')) return [milestoneProgress] as never
+      return [] as never
+    })
+
+    renderRewardsPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Milestone progress' }))
+
+    expect(await screen.findByText('Milestone Customer')).toBeTruthy()
+    expect(screen.getByText('3 / 5 orders')).toBeTruthy()
+    expect(screen.getByText('In Progress')).toBeTruthy()
+    expect(screen.getByText(/customers with at least one qualifying completed order/i)).toBeTruthy()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Milestone campaign activity' }), {
+      target: { value: 'true' },
+    })
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith(
+        '/admin/reward-claims/milestones?limit=100&is_active=true',
+        {},
+        'test-token',
+      )
+    })
+  })
+})

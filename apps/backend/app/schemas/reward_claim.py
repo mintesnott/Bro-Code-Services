@@ -102,3 +102,55 @@ class RewardDeliveryAdminOut(BaseModel):
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+
+
+class RewardProgressClaimOut(BaseModel):
+    id: uuid.UUID
+    status: RewardClaimStatus
+    reserved_cost: Decimal
+    actual_cost: Decimal
+    claimed_at: datetime
+
+
+class ReferralProgressAdminOut(BaseModel):
+    id: uuid.UUID
+    campaign_id: uuid.UUID
+    campaign_name: str
+    referrals_required: int
+    referral_status: str
+    created_at: datetime
+    qualified_at: datetime | None
+    qualifying_order_id: uuid.UUID | None
+    referrer_customer_id: uuid.UUID
+    referrer_full_name: str
+    referrer_telegram_id: int | None
+    referrer_telegram_username: str | None
+    referrer_phone: str | None
+    referred_customer_id: uuid.UUID
+    referred_full_name: str
+    referred_telegram_id: int | None
+    referred_telegram_username: str | None
+    referred_phone: str | None
+    referrer_qualified_count: int
+    reward_claim: RewardProgressClaimOut | None
+
+
+class MilestoneProgressAdminOut(BaseModel):
+    campaign_id: uuid.UUID
+    campaign_name: str
+    currency: str
+    is_active: bool
+    minimum_paid_orders: int
+    budget_limit: Decimal
+    reserved_budget: Decimal
+    spent_budget: Decimal
+    customer_id: uuid.UUID
+    customer_full_name: str
+    customer_telegram_id: int | None
+    customer_telegram_username: str | None
+    customer_phone: str | None
+    completed_order_count: int
+    qualifying_order_id: uuid.UUID | None
+    qualified_at: datetime | None
+    reward_claim: RewardProgressClaimOut | None
+    allocation_status: str

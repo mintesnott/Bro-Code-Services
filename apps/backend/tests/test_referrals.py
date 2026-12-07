@@ -977,3 +977,77 @@ async def test_admin_claim_list_uses_referral_threshold_qualification_time(
     )
     assert api_qualified_at == second_referral.qualified_at
     assert api_qualified_at != api_claimed_at
+
+@pytest.mark.asyncio
+async def test_admin_referral_progress_shows_pending_and_rewarded_referrals(
+    client, db, admin_h
+):
+    case = await _setup_referral_case(db)
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/referrals",
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    pending = next(
+        item
+        for item in response.json()
+        if item["id"] == str(case["referral"].id)
+    )
+    assert pending["campaign_id"] == str(case["campaign"].id)
+    assert pending["campaign_name"] == case["campaign"].name
+    assert pending["referrals_required"] == 1
+    assert pending["referral_status"] == ReferralStatus.PENDING.value
+    assert pending["referrer_customer_id"] == str(case["referrer"].id)
+    assert pending["referred_customer_id"] == str(case["referred"].id)
+    assert pending["referrer_qualified_count"] == 0
+    assert pending["reward_claim"] is None
+
+    order, qualified, issued = await _record_order(
+        db, case, case["referred"]
+    )
+    await db.commit()
+
+    assert qualified == 1
+    assert issued == 1
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/referrals",
+        params={
+            "campaign_id": str(case["campaign"].id),
+            "status": ReferralStatus.REWARDED.value,
+        },
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    rewarded = next(
+        item
+        for item in response.json()
+        if item["id"] == str(case["referral"].id)
+    )
+    assert rewarded["referral_status"] == ReferralStatus.REWARDED.value
+    assert rewarded["qualifying_order_id"] == str(order.id)
+    assert rewarded["qualified_at"] is not None
+    assert rewarded["referrer_qualified_count"] == 1
+    assert rewarded["reward_claim"] is not None
+    assert rewarded["reward_claim"]["status"] == (
+        RewardClaimStatus.FULFILLED.value
+    )
+
+
+@pytest.mark.asyncio
+async def test_support_cannot_access_admin_referral_progress(
+    client, db, support_h
+):
+    await _setup_referral_case(db)
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/referrals",
+        headers=support_h,
+    )
+
+    assert response.status_code == 403

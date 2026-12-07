@@ -23,6 +23,7 @@ from app.models.wallet import WalletAccount, WalletTransaction
 from app.services.milestones import qualify_milestone_rewards_for_completed_order
 from app.services.reward_allocation import allocate_automatic_reward
 from app.services.reward_claims import confirm_reward_delivery
+from tests.helpers import API
 
 
 async def _setup_case(
@@ -946,3 +947,139 @@ async def test_concurrent_milestone_completions_issue_one_reward_per_customer(
     assert case["campaign"].spent_budget == Decimal("10.00")
     assert case["campaign"].reserved_budget == Decimal("0.00")
     assert case["campaign"].is_active is False
+
+@pytest.mark.asyncio
+async def test_admin_milestone_progress_shows_in_progress_and_allocated(
+    client, db, admin_h
+):
+    case = await _setup_case(db)
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/milestones",
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    progress = next(
+        item
+        for item in response.json()
+        if item["campaign_id"] == str(case["campaign"].id)
+    )
+    assert progress["customer_id"] == str(case["customer"].id)
+    assert progress["completed_order_count"] == 1
+    assert progress["qualifying_order_id"] is None
+    assert progress["qualified_at"] is None
+    assert progress["reward_claim"] is None
+    assert progress["allocation_status"] == "in_progress"
+
+    second_order = Order(
+        order_number=f"MILESTONE{uuid.uuid4().hex[:10]}",
+        customer_id=case["customer"].id,
+        status=OrderStatus.COMPLETED,
+        completed_at=case["now"],
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=case["now"] + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(second_order)
+    await db.flush()
+
+    issued = await qualify_milestone_rewards_for_completed_order(db, second_order)
+    assert issued == 1
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/milestones",
+        params={"campaign_id": str(case["campaign"].id)},
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()[0]
+    assert progress["completed_order_count"] == 2
+    assert progress["qualifying_order_id"] == str(second_order.id)
+    assert progress["qualified_at"] is not None
+    assert progress["reward_claim"]["status"] == RewardClaimStatus.FULFILLED.value
+    assert progress["allocation_status"] == "allocated"
+
+
+@pytest.mark.asyncio
+async def test_admin_milestone_progress_reports_budget_blocked(
+    client, db, admin_h
+):
+    case = await _setup_case(db, budget=Decimal("5.00"))
+
+    second_order = Order(
+        order_number=f"BUDGET{uuid.uuid4().hex[:10]}",
+        customer_id=case["customer"].id,
+        status=OrderStatus.COMPLETED,
+        completed_at=case["now"],
+        subtotal_amount=Decimal("10.00"),
+        discount_amount=Decimal("0.00"),
+        total_amount=Decimal("10.00"),
+        expires_at=case["now"] + timedelta(days=1),
+        currency="ETB",
+    )
+    db.add(second_order)
+    await db.flush()
+
+    issued = await qualify_milestone_rewards_for_completed_order(db, second_order)
+    assert issued == 0
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/milestones",
+        params={"campaign_id": str(case["campaign"].id)},
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()[0]
+    assert progress["completed_order_count"] == 2
+    assert progress["qualifying_order_id"] == str(second_order.id)
+    assert progress["reward_claim"] is None
+    assert progress["allocation_status"] == "budget_blocked"
+
+
+@pytest.mark.asyncio
+async def test_admin_milestone_progress_distinguishes_cancelled_claim(
+    client, db, admin_h
+):
+    case = await _setup_case(db)
+    claim = await allocate_automatic_reward(
+        db,
+        campaign_id=case["campaign"].id,
+        customer_id=case["customer"].id,
+        order_id=case["order"].id,
+    )
+    claim.status = RewardClaimStatus.CANCELLED
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/milestones",
+        params={"campaign_id": str(case["campaign"].id)},
+        headers=admin_h,
+    )
+
+    assert response.status_code == 200, response.text
+    progress = response.json()[0]
+    assert progress["reward_claim"]["status"] == RewardClaimStatus.CANCELLED.value
+    assert progress["allocation_status"] == "claim_exists"
+
+
+@pytest.mark.asyncio
+async def test_support_cannot_access_admin_milestone_progress(
+    client, db, support_h
+):
+    await _setup_case(db)
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/admin/reward-claims/milestones",
+        headers=support_h,
+    )
+
+    assert response.status_code == 403

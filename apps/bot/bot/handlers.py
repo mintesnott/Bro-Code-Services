@@ -600,7 +600,7 @@ async def cart_checkout_callback(
                     t(
                         lang,
                         "cart_reward_invalid",
-                        message=esc(exc.message),
+                        message=t(lang, "reward_code_unavailable"),
                     ),
                     parse_mode="HTML",
                 )
@@ -996,7 +996,7 @@ async def show_milestones(
                 t(lang, "milestone_claim_status", status=esc(str(item["claim_status"])))
             )
 
-    await _send(target, "\\n".join(lines), kb.milestones_kb(lang))
+    await _send(target, "\n".join(lines), kb.milestones_kb(lang))
 
 
 async def show_help(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:
@@ -2512,7 +2512,7 @@ async def confirm(
                     t(
                         lang,
                         "cart_reward_invalid",
-                        message=esc(exc.message),
+                        message=t(lang, "reward_code_unavailable"),
                     ),
                     parse_mode="HTML",
                 )
@@ -2637,7 +2637,7 @@ async def _submit_claim(
                 await message.answer(t(lang, "proof_not_found"))
             return
         if exc.status in (404, 409, 422) and exc.message:
-            await message.answer(t(lang, "claim_conflict", detail=esc(exc.message)))
+            await message.answer(t(lang, "claim_conflict"))
             return
         await _error(message, lang, exc)
         return
@@ -2749,7 +2749,7 @@ async def cancel_order(call: CallbackQuery, state: FSMContext, store: Store, bac
         await backend.cancel_order(number, call.from_user.id)
     except BackendError as exc:
         if exc.status == 409:
-            await _send(call, t(lang, "claim_conflict", detail=esc(exc.message)))
+            await _send(call, t(lang, "order_cancel_conflict"))
             return
         await _error(call, lang, exc)
         return

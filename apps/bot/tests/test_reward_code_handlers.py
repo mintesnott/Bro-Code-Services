@@ -251,7 +251,8 @@ def test_cart_checkout_reward_rejection_preserves_cart_and_shows_reason(monkeypa
         assert state.data["cart_items_snapshot"] == ["keep-this"]
         refresh_cart.assert_awaited_once()
         message.answer.assert_awaited_once()
-        assert "Reward is no longer available" in message.answer.await_args.args[0]
+        assert "Reward is no longer available" not in message.answer.await_args.args[0]
+        assert "reward_code_unavailable" in message.answer.await_args.args[0]
 
     asyncio.run(run())
 
@@ -424,9 +425,7 @@ def test_buy_now_reward_rejection_preserves_purchase_and_shows_reason(monkeypatc
         assert state.data["buy_now_reward_preview"] is None
         refresh_confirmation.assert_awaited_once_with(call, state, "en")
         message.answer.assert_awaited_once()
-        assert (
-            "Reward is no longer available"
-            in message.answer.await_args.args[0]
-        )
+        assert "Reward is no longer available" not in message.answer.await_args.args[0]
+        assert "reward_code_unavailable" in message.answer.await_args.args[0]
 
     asyncio.run(run())

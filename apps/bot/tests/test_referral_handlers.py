@@ -134,3 +134,34 @@ def test_referral_campaign_keyboard_uses_campaign_ids(lang):
         "refinvite:ref-2",
         "menu:campaigns",
     ]
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_milestone_screen_uses_real_line_breaks(monkeypatch, lang):
+    async def run():
+        backend = SimpleNamespace(
+            milestone_progress=AsyncMock(return_value=[
+                {
+                    "name": "Complete 5 orders",
+                    "completed_orders": 2,
+                    "minimum_completed_orders": 5,
+                    "reward_value": "100",
+                    "currency": "ETB",
+                    "reward_type": "store_credit",
+                    "claim_status": "LOCKED",
+                }
+            ])
+        )
+        target = SimpleNamespace(answer=AsyncMock())
+        captured = {}
+
+        async def fake_send(target_arg, message, markup=None):
+            captured["message"] = message
+
+        monkeypatch.setattr(handlers, "_send", fake_send)
+        await handlers.show_milestones(target, lang, backend, 12345)
+
+        assert "\\n" not in captured["message"]
+        assert "\n" in captured["message"]
+
+    asyncio.run(run())

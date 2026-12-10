@@ -57,6 +57,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_remove_reward": "✖ Remove code",
         "cart_reward_prompt": "🎟 <b>Enter your reward code</b>\nSend the code as a message. You can also use /cancel to stop.",
         "cart_reward_invalid": "❌ <b>Reward code not applied</b>\n{message}\n\nYou can try another code.",
+        "reward_code_unavailable": "This reward code is no longer available. Please try another code.",
         "cart_reward_preview": (
             "🎟 <b>REWARD CODE PREVIEW</b>\n"
             "Original subtotal: {subtotal} {currency}\n"
@@ -128,7 +129,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "bank_ask_account": "🏦 Please send the <b>last 4 digits of the CBE account</b> you paid from.",
         "bank_ask_name": "👤 Now send the <b>name on that account</b> (as it appears in CBE).",
         "bank_bad_account": "Please send at least 4 digits.",
-        "claim_conflict": "⚠️ {detail}",
+        "claim_conflict": "⚠️ We could not submit your payment proof. Please check your order and try again. If the problem continues, contact support.",
+        "order_cancel_conflict": "⚠️ This order can no longer be cancelled. Please refresh its status.",
         "order_not_payable": "This order can no longer accept a payment ({status}).",
         "orders_title": "📦 <b>YOUR ORDERS</b>\n━━━━━━━━━━━━━━━━━━\n<i>View an order to check its status and details.</i>\n\nSelect an order below 👇",
         "orders_empty": "You have no orders yet.",
@@ -392,6 +394,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_remove_reward": "✖ ኮዱን ያስወግዱ",
         "cart_reward_prompt": "🎟 <b>የሽልማት ኮድዎን ያስገቡ</b>\nኮዱን እንደ መልዕክት ይላኩ። ለማቋረጥ /cancel ይጠቀሙ።",
         "cart_reward_invalid": "❌ <b>የሽልማት ኮዱ አልተተገበረም</b>\n{message}\n\nሌላ ኮድ መሞከር ይችላሉ።",
+        "reward_code_unavailable": "ይህ የሽልማት ኮድ ከአሁን በኋላ አይሰራም። እባክዎ ሌላ ኮድ ይሞክሩ።",
         "cart_reward_preview": (
             "🎟 <b>የሽልማት ኮድ ቅድመ እይታ</b>\n"
             "የመጀመሪያ ድምር: {subtotal} {currency}\n"
@@ -463,7 +466,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "bank_ask_account": "🏦 እባክዎ የከፈሉበትን <b>የCBE አካውንት የመጨረሻ 4 አሃዞች</b> ይላኩ።",
         "bank_ask_name": "👤 አሁን በዚያ አካውንት ላይ ያለውን <b>ስም</b> ይላኩ (በCBE እንደሚታየው)።",
         "bank_bad_account": "እባክዎ ቢያንስ 4 አሃዞች ይላኩ።",
-        "claim_conflict": "⚠️ {detail}",
+        "claim_conflict": "⚠️ የክፍያ ማረጋገጫዎን ማስገባት አልተቻለም። እባክዎ የትዕዛዝዎን ሁኔታ ያረጋግጡና እንደገና ይሞክሩ። ችግሩ ከቀጠለ ድጋፍን ያግኙ።",
+        "order_cancel_conflict": "⚠️ ይህን ትዕዛዝ ከአሁን በኋላ መሰረዝ አይቻልም። እባክዎ የትዕዛዙን ሁኔታ ያድሱ።",
         "order_not_payable": "ይህ ትዕዛዝ ክፍያ መቀበል አይችልም ({status})።",
         "orders_title": "📦 <b>ትዕዛዞቼ</b>\n━━━━━━━━━━━━━━\nዝርዝሩን ለማየት ትዕዛዝ ይጫኑ 👇",
         "orders_empty": "እስካሁን ምንም ትዕዛዝ የለዎትም።",

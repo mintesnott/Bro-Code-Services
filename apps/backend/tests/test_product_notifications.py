@@ -55,6 +55,7 @@ async def test_new_product_event_queues_for_all_eligible_customers(
             "category_id": str(catalog.child.id),
             "name": "New Test Product",
             "price": "25.00",
+            "cost_price": "4.00",
             "currency": "ETB",
             "stock_quantity": 8,
             "details": {"data": "2GB"},
@@ -102,6 +103,7 @@ async def test_new_product_without_available_stock_does_not_create_event(
             "category_id": str(catalog.child.id),
             "name": "Zero Stock Product",
             "price": "10.00",
+            "cost_price": "4.00",
             "stock_quantity": 0,
         },
     )
@@ -114,6 +116,7 @@ async def test_new_product_without_available_stock_does_not_create_event(
             "category_id": str(catalog.child.id),
             "name": "Inactive Product",
             "price": "10.00",
+            "cost_price": "4.00",
             "stock_quantity": 5,
             "is_active": False,
         },

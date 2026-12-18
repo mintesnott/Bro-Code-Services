@@ -13,7 +13,6 @@ class RewardCampaignCreate(BaseModel):
     campaign_type: CampaignType
     reward_type: RewardType
     reward_value: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
-    reward_cost: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3)
     reward_product_id: uuid.UUID | None = None
     reward_quantity: int = Field(default=1, ge=1)
@@ -61,8 +60,6 @@ class RewardCampaignCreate(BaseModel):
             if self.ends_at <= self.starts_at:
                 raise ValueError("ends_at must be later than starts_at")
 
-        if self.reward_cost > self.budget_limit:
-            raise ValueError("reward_cost cannot exceed the campaign budget")
         if (
             self.campaign_type not in (CampaignType.REFERRAL, CampaignType.DISCOUNT)
             and self.eligible_product_ids
@@ -87,13 +84,9 @@ class RewardCampaignCreate(BaseModel):
                     raise ValueError("Percentage must be greater than 0 and at most 100")
                 if self.max_discount_amount is None:
                     raise ValueError("Percentage discounts require max_discount_amount")
-                if self.reward_cost < self.max_discount_amount:
-                    raise ValueError("reward_cost must cover the maximum discount")
             else:
                 if self.reward_value <= 0:
                     raise ValueError("Fixed discounts must be greater than zero")
-                if self.reward_cost < self.reward_value:
-                    raise ValueError("reward_cost must cover the fixed discount")
 
         elif self.campaign_type == CampaignType.LUCKY_DRAW:
             if self.reward_type != RewardType.DRAW_ENTRY:
@@ -107,17 +100,12 @@ class RewardCampaignCreate(BaseModel):
             if self.max_claims is not None and self.max_winners > self.max_claims:
                 raise ValueError("max_winners cannot exceed max_claims")
 
-            required_prize_budget = self.reward_cost
-            if required_prize_budget > self.budget_limit:
-                raise ValueError("Campaign budget cannot cover the lucky-draw prize")
 
         elif self.campaign_type == CampaignType.PERSONAL_GIFT:
             if self.reward_type not in (
                 RewardType.STORE_CREDIT, RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT
             ):
                 raise ValueError("Personal gifts require a gift, add-on, or store-credit reward")
-            if self.reward_type == RewardType.STORE_CREDIT and self.reward_cost < self.reward_value:
-                raise ValueError("reward_cost must cover the store-credit value")
 
         elif self.campaign_type == CampaignType.REFERRAL:
             allowed_referral_rewards = (
@@ -135,20 +123,17 @@ class RewardCampaignCreate(BaseModel):
                 raise ValueError("Referral campaigns require max_winners")
             if self.ends_at is None:
                 raise ValueError("Referral campaigns require ends_at")
-            required_reward_budget = self.max_winners * self.reward_cost
-            if required_reward_budget > self.budget_limit:
-                raise ValueError(
-                    "Campaign budget cannot cover all potential referral rewards"
-                )
-            if (
-                self.reward_type == RewardType.STORE_CREDIT
-                and self.reward_cost < self.reward_value
-            ):
-                raise ValueError("reward_cost must cover the store-credit value")
 
         elif self.campaign_type == CampaignType.MILESTONE:
-            if self.reward_type == RewardType.DRAW_ENTRY:
-                raise ValueError("Milestone rewards cannot be draw entries")
+            allowed_milestone_rewards = (
+                RewardType.STORE_CREDIT,
+                RewardType.FREE_ADDON,
+                RewardType.PHYSICAL_GIFT,
+            )
+            if self.reward_type not in allowed_milestone_rewards:
+                raise ValueError(
+                    "Milestone campaigns require store_credit, free_addon, or physical_gift rewards"
+                )
             if self.minimum_paid_orders < 1:
                 raise ValueError("Milestone campaigns require at least one paid order")
             if self.max_winners is None:
@@ -166,7 +151,6 @@ class RewardCampaignUpdate(BaseModel):
     description: str | None = None
     reward_type: RewardType | None = None
     reward_value: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
-    reward_cost: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     max_discount_amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     minimum_purchase_amount: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)

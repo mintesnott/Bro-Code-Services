@@ -43,6 +43,7 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
         CheckConstraint("stock_quantity >= 0", name="ck_products_stock_quantity_nonnegative"),
         CheckConstraint("reserved_quantity >= 0", name="ck_products_reserved_quantity_nonnegative"),
         CheckConstraint("reserved_quantity <= stock_quantity", name="ck_products_reserved_not_above_stock"),
+        CheckConstraint("cost_price IS NULL OR cost_price >= 0", name="ck_products_cost_price_nonnegative"),
     )
 
     category_id: Mapped[uuid.UUID] = mapped_column(
@@ -51,6 +52,7 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(150))
     description: Mapped[str | None] = mapped_column(Text)
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    cost_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), default="ETB")
     details: Mapped[dict | None] = mapped_column(JSONB)       # e.g. {"data": "1GB", "validity": "24h"}
     input_fields: Mapped[list | None] = mapped_column(JSONB)  # what the customer must provide

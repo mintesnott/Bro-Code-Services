@@ -105,6 +105,41 @@ async def _resolve_reward_product(
     return product
 
 
+def _calculate_reward_cost(payload: RewardCampaignCreate, product: Product | None) -> Decimal | None:
+    cost: Decimal | None = None
+
+    if payload.campaign_type == CampaignType.DISCOUNT:
+        if payload.reward_type == RewardType.PERCENTAGE:
+            cost = payload.max_discount_amount
+        else:
+            cost = payload.reward_value
+    elif payload.reward_type == RewardType.STORE_CREDIT:
+        cost = payload.reward_value
+    elif payload.reward_type in (RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT):
+        if product is None or product.cost_price is None:
+            raise HTTPException(
+                422,
+                "Set an acquisition cost for the selected reward product first",
+            )
+        cost = product.cost_price * payload.reward_quantity
+
+    if cost is None:
+        return None
+
+    if payload.campaign_type == CampaignType.REFERRAL:
+        total_budget = cost * (payload.max_winners or 0)
+    else:
+        total_budget = cost
+
+    if total_budget > payload.budget_limit:
+        raise HTTPException(
+            422,
+            "The calculated reward cost exceeds the campaign budget limit",
+        )
+
+    return cost.quantize(Decimal("0.01"))
+
+
 async def _lock_campaign(db: DbSession, campaign_id: uuid.UUID) -> RewardCampaign:
     campaign = await db.scalar(
         select(RewardCampaign)
@@ -128,13 +163,16 @@ async def create_campaign(
     eligible_products = await _resolve_eligible_products(
         db, payload.campaign_type, payload.eligible_product_ids
     )
-    await _resolve_reward_product(
+    reward_product = await _resolve_reward_product(
         db,
         payload.campaign_type,
         payload.reward_type,
         payload.reward_product_id,
         payload.reward_quantity,
     )
+    reward_cost = _calculate_reward_cost(payload, reward_product)
+    if reward_cost is not None:
+        data["reward_cost"] = reward_cost
 
     campaign = RewardCampaign(
         **data,
@@ -219,16 +257,20 @@ async def update_campaign(
     except Exception as exc:
         raise HTTPException(422, str(exc)) from exc
 
-    await _resolve_reward_product(
+    reward_product = await _resolve_reward_product(
         db,
         validated.campaign_type,
         validated.reward_type,
         validated.reward_product_id,
         validated.reward_quantity,
     )
+    reward_cost = _calculate_reward_cost(validated, reward_product)
 
     for field, value in validated.model_dump(exclude={"eligible_product_ids"}).items():
         setattr(campaign, field, value)
+
+    if reward_cost is not None:
+        campaign.reward_cost = reward_cost
 
     if "eligible_product_ids" in payload.model_fields_set:
         campaign.eligible_products = await _resolve_eligible_products(

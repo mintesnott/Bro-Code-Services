@@ -52,6 +52,7 @@ class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     description: str | None = None
     price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    cost_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3)
     details: dict | None = None
     input_fields: list[InputField] | None = None
@@ -65,6 +66,7 @@ class ProductUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     description: str | None = None
     price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    cost_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     details: dict | None = None
     input_fields: list[InputField] | None = None
@@ -81,6 +83,7 @@ class ProductOut(BaseModel):
     name: str
     description: str | None
     price: Decimal
+    cost_price: Decimal | None
     currency: str
     details: dict | None
     input_fields: list[dict] | None

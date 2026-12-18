@@ -41,6 +41,7 @@ interface Delivery {
 interface Product {
   id: string
   name: string
+  cost_price: string | null
   is_active: boolean
 }
 
@@ -159,7 +160,6 @@ const emptyCampaign = {
   campaign_type: 'referral' as CampaignType,
   reward_type: 'store_credit' as RewardType,
   reward_value: '10',
-  reward_cost: '10',
   currency: 'ETB',
   reward_product_id: '',
   reward_quantity: '1',
@@ -414,7 +414,6 @@ export default function RewardsPage() {
       campaign_type: item.campaign_type,
       reward_type: item.reward_type,
       reward_value: item.reward_value,
-      reward_cost: item.reward_cost,
       currency: item.currency,
       reward_product_id: item.reward_product_id ?? '',
       reward_quantity: String(item.reward_quantity ?? 1),
@@ -441,7 +440,6 @@ export default function RewardsPage() {
       ...(editingCampaign ? {} : { campaign_type: form.campaign_type }),
       reward_type: form.reward_type,
       reward_value: form.reward_value,
-      reward_cost: form.reward_cost,
       currency: form.currency.toUpperCase(),
       minimum_paid_orders: Number(form.minimum_paid_orders),
       referrals_required: Number(form.referrals_required),
@@ -1335,9 +1333,8 @@ export default function RewardsPage() {
               }} className={inputClass}>{campaignTypes.map((item) => <option key={item} value={item}>{label(item)}</option>)}</select></div>
               <div><label className={labelClass}>Reward type *</label><select value={campaignForm.reward_type} onChange={(event) => setCampaignForm({ ...campaignForm, reward_type: event.target.value as RewardType })} className={inputClass}>{rewardTypes.filter((item) => campaignForm.campaign_type === 'discount' ? ['percentage', 'fixed_amount'].includes(item) : item !== 'percentage' && item !== 'fixed_amount').map((item) => <option key={item} value={item}>{label(item)}</option>)}</select></div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div><label className={labelClass}>Reward value *</label><input required type="number" min="0" step="0.01" value={campaignForm.reward_value} onChange={(event) => setCampaignForm({ ...campaignForm, reward_value: event.target.value })} className={inputClass} /></div>
-              <div><label className={labelClass}>Reward cost *</label><input required type="number" min="0.01" step="0.01" value={campaignForm.reward_cost} onChange={(event) => setCampaignForm({ ...campaignForm, reward_cost: event.target.value })} className={inputClass} /></div>
               <div><label className={labelClass}>Currency</label><input required minLength={3} maxLength={3} value={campaignForm.currency} onChange={(event) => setCampaignForm({ ...campaignForm, currency: event.target.value })} className={inputClass} /></div>
             </div>
             {['free_addon', 'physical_gift'].includes(campaignForm.reward_type) && (
@@ -1352,7 +1349,9 @@ export default function RewardsPage() {
                   >
                     <option value="">Select an active product</option>
                     {products.filter((item) => item.is_active).map((item) => (
-                      <option key={item.id} value={item.id}>{item.name}</option>
+                      <option key={item.id} value={item.id}>
+                        {item.name} ? acquisition cost: {item.cost_price === null ? 'not set' : `${item.cost_price} ETB`}
+                      </option>
                     ))}
                   </select>
                 </div>

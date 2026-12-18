@@ -78,9 +78,6 @@ async def assign_personal_gift(
         if assigned_count >= campaign.max_claims:
             raise HTTPException(409, "The campaign has reached its assignment limit.")
 
-    if campaign.reward_cost <= 0:
-        raise HTTPException(409, "Personal-gift reward cost must be positive.")
-
     product = None
     if campaign.reward_type == RewardType.STORE_CREDIT:
         if campaign.reward_value <= 0:

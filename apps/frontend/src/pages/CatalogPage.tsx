@@ -26,6 +26,7 @@ interface Product {
   name: string
   description: string | null
   price: string
+  cost_price: string | null
   currency: string
   stock_quantity: number
   reserved_quantity: number
@@ -119,6 +120,7 @@ export default function CatalogPage() {
     name: '',
     description: '',
     price: '',
+    cost_price: '',
     currency: 'ETB',
     stock_quantity: '0',
     details: '{}',
@@ -228,6 +230,7 @@ export default function CatalogPage() {
       name: '',
       description: '',
       price: '',
+      cost_price: '',
       currency: 'ETB',
       stock_quantity: '0',
       details: '{}',
@@ -245,6 +248,7 @@ export default function CatalogPage() {
       name: product.name,
       description: product.description ?? '',
       price: product.price,
+      cost_price: product.cost_price ?? '',
       currency: product.currency,
       stock_quantity: String(product.stock_quantity),
       details: JSON.stringify(product.details ?? {}, null, 2),
@@ -332,6 +336,7 @@ export default function CatalogPage() {
       name: productForm.name.trim(),
       description: productForm.description.trim() || null,
       price: productForm.price,
+      cost_price: productForm.cost_price.trim() || null,
       currency: productForm.currency.toUpperCase(),
       stock_quantity: Number(productForm.stock_quantity),
       details,
@@ -866,6 +871,22 @@ export default function CatalogPage() {
                   className={inputClass}
                 />
               </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>Acquisition cost (ETB) *</label>
+              <input
+                required={!editingProduct}
+                type="number"
+                min="0"
+                step="0.01"
+                value={productForm.cost_price}
+                onChange={(event) => setProductForm({ ...productForm, cost_price: event.target.value })}
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-slate-500">
+                Your cost to acquire or provide this product, not its selling price.
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">

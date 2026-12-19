@@ -429,3 +429,138 @@ def test_buy_now_reward_rejection_preserves_purchase_and_shows_reason(monkeypatc
         assert "reward_code_unavailable" in message.answer.await_args.args[0]
 
     asyncio.run(run())
+
+def test_buy_now_reward_code_valid_preview_is_stored(monkeypatch):
+    async def run():
+        state = FakeState()
+        state.data = {
+            "product_id": 77,
+            "answers": {"email": "test@example.com"},
+            "is_gift": False,
+        }
+        message = make_message("  SAVE10  ")
+        preview = {
+            "is_valid": True,
+            "discount_amount": "10.00",
+            "total_amount": "90.00",
+        }
+        backend = SimpleNamespace(
+            upsert_customer=AsyncMock(),
+            preview_order_reward=AsyncMock(return_value=preview),
+        )
+        refresh_confirmation = AsyncMock()
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value="en"))
+        monkeypatch.setattr(handlers, "_ensure_customer", AsyncMock())
+        monkeypatch.setattr(handlers, "_show_confirm", refresh_confirmation)
+
+        await handlers.buy_now_reward_code_message(
+            message, state, object(), backend
+        )
+
+        backend.preview_order_reward.assert_awaited_once_with(
+            12345,
+            [{
+                "product_id": 77,
+                "quantity": 1,
+                "customer_input": {"email": "test@example.com"},
+                "is_gift": False,
+            }],
+            "SAVE10",
+        )
+        assert state.data["buy_now_reward_code"] == "SAVE10"
+        assert state.data["buy_now_reward_preview"] == preview
+        assert state.state is None
+        refresh_confirmation.assert_awaited_once_with(message, state, "en")
+        message.answer.assert_not_awaited()
+
+    asyncio.run(run())
+
+
+def test_buy_now_reward_code_invalid_preview_is_not_stored(monkeypatch):
+    async def run():
+        state = FakeState()
+        state.data = {
+            "product_id": 77,
+            "product_name": "Test Product",
+            "answers": {},
+            "is_gift": False,
+        }
+        message = make_message("INVALID")
+        backend = SimpleNamespace(
+            upsert_customer=AsyncMock(),
+            preview_order_reward=AsyncMock(return_value={
+                "is_valid": False,
+                "message": "This code is not valid.",
+            }),
+        )
+        refresh_confirmation = AsyncMock()
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value="en"))
+        monkeypatch.setattr(handlers, "_ensure_customer", AsyncMock())
+        monkeypatch.setattr(handlers, "_show_confirm", refresh_confirmation)
+        monkeypatch.setattr(
+            handlers,
+            "t",
+            lambda lang, key, **kwargs: f"{key}: {kwargs.get('message', '')}",
+        )
+
+        await handlers.buy_now_reward_code_message(
+            message, state, object(), backend
+        )
+
+        backend.preview_order_reward.assert_awaited_once()
+        assert "buy_now_reward_code" not in state.data
+        assert "buy_now_reward_preview" not in state.data
+        assert state.data["product_id"] == 77
+        assert state.data["product_name"] == "Test Product"
+        assert state.data["answers"] == {}
+        assert state.state is None
+        message.answer.assert_awaited_once()
+        assert "This code is not valid." in message.answer.await_args.args[0]
+        refresh_confirmation.assert_awaited_once_with(message, state, "en")
+
+    asyncio.run(run())
+
+
+def test_buy_now_reward_code_backend_error_preserves_purchase(monkeypatch):
+    async def run():
+        state = FakeState()
+        state.state = handlers.Flow.buy_now_reward_code
+        state.data = {
+            "product_id": 77,
+            "product_name": "Test Product",
+            "answers": {},
+            "is_gift": False,
+        }
+        message = make_message("SAVE10")
+        backend = SimpleNamespace(
+            upsert_customer=AsyncMock(),
+            preview_order_reward=AsyncMock(
+                side_effect=handlers.BackendError(
+                    503, "service_unavailable", "Backend unavailable"
+                )
+            ),
+        )
+        show_error = AsyncMock()
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value="en"))
+        monkeypatch.setattr(handlers, "_ensure_customer", AsyncMock())
+        monkeypatch.setattr(handlers, "_error", show_error)
+
+        await handlers.buy_now_reward_code_message(
+            message, state, object(), backend
+        )
+
+        backend.preview_order_reward.assert_awaited_once()
+        assert state.data["product_id"] == 77
+        assert state.data["product_name"] == "Test Product"
+        assert state.data["answers"] == {}
+        assert "buy_now_reward_code" not in state.data
+        assert "buy_now_reward_preview" not in state.data
+        assert state.state == handlers.Flow.buy_now_reward_code
+        show_error.assert_awaited_once_with(
+            message, "en", backend.preview_order_reward.side_effect
+        )
+
+    asyncio.run(run())

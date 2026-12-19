@@ -98,6 +98,37 @@ def test_delivery_completed_notification_message(lang):
     assert "My Rewards" in message or "ሽልማቶቼ" in message
 
 
+@pytest.mark.parametrize(
+    ("delivery_pending", "expected"),
+    [
+        (False, "credited"),
+        (True, "awarded"),
+    ],
+)
+def test_referral_reward_issued_notification(delivery_pending, expected):
+    item = {
+        **GIFT_ITEM,
+        "event_type": "referral_reward_issued",
+        "payload": {
+            "campaign_name": "Referral Campaign",
+            "reward_value": "250.00",
+            "currency": "ETB",
+            "delivery_pending": delivery_pending,
+        },
+    }
+
+    message = _notification_message(item, "en")
+
+    assert expected in message.lower()
+    assert "Referral Campaign" in message
+    assert "250.00 ETB" in message
+    assert "My Rewards" in message
+    if delivery_pending:
+        assert "Delivery is pending" in message
+    else:
+        assert "Delivery is pending" not in message
+
+
 def test_notification_message_escapes_untrusted_values():
     item = {
         **DELIVERY_ITEM,

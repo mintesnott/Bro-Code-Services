@@ -13,6 +13,7 @@ dependencies = [
     "python-multipart>=0.0.33",
     "redis>=8.1.0",
     "sqlalchemy>=2.0,<2.1",
+    "tzdata>=2026.6",
     "uvicorn[standard]>=0.54.0",
 ]
 

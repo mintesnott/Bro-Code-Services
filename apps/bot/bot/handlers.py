@@ -815,7 +815,49 @@ async def create_referral_link(
 
         invite_url = f"https://t.me/{bot_user.username}?start={invite['start_parameter']}"
         share_url = f"https://t.me/share/url?url={quote(invite_url, safe='')}"
-        message = f"{t(lang, 'referral_link_ready')}\n\n<code>{esc(invite_url)}</code>"
+        message_lines = [
+            t(lang, "referral_link_ready"),
+            "",
+            t(lang, "referral_campaign", name=esc(str(invite.get("name") or "Referral"))),
+        ]
+        if invite.get("description"):
+            message_lines.append(esc(str(invite["description"])))
+
+        products = invite.get("eligible_product_names") or []
+        product_names = ", ".join(esc(str(name)) for name in products)
+        if product_names:
+            message_lines.append(
+                t(lang, "referral_eligible_products", products=product_names)
+            )
+        if invite.get("minimum_qualifying_order_amount") is not None:
+            message_lines.append(
+                t(
+                    lang,
+                    "referral_minimum_purchase",
+                    value=money(invite["minimum_qualifying_order_amount"]),
+                    currency=esc(str(invite.get("currency") or "ETB")),
+                )
+            )
+        message_lines.extend([
+            t(
+                lang,
+                "referral_reward",
+                value=money(invite["reward_value"]),
+                currency=esc(str(invite.get("currency") or "ETB")),
+                reward_type=esc(str(invite.get("reward_type") or "")),
+            ),
+            t(lang, "referral_target", count=invite["referrals_required"]),
+        ])
+        if invite.get("max_winners") is not None:
+            message_lines.append(
+                t(lang, "referral_max_winners", count=invite["max_winners"])
+            )
+        if invite.get("expires_at"):
+            message_lines.append(
+                t(lang, "referral_invite_expires", date=esc(_date(invite["expires_at"])))
+            )
+        message_lines.extend(["", f"<code>{esc(invite_url)}</code>"])
+        message = "\n".join(message_lines)
         await _send(
             call,
             message,
@@ -939,6 +981,29 @@ async def show_referrals(
         ])
         if campaign.get("description"):
             lines.append(esc(campaign["description"]))
+        products = campaign.get("eligible_product_names") or []
+        product_names = ", ".join(esc(str(name)) for name in products)
+        if product_names:
+            lines.append(
+                t(lang, "referral_eligible_products", products=product_names)
+            )
+        if campaign.get("minimum_qualifying_order_amount") is not None:
+            lines.append(
+                t(
+                    lang,
+                    "referral_minimum_purchase",
+                    value=money(campaign["minimum_qualifying_order_amount"]),
+                    currency=esc(str(campaign.get("currency") or "ETB")),
+                )
+            )
+        if campaign.get("max_winners") is not None:
+            lines.append(
+                t(lang, "referral_max_winners", count=campaign["max_winners"])
+            )
+        if campaign.get("ends_at"):
+            lines.append(
+                t(lang, "referral_campaign_ends", date=esc(_date(campaign["ends_at"])))
+            )
         lines.extend([
             t(lang, "referral_reward",
               value=money(campaign["reward_value"]),

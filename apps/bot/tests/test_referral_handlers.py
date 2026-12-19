@@ -21,6 +21,10 @@ def test_referral_screen_displays_campaign_and_customer_progress(monkeypatch, la
                 "currency": "ETB",
                 "reward_type": "store_credit",
                 "referrals_required": 3,
+                "eligible_product_names": ["Referral Test Product"],
+                "minimum_qualifying_order_amount": "50",
+                "max_winners": 4,
+                "ends_at": "2026-12-31T23:59:00+03:00",
             },
             {
                 "campaign_id": "ref-2",
@@ -67,6 +71,10 @@ def test_referral_screen_displays_campaign_and_customer_progress(monkeypatch, la
         assert "1" in message
         assert "3" in message
         assert "FULFILLED" in message
+        assert "Referral Test Product" in message
+        assert "50.00" in message
+        assert "4" in message
+        assert "31/12/2026" in message
 
         # The second campaign has no separate progress record.
         # Its campaign data should be used as the fallback.
@@ -163,5 +171,71 @@ def test_milestone_screen_uses_real_line_breaks(monkeypatch, lang):
 
         assert "\\n" not in captured["message"]
         assert "\n" in captured["message"]
+
+    asyncio.run(run())
+
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_referral_invite_displays_terms_without_internal_ids(monkeypatch, lang):
+    async def run():
+        invite = {
+            "start_parameter": "ref_test_token",
+            "name": "Invite and Earn",
+            "description": "Invite friends to qualify",
+            "eligible_product_names": ["Referral Test Product"],
+            "minimum_qualifying_order_amount": "75",
+            "reward_type": "store_credit",
+            "reward_value": "250",
+            "currency": "ETB",
+            "referrals_required": 3,
+            "max_winners": 5,
+            "expires_at": "2026-12-31T23:59:00+03:00",
+            "campaign_id": "internal-campaign-id",
+            "eligible_product_ids": ["internal-product-id"],
+        }
+        backend = SimpleNamespace(
+            create_referral_invite=AsyncMock(return_value=invite)
+        )
+        call = SimpleNamespace(
+            from_user=SimpleNamespace(id=12345),
+            data="refinvite:internal-campaign-id",
+        )
+        bot = SimpleNamespace(
+            get_me=AsyncMock(
+                return_value=SimpleNamespace(username="urbrocodebot")
+            )
+        )
+        captured = {}
+
+        async def fake_send(target, message, markup=None):
+            captured["message"] = message
+            captured["markup"] = markup
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value=lang))
+        monkeypatch.setattr(handlers, "_send", fake_send)
+
+        await handlers.create_referral_link(
+            call, bot, object(), backend
+        )
+
+        backend.create_referral_invite.assert_awaited_once_with(
+            12345, "internal-campaign-id"
+        )
+        bot.get_me.assert_awaited_once()
+
+        message = captured["message"]
+        assert "Invite and Earn" in message
+        assert "Referral Test Product" in message
+        assert "75.00" in message
+        assert "250.00" in message
+        assert "ETB" in message
+        assert "3" in message
+        assert "5" in message
+        assert "31/12/2026" in message
+        assert "internal-campaign-id" not in message
+        assert "internal-product-id" not in message
+        assert "https://t.me/urbrocodebot?start=ref_test_token" in message
+        assert captured["markup"] is not None
 
     asyncio.run(run())

@@ -5,7 +5,15 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Customer, Order, OrderItem, Product, Service, ServiceTransaction
+from app.models import (
+    Customer,
+    Order,
+    OrderItem,
+    Product,
+    RewardCustomerNotificationOutbox,
+    Service,
+    ServiceTransaction,
+)
 from app.models.rewards import (
     CampaignType,
     Referral,
@@ -194,6 +202,25 @@ async def _issue_qualified_referral_reward(
         )
     else:
         await create_reward_delivery(db, campaign, claim)
+
+    referrer = await db.get(Customer, referrer_id)
+    if referrer is not None and referrer.telegram_id is not None:
+        db.add(
+            RewardCustomerNotificationOutbox(
+                claim_id=claim.id,
+                event_type="referral_reward_issued",
+                recipient_telegram_id=referrer.telegram_id,
+                payload={
+                    "campaign_name": campaign.name,
+                    "reward_type": campaign.reward_type.value,
+                    "reward_value": str(campaign.reward_value),
+                    "currency": campaign.currency,
+                    "delivery_pending": (
+                        campaign.reward_type != RewardType.STORE_CREDIT
+                    ),
+                },
+            )
+        )
 
     # The claim is now allocated. Deactivate immediately if this used
     # the final reward slot; the scheduled end date remains unchanged.

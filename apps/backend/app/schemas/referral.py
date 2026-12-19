@@ -14,6 +14,15 @@ class BotReferralInviteOut(BaseModel):
     campaign_id: uuid.UUID
     start_parameter: str
     expires_at: datetime | None
+    name: str
+    description: str | None
+    eligible_product_names: list[str] = Field(default_factory=list)
+    reward_type: str
+    reward_value: Decimal
+    currency: str
+    referrals_required: int
+    minimum_qualifying_order_amount: Decimal | None
+    max_winners: int | None
 
 
 class ReferralCodeIn(BaseModel):
@@ -29,6 +38,8 @@ class BotReferralCampaignOut(BaseModel):
     currency: str
     referrals_required: int
     minimum_qualifying_order_amount: Decimal | None
+    eligible_product_names: list[str] = Field(default_factory=list)
+    max_winners: int | None
     starts_at: datetime
     ends_at: datetime | None
 

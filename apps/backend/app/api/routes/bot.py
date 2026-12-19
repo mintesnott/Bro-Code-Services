@@ -814,6 +814,10 @@ async def list_referral_campaigns(db: DbSession):
             currency=campaign.currency,
             referrals_required=campaign.referrals_required,
             minimum_qualifying_order_amount=campaign.minimum_qualifying_order_amount,
+            eligible_product_names=[
+                product.name for product in campaign.eligible_products
+            ],
+            max_winners=campaign.max_winners,
             starts_at=campaign.starts_at,
             ends_at=campaign.ends_at,
         )
@@ -880,6 +884,10 @@ async def referral_progress(telegram_id: int, db: DbSession):
                 currency=campaign.currency,
                 referrals_required=campaign.referrals_required,
                 minimum_qualifying_order_amount=campaign.minimum_qualifying_order_amount,
+                eligible_product_names=[
+                    product.name for product in campaign.eligible_products
+                ],
+                max_winners=campaign.max_winners,
                 starts_at=campaign.starts_at,
                 ends_at=campaign.ends_at,
                 pending_referrals=pending,
@@ -924,6 +932,17 @@ async def create_referral_invite(
         campaign_id=campaign.id,
         start_parameter=raw_token,
         expires_at=invite.expires_at,
+        name=campaign.name,
+        description=campaign.description,
+        eligible_product_names=[
+            product.name for product in campaign.eligible_products
+        ],
+        reward_type=campaign.reward_type.value,
+        reward_value=campaign.reward_value,
+        currency=campaign.currency,
+        referrals_required=campaign.referrals_required,
+        minimum_qualifying_order_amount=campaign.minimum_qualifying_order_amount,
+        max_winners=campaign.max_winners,
     )
 
 

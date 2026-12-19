@@ -37,7 +37,7 @@ async def _setup_referral_case(
         role="super_admin",
     )
 
-    referrer = Customer(full_name="Referrer")
+    referrer = Customer(full_name="Referrer", telegram_id=123456789)
     referred = Customer(full_name="Referred")
     unrelated = Customer(full_name="Unrelated")
     blocked = Customer(full_name="Blocked", is_blocked=True)
@@ -207,6 +207,9 @@ async def test_qualifying_transaction_qualifies_referral_and_issues_reward(db):
 
 @pytest.mark.asyncio
 async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
+    from sqlalchemy import func, select
+
+    from app.models.reward_notification import RewardCustomerNotificationOutbox
     case = await _setup_referral_case(db, budget=Decimal("5.00"))
 
     _, qualified, issued = await _record_order(
@@ -217,6 +220,12 @@ async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
     assert qualified == 1
     assert issued == 0
     assert case["referral"].status == ReferralStatus.QUALIFIED
+    notification_count = await db.scalar(
+        select(func.count(RewardCustomerNotificationOutbox.id)).where(
+            RewardCustomerNotificationOutbox.event_type == "referral_reward_issued"
+        )
+    )
+    assert notification_count == 0
 
     case["campaign"].budget_limit = Decimal("100.00")
     await db.flush()
@@ -245,6 +254,12 @@ async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
     assert claim.status == RewardClaimStatus.FULFILLED
     assert case["campaign"].reserved_budget == Decimal("0.00")
     assert case["campaign"].spent_budget == Decimal("10.00")
+    notification_count = await db.scalar(
+        select(func.count(RewardCustomerNotificationOutbox.id)).where(
+            RewardCustomerNotificationOutbox.event_type == "referral_reward_issued"
+        )
+    )
+    assert notification_count == 1
 
 
 @pytest.mark.asyncio
@@ -349,8 +364,9 @@ async def test_unrelated_customer_order_can_trigger_existing_reward_retry(db):
 
 @pytest.mark.asyncio
 async def test_automatic_referral_reward_is_idempotent(db):
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
+    from app.models.reward_notification import RewardCustomerNotificationOutbox
     from app.models.wallet import WalletAccount, WalletTransaction
     from app.services.referrals import qualify_referrals_for_completed_order
 
@@ -408,7 +424,13 @@ async def test_automatic_referral_reward_is_idempotent(db):
     )
     assert qualified_again == 0
     assert issued_again == 0
-
+    notification_count = await db.scalar(
+        select(func.count(RewardCustomerNotificationOutbox.id)).where(
+            RewardCustomerNotificationOutbox.claim_id == claim.id,
+            RewardCustomerNotificationOutbox.event_type == "referral_reward_issued",
+        )
+    )
+    assert notification_count == 1
 
     _, _, issued_again = await _record_order(
         db,

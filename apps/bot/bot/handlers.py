@@ -104,6 +104,15 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
         await _send(target, t(lang, "wallet_insufficient_balance"))
         return
 
+    if (
+        isinstance(exc, BackendError)
+        and exc.status == 409
+        and exc.message.casefold()
+        == "you have already received the reward available for this referral campaign."
+    ):
+        await _send(target, t(lang, "referral_reward_already_received"))
+        return
+
     unreachable = isinstance(exc, BackendError) and exc.status == 0
     if not unreachable:
         status = getattr(exc, "status", "?")

@@ -176,3 +176,36 @@ def test_discount_campaign_claim_failure(monkeypatch):
         assert captured["message"] == t("en", "campaign_claim_failed")
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_referral_invite_already_rewarded_shows_friendly_message(monkeypatch, lang):
+    async def run():
+        from bot.api import BackendError
+
+        call = SimpleNamespace(
+            data="referralinvite:campaign-1",
+            from_user=SimpleNamespace(id=12345),
+        )
+        backend = SimpleNamespace(
+            create_referral_invite=AsyncMock(
+                side_effect=BackendError(
+                    status=409,
+                    code=None,
+                    message="You have already received the reward available for this referral campaign.",
+                )
+            )
+        )
+        captured = {}
+
+        async def fake_send(target, message, markup=None):
+            captured["message"] = message
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value=lang))
+        monkeypatch.setattr(handlers, "_send", fake_send)
+
+        await handlers.create_referral_link(call, object(), object(), backend)
+
+        assert captured["message"] == t(lang, "referral_reward_already_received")
+
+    asyncio.run(run())

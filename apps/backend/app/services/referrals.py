@@ -1,10 +1,6 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models import (
     Customer,
     Order,
@@ -32,6 +28,9 @@ from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,
@@ -40,6 +39,38 @@ ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.REDEEMED,
     RewardClaimStatus.FULFILLED,
 )
+
+ACTIVE_REFERRAL_CLAIM_STATUSES = (
+    RewardClaimStatus.RESERVED,
+    RewardClaimStatus.LATE_RESERVED,
+    RewardClaimStatus.APPROVED,
+    RewardClaimStatus.AWARDED,
+    RewardClaimStatus.REDEEMED,
+    RewardClaimStatus.LATE_REDEEMED,
+    RewardClaimStatus.FULFILLED,
+)
+
+ISSUED_REFERRAL_CLAIM_STATUSES = (
+    RewardClaimStatus.AWARDED,
+    RewardClaimStatus.REDEEMED,
+    RewardClaimStatus.LATE_REDEEMED,
+    RewardClaimStatus.FULFILLED,
+)
+
+
+async def has_issued_referral_reward(
+    db: AsyncSession,
+    campaign_id: uuid.UUID,
+    referrer_id: uuid.UUID,
+) -> bool:
+    claim_id = await db.scalar(
+        select(RewardClaim.id).where(
+            RewardClaim.campaign_id == campaign_id,
+            RewardClaim.customer_id == referrer_id,
+            RewardClaim.status.in_(ISSUED_REFERRAL_CLAIM_STATUSES),
+        )
+    )
+    return claim_id is not None
 
 
 async def _deactivate_campaign_if_exhausted(
@@ -107,6 +138,7 @@ async def _issue_qualified_referral_reward(
         select(RewardClaim.id).where(
             RewardClaim.campaign_id == campaign.id,
             RewardClaim.customer_id == referrer_id,
+            RewardClaim.status.in_(ACTIVE_REFERRAL_CLAIM_STATUSES),
         )
     )
     if existing_claim is not None:

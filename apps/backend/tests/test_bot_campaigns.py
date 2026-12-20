@@ -3,11 +3,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
-
 from app.models import Customer, Order, OrderStatus
+from app.models.referral import ReferralInvite
 from app.models.rewards import (
     CampaignType,
+    Referral,
     RewardCampaign,
     RewardClaim,
     RewardClaimStatus,
@@ -16,6 +16,8 @@ from app.models.rewards import (
     RewardTransactionType,
     RewardType,
 )
+from sqlalchemy import select
+
 from tests.helpers import API, register_customer
 
 
@@ -43,6 +45,141 @@ async def _create_discount_campaign(db):
     await db.commit()
     await db.refresh(campaign)
     return campaign
+
+
+
+async def _create_referral_campaign(db):
+    now = datetime.now(UTC)
+    campaign = RewardCampaign(
+        name="Bot referral restriction test",
+        campaign_type=CampaignType.REFERRAL,
+        reward_type=RewardType.STORE_CREDIT,
+        reward_value=Decimal("1.00"),
+        reward_cost=Decimal("1.00"),
+        currency="ETB",
+        referrals_required=1,
+        minimum_qualifying_order_amount=Decimal("5.00"),
+        max_winners=10,
+        budget_limit=Decimal("100.00"),
+        reserved_budget=Decimal("0.00"),
+        spent_budget=Decimal("0.00"),
+        starts_at=now - timedelta(days=1),
+        ends_at=now + timedelta(days=7),
+        is_active=True,
+    )
+    db.add(campaign)
+    await db.commit()
+    await db.refresh(campaign)
+    return campaign
+
+
+@pytest.mark.parametrize(
+    "status",
+    [RewardClaimStatus.FULFILLED, RewardClaimStatus.REDEEMED],
+)
+async def test_issued_referral_reward_blocks_new_invite(client, bot_h, db, status):
+    await register_customer(client, bot_h)
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    campaign = await _create_referral_campaign(db)
+    db.add(
+        RewardClaim(
+            campaign_id=campaign.id,
+            customer_id=customer.id,
+            status=status,
+            claimed_at=datetime.now(UTC),
+        )
+    )
+    await db.commit()
+
+    response = await client.post(
+        f"{API}/bot/referrals/invites",
+        headers=bot_h,
+        json={"telegram_id": 1001, "campaign_id": str(campaign.id)},
+    )
+
+    assert response.status_code == 409
+    assert "already received the reward" in response.json()["detail"]
+
+
+async def test_old_invite_does_not_attribute_customer_after_reward_issued(
+    client, bot_h, db
+):
+    await register_customer(client, bot_h)
+    referrer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    campaign = await _create_referral_campaign(db)
+    raw_token = "previously-generated-referral-token"
+
+    db.add_all([
+        RewardClaim(
+            campaign_id=campaign.id,
+            customer_id=referrer.id,
+            status=RewardClaimStatus.FULFILLED,
+            claimed_at=datetime.now(UTC),
+        ),
+        ReferralInvite(
+            campaign_id=campaign.id,
+            referrer_customer_id=referrer.id,
+            code_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+            expires_at=campaign.ends_at,
+            is_active=True,
+        ),
+    ])
+    await db.commit()
+
+    response = await client.put(
+        f"{API}/bot/customers",
+        headers=bot_h,
+        json={
+            "telegram_id": 1002,
+            "full_name": "New Referred Customer",
+            "referral_code": raw_token,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    referred = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1002)
+    )
+    assert referred is not None
+    referral = await db.scalar(
+        select(Referral).where(
+            Referral.campaign_id == campaign.id,
+            Referral.referred_customer_id == referred.id,
+        )
+    )
+    assert referral is None
+
+
+async def test_rejected_referral_claim_does_not_block_new_invite(
+    client, bot_h, db
+):
+    await register_customer(client, bot_h)
+    customer = await db.scalar(
+        select(Customer).where(Customer.telegram_id == 1001)
+    )
+    campaign = await _create_referral_campaign(db)
+    db.add(
+        RewardClaim(
+            campaign_id=campaign.id,
+            customer_id=customer.id,
+            status=RewardClaimStatus.REJECTED,
+            claimed_at=datetime.now(UTC),
+        )
+    )
+    await db.commit()
+
+    response = await client.post(
+        f"{API}/bot/referrals/invites",
+        headers=bot_h,
+        json={"telegram_id": 1001, "campaign_id": str(campaign.id)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["start_parameter"]
 
 
 async def test_customer_can_claim_discount_campaign_and_receive_one_time_code(

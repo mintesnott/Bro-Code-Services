@@ -5,12 +5,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
-
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
@@ -124,7 +118,10 @@ from app.services.orders import (
     now_utc,
 )
 from app.services.payments import submit_claim
-from app.services.referrals import qualify_referrals_for_completed_order
+from app.services.referrals import (
+    has_issued_referral_reward,
+    qualify_referrals_for_completed_order,
+)
 from app.services.rewards import (
     create_customer_claim,
     release_order_discount,
@@ -140,6 +137,11 @@ from app.services.wallet_deposits import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -917,6 +919,12 @@ async def create_referral_invite(
     ):
         raise HTTPException(404, "Active referral campaign not found.")
 
+    if await has_issued_referral_reward(db, campaign.id, customer.id):
+        raise HTTPException(
+            409,
+            "You have already received the reward available for this referral campaign.",
+        )
+
     raw_token = secrets.token_urlsafe(32)
     invite = ReferralInvite(
         campaign_id=campaign.id,
@@ -988,8 +996,16 @@ async def upsert_customer(payload: CustomerUpsert, db: DbSession):
             referrer = await db.get(Customer, invite.referrer_customer_id)
             now = now_utc()
 
+            referrer_already_rewarded = (
+                referrer is not None
+                and await has_issued_referral_reward(
+                    db, campaign.id, invite.referrer_customer_id
+                )
+            ) if campaign is not None else False
+
             invite_valid = (
                 referrer is not None
+                and not referrer_already_rewarded
                 and not referrer.is_blocked
                 and campaign is not None
                 and campaign.campaign_type == CampaignType.REFERRAL

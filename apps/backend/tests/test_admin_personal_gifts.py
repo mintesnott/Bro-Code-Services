@@ -233,7 +233,7 @@ async def test_personal_gift_delivery_failure_rolls_back_assignment(
 
 
 @pytest.mark.asyncio
-async def test_admin_assigns_physical_gift_and_creates_manual_delivery(
+async def test_admin_rejects_legacy_physical_gift_assignment_without_side_effects(
     client, db, admin_h, catalog
 ):
     customer, campaign = await _create_personal_gift(
@@ -242,25 +242,34 @@ async def test_admin_assigns_physical_gift_and_creates_manual_delivery(
 
     response = await _assign(client, admin_h, campaign.id, customer.id)
 
-    assert response.status_code == 200, response.text
-    claim_id = uuid.UUID(response.json()["id"])
-    assert response.json()["status"] == RewardClaimStatus.AWARDED.value
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == "Unsupported personal-gift reward type."
 
-    delivery = await db.scalar(
-        select(RewardDelivery).where(RewardDelivery.claim_id == claim_id)
-    )
-    outbox = await db.scalar(
-        select(RewardDeliveryOutbox).where(
-            RewardDeliveryOutbox.claim_id == claim_id
+    claim_count = await db.scalar(
+        select(func.count(RewardClaim.id)).where(
+            RewardClaim.campaign_id == campaign.id
         )
     )
+    transaction_count = await db.scalar(
+        select(func.count(RewardTransaction.id)).where(
+            RewardTransaction.campaign_id == campaign.id
+        )
+    )
+    delivery_count = await db.scalar(
+        select(func.count(RewardDelivery.id))
+    )
+    outbox_count = await db.scalar(
+        select(func.count(RewardDeliveryOutbox.id))
+    )
 
-    assert delivery is not None
-    assert delivery.product_id == catalog.p5.id
-    assert delivery.product_name_snapshot == catalog.p5.name
-    assert delivery.status == "pending"
-    assert outbox is not None
-    assert outbox.status == "pending"
+    await db.refresh(campaign)
+
+    assert claim_count == 0
+    assert transaction_count == 0
+    assert delivery_count == 0
+    assert outbox_count == 0
+    assert campaign.reserved_budget == Decimal("0.00")
+    assert campaign.spent_budget == Decimal("0.00")
 
 
 @pytest.mark.asyncio

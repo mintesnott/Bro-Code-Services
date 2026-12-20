@@ -34,6 +34,21 @@ DELIVERY_ITEM = {
 }
 
 
+MILESTONE_ITEM = {
+    **GIFT_ITEM,
+    "outbox_id": "milestone-outbox-123",
+    "lease_token": "milestone-lease-456",
+    "event_type": "milestone_reward_issued",
+    "payload": {
+        "campaign_name": "Five Order Milestone",
+        "reward_value": "25.00",
+        "currency": "ETB",
+        "product_name": "Bonus Package",
+        "delivery_pending": False,
+    },
+}
+
+
 class FakeBot:
     def __init__(self, failure=None):
         self.messages = []
@@ -129,6 +144,35 @@ def test_referral_reward_issued_notification(delivery_pending, expected):
         assert "Delivery is pending" not in message
 
 
+@pytest.mark.parametrize("lang", ["en", "am"])
+@pytest.mark.parametrize("delivery_pending", [False, True])
+def test_milestone_reward_issued_notification(lang, delivery_pending):
+    item = {
+        **MILESTONE_ITEM,
+        "payload": {
+            **MILESTONE_ITEM["payload"],
+            "delivery_pending": delivery_pending,
+        },
+    }
+
+    message = _notification_message(item, lang)
+
+    assert "Five Order Milestone" in message
+
+    if delivery_pending:
+        assert "Bonus Package" in message
+        if lang == "en":
+            assert "pending" in message
+    else:
+        assert "25.00" in message
+        assert "ETB" in message
+        if lang == "en":
+            assert "credited" in message
+
+    if lang == "am":
+        assert any(0x1200 <= ord(char) <= 0x137F for char in message)
+
+
 def test_notification_message_escapes_untrusted_values():
     item = {
         **DELIVERY_ITEM,
@@ -174,7 +218,7 @@ def test_unsupported_event_type_is_rejected():
 
 @pytest.mark.parametrize(
     ("item", "recipient_id"),
-    [(GIFT_ITEM, 123456789), (DELIVERY_ITEM, 123456789)],
+    [(GIFT_ITEM, 123456789), (DELIVERY_ITEM, 123456789), (MILESTONE_ITEM, 123456789)],
 )
 def test_successful_delivery_is_acknowledged(item, recipient_id):
     async def scenario():

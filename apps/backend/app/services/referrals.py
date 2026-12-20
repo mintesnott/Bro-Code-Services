@@ -1,6 +1,10 @@
 import uuid
 from datetime import UTC, datetime
 
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models import (
     Customer,
     Order,
@@ -28,9 +32,6 @@ from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
-from fastapi import HTTPException
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,
@@ -162,7 +163,6 @@ async def _issue_qualified_referral_reward(
     if campaign.reward_type not in (
         RewardType.STORE_CREDIT,
         RewardType.FREE_ADDON,
-        RewardType.PHYSICAL_GIFT,
     ):
         return 0
 

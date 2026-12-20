@@ -151,7 +151,6 @@ const campaignTypes: CampaignType[] = ['referral', 'discount', 'personal_gift', 
 
 const rewardTypes: RewardType[] = [
   'percentage', 'fixed_amount', 'store_credit', 'free_addon',
-  'physical_gift',
 ]
 
 const emptyCampaign = {
@@ -288,8 +287,16 @@ export default function RewardsPage() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [reload, setReload] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
 
   const [campaignModal, setCampaignModal] = useState(false)
+  const [campaignError, setCampaignError] = useState('')
+  const [pendingCampaignAction, setPendingCampaignAction] = useState<{
+    item: Campaign
+    action: 'activate' | 'deactivate'
+  } | null>(null)
+  const [campaignActionError, setCampaignActionError] = useState('')
+  const [campaignActionSaving, setCampaignActionSaving] = useState(false)
   const [editingCampaign, setEditingCampaign] = useState<Campaign | null>(null)
   const [campaignForm, setCampaignForm] = useState(emptyCampaign)
 
@@ -300,6 +307,7 @@ export default function RewardsPage() {
 
   const loadData = useCallback(async () => {
     if (!token) return
+    setCurrentTime(Date.now())
     setLoading(true)
     setError('')
 
@@ -398,6 +406,7 @@ export default function RewardsPage() {
   }), [campaigns])
 
   function openNewCampaign() {
+    setCampaignError('')
     setEditingCampaign(null)
     setCampaignForm({
       ...emptyCampaign,
@@ -407,6 +416,7 @@ export default function RewardsPage() {
   }
 
   function openEditCampaign(item: Campaign) {
+    setCampaignError('')
     setEditingCampaign(item)
     setCampaignForm({
       name: item.name,
@@ -444,7 +454,7 @@ export default function RewardsPage() {
       minimum_paid_orders: Number(form.minimum_paid_orders),
       referrals_required: Number(form.referrals_required),
       eligible_product_ids: ['referral', 'discount'].includes(form.campaign_type) ? form.eligible_product_ids : [],
-      reward_product_id: ['free_addon', 'physical_gift'].includes(form.reward_type) ? form.reward_product_id || null : null,
+      reward_product_id: form.reward_type === 'free_addon' ? form.reward_product_id || null : null,
       reward_quantity: Number(form.reward_quantity),
       max_claims: form.max_claims ? Number(form.max_claims) : null,
       max_winners: form.max_winners ? Number(form.max_winners) : null,
@@ -462,7 +472,7 @@ export default function RewardsPage() {
     event.preventDefault()
     if (!token || saving) return
     setSaving(true)
-    setError('')
+    setCampaignError('')
     setSuccess('')
 
     try {
@@ -479,22 +489,32 @@ export default function RewardsPage() {
       setSuccess(editingCampaign ? 'Campaign updated.' : 'Campaign created. Activate it when ready.')
       refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save campaign.')
+      setCampaignError(err instanceof Error ? err.message : 'Unable to save campaign.')
     } finally {
       setSaving(false)
     }
   }
 
-  async function campaignAction(item: Campaign, action: 'activate' | 'deactivate') {
-    if (!token) return
-    if (action === 'deactivate' && !window.confirm(`Deactivate "${item.name}"?`)) return
+  function requestCampaignAction(item: Campaign, action: 'activate' | 'deactivate') {
+    setCampaignActionError('')
+    setPendingCampaignAction({ item, action })
+  }
+
+  async function campaignAction() {
+    if (!token || !pendingCampaignAction || campaignActionSaving) return
+    const { item, action } = pendingCampaignAction
+    setCampaignActionSaving(true)
+    setCampaignActionError('')
     setError('')
     try {
       await apiRequest(`/admin/campaigns/${item.id}/${action}`, { method: 'POST' }, token)
+      setPendingCampaignAction(null)
       setSuccess(`Campaign ${action}d.`)
       refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Unable to ${action} campaign.`)
+      setCampaignActionError(err instanceof Error ? err.message : `Unable to ${action} campaign.`)
+    } finally {
+      setCampaignActionSaving(false)
     }
   }
 
@@ -668,14 +688,14 @@ export default function RewardsPage() {
                 Assign an active personal gift campaign directly to a customer.
               </p>
             </div>
-            {campaigns.filter((item) => item.campaign_type === 'personal_gift' && item.is_active).length === 0 ? (
+            {campaigns.filter((item) => item.campaign_type === 'personal_gift' && item.is_active && (!item.ends_at || new Date(item.ends_at).getTime() > currentTime)).length === 0 ? (
               <p className="text-sm text-slate-500">
                 No active personal gift campaigns. Create and activate one to assign gifts.
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3">
                 {campaigns
-                  .filter((item) => item.campaign_type === 'personal_gift' && item.is_active)
+                  .filter((item) => item.campaign_type === 'personal_gift' && item.is_active && (!item.ends_at || new Date(item.ends_at).getTime() > currentTime))
                   .map((item) => (
                     <div key={item.id} className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">
                       <div>
@@ -740,7 +760,7 @@ export default function RewardsPage() {
                             {!item.is_active && (
                               <button onClick={() => openEditCampaign(item)} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">Edit</button>
                             )}
-                            <button onClick={() => void campaignAction(item, item.is_active ? 'deactivate' : 'activate')} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">
+                            <button onClick={() => requestCampaignAction(item, item.is_active ? 'deactivate' : 'activate')} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100">
                               {item.is_active ? 'Deactivate' : 'Activate'}
                             </button>
                           </div>
@@ -1314,9 +1334,52 @@ export default function RewardsPage() {
         </Modal>
       )}
 
+      {pendingCampaignAction && (
+        <Modal
+          title={`${pendingCampaignAction.action === 'activate' ? 'Activate' : 'Deactivate'} campaign`}
+          onClose={() => {
+            if (!campaignActionSaving) setPendingCampaignAction(null)
+          }}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-slate-700">
+              Are you sure you want to {pendingCampaignAction.action} "{pendingCampaignAction.item.name}"?
+            </p>
+            {campaignActionError && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {campaignActionError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={campaignActionSaving}
+                onClick={() => setPendingCampaignAction(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={campaignActionSaving}
+                onClick={() => void campaignAction()}
+                className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {campaignActionSaving ? 'Please wait...' : `Confirm ${pendingCampaignAction.action}`}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {campaignModal && (
         <Modal title={editingCampaign ? 'Edit campaign' : 'Create campaign'} onClose={() => setCampaignModal(false)}>
           <form onSubmit={(event) => void saveCampaign(event)} className="space-y-4">
+            {campaignError && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {campaignError}
+              </div>
+            )}
             <div><label className={labelClass}>Campaign name *</label><input required maxLength={150} value={campaignForm.name} onChange={(event) => setCampaignForm({ ...campaignForm, name: event.target.value })} className={inputClass} /></div>
             <div><label className={labelClass}>Description</label><textarea rows={2} value={campaignForm.description} onChange={(event) => setCampaignForm({ ...campaignForm, description: event.target.value })} className={inputClass} /></div>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1337,7 +1400,7 @@ export default function RewardsPage() {
               <div><label className={labelClass}>Reward value *</label><input required type="number" min="0" step="0.01" value={campaignForm.reward_value} onChange={(event) => setCampaignForm({ ...campaignForm, reward_value: event.target.value })} className={inputClass} /></div>
               <div><label className={labelClass}>Currency</label><input required minLength={3} maxLength={3} value={campaignForm.currency} onChange={(event) => setCampaignForm({ ...campaignForm, currency: event.target.value })} className={inputClass} /></div>
             </div>
-            {['free_addon', 'physical_gift'].includes(campaignForm.reward_type) && (
+            {campaignForm.reward_type === 'free_addon' && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className={labelClass}>Reward product *</label>

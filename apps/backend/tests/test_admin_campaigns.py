@@ -235,3 +235,64 @@ async def test_non_discount_campaign_rejects_eligible_products(
     )
 
     assert response.status_code == 422
+
+
+async def test_campaign_creation_rejects_physical_gift(client, admin_h):
+    response = await client.post(
+        f"{API}/admin/campaigns",
+        json=_milestone_campaign_payload(
+            reward_type="physical_gift",
+            reward_product_id=None,
+        ),
+        headers=admin_h,
+    )
+
+    assert response.status_code == 422, response.text
+
+
+async def test_legacy_physical_gift_campaign_cannot_be_updated(
+    client, db, admin_h
+):
+    campaign = await _create_discount_campaign(db)
+    campaign.reward_type = RewardType.PHYSICAL_GIFT
+    await db.commit()
+
+    response = await client.patch(
+        f"{API}/admin/campaigns/{campaign.id}",
+        json={"name": "Attempted legacy edit"},
+        headers=admin_h,
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "Legacy physical_gift campaigns are read-only; "
+        "create a free_addon campaign instead."
+    )
+
+    await db.refresh(campaign)
+    assert campaign.name == "Original campaign"
+    assert campaign.reward_type == RewardType.PHYSICAL_GIFT
+
+
+async def test_legacy_physical_gift_campaign_cannot_be_activated(
+    client, db, admin_h
+):
+    campaign = await _create_discount_campaign(db)
+    campaign.reward_type = RewardType.PHYSICAL_GIFT
+    campaign.is_active = True
+    await db.commit()
+
+    response = await client.post(
+        f"{API}/admin/campaigns/{campaign.id}/activate",
+        headers=admin_h,
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "Legacy physical_gift campaigns cannot be activated; "
+        "create a free_addon campaign instead."
+    )
+
+    await db.refresh(campaign)
+    assert campaign.is_active is True
+    assert campaign.reward_type == RewardType.PHYSICAL_GIFT

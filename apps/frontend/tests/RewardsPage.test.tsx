@@ -101,7 +101,7 @@ describe('RewardsPage campaign configuration', () => {
     vi.clearAllMocks()
   })
 
-  it('offers three reward types for personal gifts and two for discounts', async () => {
+  it('offers two reward types for personal gifts and two for discounts', async () => {
     setAdmin()
     mockCampaignData([])
 
@@ -117,10 +117,9 @@ describe('RewardsPage campaign configuration', () => {
     const rewardType = campaignSelects[1]
 
     fireEvent.change(campaignType, { target: { value: 'personal_gift' } })
-    expect(within(rewardType).getAllByRole('option')).toHaveLength(3)
+    expect(within(rewardType).getAllByRole('option')).toHaveLength(2)
     expect(within(rewardType).getByRole('option', { name: 'Store Credit' })).toBeTruthy()
     expect(within(rewardType).getByRole('option', { name: 'Free Addon' })).toBeTruthy()
-    expect(within(rewardType).getByRole('option', { name: 'Physical Gift' })).toBeTruthy()
 
     fireEvent.change(campaignType, { target: { value: 'discount' } })
     expect(within(rewardType).getAllByRole('option')).toHaveLength(2)

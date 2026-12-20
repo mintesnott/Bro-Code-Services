@@ -132,3 +132,45 @@ def test_my_rewards_screen_shows_delivery_details_after_delivery(monkeypatch, la
         assert captured["markup"] is not None
 
     asyncio.run(run())
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_my_rewards_screen_displays_store_credit_personal_gift(monkeypatch, lang):
+    async def run():
+        backend = SimpleNamespace(
+            my_rewards=AsyncMock(
+                return_value=[
+                    {
+                        "campaign_name": "Customer Appreciation",
+                        "campaign_type": "personal_gift",
+                        "reward_type": "store_credit",
+                        "reward_value": "25.00",
+                        "currency": "ETB",
+                        "claim_status": "fulfilled",
+                        "delivery_status": None,
+                    }
+                ]
+            )
+        )
+        target = SimpleNamespace(answer=AsyncMock())
+        captured = {}
+
+        async def fake_send(target_arg, message, markup=None):
+            captured["message"] = message
+            captured["markup"] = markup
+
+        monkeypatch.setattr(handlers, "_send", fake_send)
+
+        await handlers.show_rewards(target, lang, backend, 12345)
+
+        backend.my_rewards.assert_awaited_once_with(12345)
+
+        message = captured["message"]
+        assert "Customer Appreciation" in message
+        assert "Personal Gift" in message
+        assert "Store Credit" in message
+        assert "25.00" in message
+        assert "ETB" in message
+        assert "Fulfilled" in message
+        assert captured["markup"] is not None
+
+    asyncio.run(run())

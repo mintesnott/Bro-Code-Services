@@ -30,10 +30,12 @@ class RewardCampaignCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_campaign_configuration(self):
-        product_delivery_types = (
-            RewardType.FREE_ADDON,
-            RewardType.PHYSICAL_GIFT,
-        )
+        if self.reward_type == RewardType.PHYSICAL_GIFT:
+            raise ValueError(
+                "physical_gift is no longer supported; use free_addon instead"
+            )
+
+        product_delivery_types = (RewardType.FREE_ADDON,)
         lucky_draw_product = (
             self.campaign_type == CampaignType.LUCKY_DRAW
             and self.reward_type == RewardType.DRAW_ENTRY
@@ -103,7 +105,7 @@ class RewardCampaignCreate(BaseModel):
 
         elif self.campaign_type == CampaignType.PERSONAL_GIFT:
             if self.reward_type not in (
-                RewardType.STORE_CREDIT, RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT
+                RewardType.STORE_CREDIT, RewardType.FREE_ADDON
             ):
                 raise ValueError("Personal gifts require a gift, add-on, or store-credit reward")
 
@@ -111,11 +113,10 @@ class RewardCampaignCreate(BaseModel):
             allowed_referral_rewards = (
                 RewardType.STORE_CREDIT,
                 RewardType.FREE_ADDON,
-                RewardType.PHYSICAL_GIFT,
             )
             if self.reward_type not in allowed_referral_rewards:
                 raise ValueError(
-                    "Referral campaigns require store_credit, free_addon, or physical_gift rewards"
+                    "Referral campaigns require store_credit or free_addon rewards"
                 )
             if self.reward_value <= 0:
                 raise ValueError("Referral reward value must be greater than zero")
@@ -128,11 +129,10 @@ class RewardCampaignCreate(BaseModel):
             allowed_milestone_rewards = (
                 RewardType.STORE_CREDIT,
                 RewardType.FREE_ADDON,
-                RewardType.PHYSICAL_GIFT,
             )
             if self.reward_type not in allowed_milestone_rewards:
                 raise ValueError(
-                    "Milestone campaigns require store_credit, free_addon, or physical_gift rewards"
+                    "Milestone campaigns require store_credit or free_addon rewards"
                 )
             if self.minimum_paid_orders < 1:
                 raise ValueError("Milestone campaigns require at least one paid order")

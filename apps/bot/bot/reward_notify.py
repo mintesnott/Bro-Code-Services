@@ -37,11 +37,12 @@ def _notification_message(item: dict, lang: str) -> str:
             product_name=product_name,
         )
 
-    if event_type == "referral_reward_issued":
+    if event_type in {"referral_reward_issued", "milestone_reward_issued"}:
+        prefix = "milestone" if event_type == "milestone_reward_issued" else "referral"
         notification_key = (
-            "referral_reward_delivery_notification"
+            f"{prefix}_reward_delivery_notification"
             if payload.get("delivery_pending")
-            else "referral_reward_wallet_notification"
+            else f"{prefix}_reward_wallet_notification"
         )
         return t(
             lang,
@@ -49,6 +50,7 @@ def _notification_message(item: dict, lang: str) -> str:
             campaign_name=campaign_name,
             reward_value=escape(str(payload.get("reward_value") or "")),
             currency=escape(str(payload.get("currency") or "ETB")),
+            product_name=product_name,
         )
 
     raise ValueError(f"Unsupported reward notification event: {event_type}")

@@ -82,7 +82,7 @@ async def assign_personal_gift(
     if campaign.reward_type == RewardType.STORE_CREDIT:
         if campaign.reward_value <= 0:
             raise HTTPException(409, "Store-credit rewards must have a positive value.")
-    elif campaign.reward_type in (RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT):
+    elif campaign.reward_type == RewardType.FREE_ADDON:
         if campaign.reward_product_id is None:
             raise HTTPException(409, "This gift campaign has no catalog reward product.")
 
@@ -175,8 +175,7 @@ async def assign_personal_gift(
                     "currency": campaign.currency,
                     "product_name": (
                         product.name
-                        if campaign.reward_type
-                        in (RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT)
+                        if campaign.reward_type == RewardType.FREE_ADDON
                         else None
                     ),
                 },

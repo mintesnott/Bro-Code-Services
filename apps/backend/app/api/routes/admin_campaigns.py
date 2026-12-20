@@ -69,10 +69,7 @@ async def _resolve_reward_product(
     reward_product_id: uuid.UUID | None,
     reward_quantity: int = 1,
 ) -> Product | None:
-    needs_product = reward_type in (
-        RewardType.FREE_ADDON,
-        RewardType.PHYSICAL_GIFT,
-    ) or (
+    needs_product = reward_type == RewardType.FREE_ADDON or (
         campaign_type == CampaignType.LUCKY_DRAW
         and reward_type == RewardType.DRAW_ENTRY
     )
@@ -115,7 +112,7 @@ def _calculate_reward_cost(payload: RewardCampaignCreate, product: Product | Non
             cost = payload.reward_value
     elif payload.reward_type == RewardType.STORE_CREDIT:
         cost = payload.reward_value
-    elif payload.reward_type in (RewardType.FREE_ADDON, RewardType.PHYSICAL_GIFT):
+    elif payload.reward_type == RewardType.FREE_ADDON:
         if product is None or product.cost_price is None:
             raise HTTPException(
                 422,
@@ -220,6 +217,12 @@ async def update_campaign(
 ):
     campaign = await _lock_campaign(db, campaign_id)
 
+    if campaign.reward_type == RewardType.PHYSICAL_GIFT:
+        raise HTTPException(
+            409,
+            "Legacy physical_gift campaigns are read-only; create a free_addon campaign instead.",
+        )
+
     if campaign.is_active:
         raise HTTPException(409, "Deactivate the campaign before editing it")
 
@@ -294,6 +297,12 @@ async def activate_campaign(
     if campaign.ends_at is not None and campaign.ends_at <= now:
         raise HTTPException(409, "An ended campaign cannot be activated")
 
+    if campaign.reward_type == RewardType.PHYSICAL_GIFT:
+        raise HTTPException(
+            409,
+            "Legacy physical_gift campaigns cannot be activated; create a free_addon campaign instead.",
+        )
+
     if campaign.is_active:
         return campaign
 
@@ -308,10 +317,10 @@ async def activate_campaign(
                 409, "All eligible referral products must be active"
             )
 
-    if campaign.reward_type in (
-        RewardType.FREE_ADDON,
-        RewardType.PHYSICAL_GIFT,
-    ) or campaign.campaign_type == CampaignType.LUCKY_DRAW:
+    if (
+        campaign.reward_type == RewardType.FREE_ADDON
+        or campaign.campaign_type == CampaignType.LUCKY_DRAW
+    ):
         await _resolve_reward_product(
             db,
             campaign.campaign_type,

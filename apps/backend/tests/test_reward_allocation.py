@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app.models import AdminUser, Customer
 from app.models.order import Order, OrderStatus
+from app.models.reward_notification import RewardCustomerNotificationOutbox
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -156,6 +157,7 @@ async def test_store_credit_allocation_is_fulfilled_and_exhausts_campaign(db):
 @pytest.mark.asyncio
 async def test_same_order_retry_returns_existing_claim_without_duplicate_credit(db):
     case = await _setup_case(db, max_winners=1)
+    case['customer'].telegram_id = 123456789
 
     first = await allocate_automatic_reward(
         db,
@@ -190,9 +192,48 @@ async def test_same_order_retry_returns_existing_claim_without_duplicate_credit(
         ).all()
     )
 
+    notifications = list((await db.scalars(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == first.id
+        )
+    )).all())
+
     assert first.id == second.id
     assert len(claims) == 1
     assert len(transactions) == 1
+    assert len(notifications) == 1
+    assert notifications[0].event_type == 'milestone_reward_issued'
+    assert notifications[0].recipient_telegram_id == 123456789
+    assert notifications[0].payload['delivery_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_reward_allocation_without_telegram_id_skips_notification(db):
+    case = await _setup_case(db)
+    assert case["customer"].telegram_id is None
+
+    claim = await allocate_automatic_reward(
+        db,
+        campaign_id=case["campaign"].id,
+        customer_id=case["customer"].id,
+        order_id=case["order"].id,
+    )
+
+    claims = list((await db.scalars(
+        select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["customer"].id,
+        )
+    )).all())
+    notifications = list((await db.scalars(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == claim.id
+        )
+    )).all())
+
+    assert claim.status == RewardClaimStatus.FULFILLED
+    assert len(claims) == 1
+    assert notifications == []
 
 
 @pytest.mark.asyncio
@@ -202,6 +243,7 @@ async def test_product_reward_creates_one_delivery_and_outbox(db, catalog):
         reward_type=RewardType.FREE_ADDON,
         catalog=catalog,
     )
+    case['customer'].telegram_id = 987654321
 
     claim = await allocate_automatic_reward(
         db,
@@ -241,8 +283,19 @@ async def test_product_reward_creates_one_delivery_and_outbox(db, catalog):
     assert delivery.status == "pending"
     assert outbox is not None
     assert outbox.status == "pending"
+    notifications = list((await db.scalars(
+        select(RewardCustomerNotificationOutbox).where(
+            RewardCustomerNotificationOutbox.claim_id == claim.id
+        )
+    )).all())
+
     assert delivery_count == 1
     assert outbox_count == 1
+    assert len(notifications) == 1
+    assert notifications[0].event_type == 'milestone_reward_issued'
+    assert notifications[0].recipient_telegram_id == 987654321
+    assert notifications[0].payload['product_name'] == delivery.product_name_snapshot
+    assert notifications[0].payload['delivery_pending'] is True
 
 
 @pytest.mark.asyncio
@@ -518,7 +571,7 @@ async def test_delivery_creation_failure_rollback_leaves_no_partial_allocation(
 async def test_manual_delivery_confirmation_is_idempotent(db, catalog):
     case = await _setup_case(
         db,
-        reward_type=RewardType.PHYSICAL_GIFT,
+        reward_type=RewardType.FREE_ADDON,
         catalog=catalog,
     )
 

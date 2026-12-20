@@ -5,7 +5,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.customer import Customer
 from app.models.order import Order, OrderStatus
+from app.models.reward_notification import RewardCustomerNotificationOutbox
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -147,7 +149,6 @@ async def allocate_automatic_reward(
     if campaign.reward_type not in (
         RewardType.STORE_CREDIT,
         RewardType.FREE_ADDON,
-        RewardType.PHYSICAL_GIFT,
     ):
         raise HTTPException(409, "Unsupported automatic reward type.")
 
@@ -229,7 +230,31 @@ async def allocate_automatic_reward(
         claim.status = RewardClaimStatus.FULFILLED
         claim.fulfilled_at = now
     else:
-        await create_reward_delivery(db, campaign, claim)
+        delivery = await create_reward_delivery(db, campaign, claim)
+
+    customer = await db.get(Customer, customer_id)
+    if customer is not None and customer.telegram_id is not None:
+        db.add(
+            RewardCustomerNotificationOutbox(
+                claim_id=claim.id,
+                event_type="milestone_reward_issued",
+                recipient_telegram_id=customer.telegram_id,
+                payload={
+                    "campaign_name": campaign.name,
+                    "reward_type": campaign.reward_type.value,
+                    "reward_value": str(campaign.reward_value),
+                    "currency": campaign.currency,
+                    "product_name": (
+                        delivery.product_name_snapshot
+                        if campaign.reward_type == RewardType.FREE_ADDON
+                        else None
+                    ),
+                    "delivery_pending": (
+                        campaign.reward_type == RewardType.FREE_ADDON
+                    ),
+                },
+            )
+        )
 
     await _deactivate_if_exhausted(db, campaign)
     await db.flush()

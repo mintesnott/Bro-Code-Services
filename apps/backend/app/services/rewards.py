@@ -717,3 +717,84 @@ async def release_order_discount(
         )
 
     claim.status = status
+
+
+async def expire_standalone_reward_claims(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 100,
+) -> int:
+    """Expire due standalone reservations and release their reserved budget.
+
+    The caller owns the transaction and must commit or roll it back.
+    Order-bound claims are deliberately excluded for late-payment recovery.
+    """
+    now = now or datetime.now(UTC)
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Expiry timestamp must be timezone-aware.")
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("Expiry batch limit must be a positive integer.")
+
+    eligible_statuses = (
+        RewardClaimStatus.RESERVED,
+        RewardClaimStatus.APPROVED,
+    )
+
+    candidates = (
+        await db.execute(
+            select(RewardClaim.campaign_id, RewardClaim.id)
+            .where(
+                RewardClaim.status.in_(eligible_statuses),
+                RewardClaim.order_id.is_(None),
+                RewardClaim.expires_at.is_not(None),
+                RewardClaim.expires_at <= now,
+            )
+            .order_by(
+                RewardClaim.campaign_id,
+                RewardClaim.expires_at,
+                RewardClaim.id,
+            )
+            .limit(limit)
+        )
+    ).all()
+
+    expired_count = 0
+
+    for campaign_id, claim_id in candidates:
+        campaign = await _lock_campaign(db, campaign_id)
+
+        claim = await db.scalar(
+            select(RewardClaim)
+            .where(RewardClaim.id == claim_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        if (
+            claim is None
+            or claim.campaign_id != campaign.id
+            or claim.status not in eligible_statuses
+            or claim.order_id is not None
+            or claim.expires_at is None
+            or claim.expires_at > now
+        ):
+            continue
+
+        if claim.reserved_cost > 0:
+            await release_budget(
+                db,
+                campaign.id,
+                claim.reserved_cost,
+                claim_id=claim.id,
+                customer_id=claim.customer_id,
+                idempotency_key=f"claim:{claim.id}:expire",
+                note="Standalone reward claim expired",
+            )
+
+        claim.status = RewardClaimStatus.EXPIRED
+        expired_count += 1
+
+    return expired_count

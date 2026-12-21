@@ -58,14 +58,24 @@ async def lock_row(db: AsyncSession, model, row_id: uuid.UUID):
     )
 
 
-async def expire_if_due(db: AsyncSession, order: Order) -> None:
+async def expire_if_due(
+    db: AsyncSession,
+    order: Order,
+    *,
+    now: datetime | None = None,
+) -> None:
     """Expire only overdue orders that have never received a payment claim."""
+    now = now or now_utc()
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Expiry timestamp must be timezone-aware.")
+
     if (
         order.status not in (
             OrderStatus.PENDING_PAYMENT,
             OrderStatus.PAYMENT_SUBMITTED,
         )
-        or order.expires_at > now_utc()
+        or order.expires_at > now
     ):
         return
 
@@ -85,31 +95,48 @@ async def expire_if_due(db: AsyncSession, order: Order) -> None:
     await release_order_discount(db, order)
 
 
-async def expire_stale_orders(db: AsyncSession) -> int:
-    """Expire overdue orders only when no payment claim has been submitted."""
+async def expire_stale_orders(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 100,
+) -> int:
+    """Expire a bounded batch of overdue orders without committing.
+
+    The caller owns the transaction and must commit or roll it back.
+    Orders with payment records remain protected for late-payment recovery.
+    """
+    now = now or now_utc()
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Expiry timestamp must be timezone-aware.")
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("Expiry batch limit must be a positive integer.")
+
     result = await db.scalars(
         select(Order)
         .where(
             Order.status.in_(
                 (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED)
             ),
-            Order.expires_at <= now_utc(),
+            Order.expires_at <= now,
             ~select(Payment.id)
             .where(Payment.order_id == Order.id)
             .exists(),
         )
         .order_by(Order.id)
+        .limit(limit)
         .with_for_update(skip_locked=True)
     )
     orders = list(result)
     expired_count = 0
 
     for order in orders:
-        await expire_if_due(db, order)
+        await expire_if_due(db, order, now=now)
         if order.status == OrderStatus.EXPIRED:
             expired_count += 1
 
-    await db.commit()
     return expired_count
 
 

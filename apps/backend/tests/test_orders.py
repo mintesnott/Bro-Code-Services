@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import select, update
 
 from app.models import Order
@@ -28,6 +29,20 @@ async def _expire(db, order_number: str):
     await db.execute(update(Order).where(Order.order_number == order_number)
                      .values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
     await db.commit()
+
+
+async def test_expire_if_due_rejects_naive_timestamp(db):
+    from app.services.orders import expire_if_due
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        await expire_if_due(db, Order(), now=datetime(2026, 1, 1))
+
+
+async def test_expire_stale_orders_rejects_naive_timestamp(db):
+    from app.services.orders import expire_stale_orders
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        await expire_stale_orders(db, now=datetime(2026, 1, 1))
 
 
 async def test_order_snapshots_price_and_total(client, bot_h, db, catalog):
@@ -103,6 +118,88 @@ async def test_paid_order_cannot_be_cancelled_by_customer(client, bot_h, device_
     await ingest(client, device_h, "PAIDORDER1", "5.00")
     r = await client.post(f"{API}/bot/orders/{order['order_number']}/cancel", params={"telegram_id": 1001}, headers=bot_h)
     assert r.status_code == 409
+
+
+async def test_order_expiry_changes_roll_back_with_caller_transaction(
+    client, bot_h, db, catalog
+):
+    from app.models.order import InventoryStatus, OrderStatus
+    from app.services.orders import expire_stale_orders
+
+    await register_customer(client, bot_h)
+    created = await place_order(client, bot_h, catalog.p5.id)
+    await _expire(db, created["order_number"])
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+    assert order is not None
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 1
+
+    expired_count = await expire_stale_orders(db)
+
+    assert expired_count == 1
+    assert order.status == OrderStatus.EXPIRED
+    assert order.inventory_status == InventoryStatus.RELEASED
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+
+    await db.rollback()
+
+    await db.refresh(order)
+    await db.refresh(catalog.p5)
+
+    assert order.status == OrderStatus.PENDING_PAYMENT
+    assert order.inventory_status == InventoryStatus.RESERVED
+    assert catalog.p5.reserved_quantity == 1
+
+
+async def test_order_expiry_respects_batch_limit_and_catches_up(
+    client, bot_h, db, catalog
+):
+    from app.models import OrderStatus
+    from app.services.orders import expire_stale_orders
+
+    await register_customer(client, bot_h)
+
+    first = await place_order(client, bot_h, catalog.p5.id)
+    second = await place_order(client, bot_h, catalog.p5.id)
+
+    await _expire(db, first["order_number"])
+    await _expire(db, second["order_number"])
+
+    orders = list(
+        await db.scalars(
+            select(Order).where(
+                Order.order_number.in_(
+                    (first["order_number"], second["order_number"])
+                )
+            )
+        )
+    )
+    assert len(orders) == 2
+
+    expired_count = await expire_stale_orders(db, limit=1)
+    assert expired_count == 1
+
+    await db.commit()
+
+    await db.refresh(orders[0])
+    await db.refresh(orders[1])
+
+    statuses = {order.status for order in orders}
+    assert statuses == {OrderStatus.EXPIRED, OrderStatus.PENDING_PAYMENT}
+
+    expired_count = await expire_stale_orders(db, limit=1)
+    assert expired_count == 1
+
+    await db.commit()
+
+    for order in orders:
+        await db.refresh(order)
+        assert order.status == OrderStatus.EXPIRED
 
 
 async def test_pending_order_expires_when_read(client, bot_h, db, catalog):

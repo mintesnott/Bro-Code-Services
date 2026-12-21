@@ -122,6 +122,7 @@ async def list_orders(
     offset: int = Query(default=0, ge=0),
 ):
     await expire_stale_orders(db)
+    await db.commit()
 
     filters = _order_scope_filters(admin)
 

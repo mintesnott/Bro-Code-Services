@@ -5,6 +5,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
+
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
@@ -137,11 +143,6 @@ from app.services.wallet_deposits import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -1642,6 +1643,7 @@ async def checkout_cart(payload: CartCheckoutIn, db: DbSession):
 async def my_orders(telegram_id: int, db: DbSession, limit: int = 10):
     customer = await _customer(db, telegram_id)
     await expire_stale_orders(db)
+    await db.commit()
     stmt = (
         select(Order)
         .options(selectinload(Order.items))
@@ -1659,6 +1661,7 @@ async def active_orders(db: DbSession, limit: int = 500):
     The bot polls this one endpoint and messages customers when an order's state changes.
     """
     await expire_stale_orders(db)
+    await db.commit()
     recent = now_utc() - timedelta(minutes=15)
     rows = (await db.execute(
         select(Order.id, Order.order_number, Order.status, Customer.telegram_id)

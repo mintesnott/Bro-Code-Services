@@ -798,3 +798,43 @@ async def expire_standalone_reward_claims(
         expired_count += 1
 
     return expired_count
+
+async def expire_campaigns(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = 100,
+) -> int:
+    """Deactivate overdue active campaigns in a bounded, concurrent-safe batch.
+
+    Lucky draws are excluded from this Phase 2 task.
+    The caller owns the transaction and must commit or roll it back.
+    """
+    now = now or datetime.now(UTC)
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Expiry timestamp must be timezone-aware.")
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("Expiry batch limit must be a positive integer.")
+
+    campaigns = (
+        await db.scalars(
+            select(RewardCampaign)
+            .where(
+                RewardCampaign.is_active.is_(True),
+                RewardCampaign.campaign_type != CampaignType.LUCKY_DRAW,
+                RewardCampaign.ends_at.is_not(None),
+                RewardCampaign.ends_at <= now,
+            )
+            .order_by(RewardCampaign.ends_at, RewardCampaign.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    ).all()
+
+    for campaign in campaigns:
+        campaign.is_active = False
+
+    await db.flush()
+    return len(campaigns)

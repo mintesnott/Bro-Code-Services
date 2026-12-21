@@ -141,6 +141,8 @@ async def _record_order(
     amount="10.00",
     currency="ETB",
     product=None,
+    completed_at=None,
+    qualify=True,
 ):
     from app.services.referrals import qualify_referrals_for_completed_order
 
@@ -149,6 +151,7 @@ async def _record_order(
         order_number=f"REF-{__import__('uuid').uuid4().hex[:12]}",
         customer_id=customer.id,
         status=OrderStatus.COMPLETED,
+        completed_at=completed_at if completed_at is not None else now,
         subtotal_amount=Decimal(amount),
         discount_amount=Decimal("0.00"),
         total_amount=Decimal(amount),
@@ -170,6 +173,9 @@ async def _record_order(
         )
     )
     await db.flush()
+
+    if not qualify:
+        return order, 0, 0
 
     qualified, issued = await qualify_referrals_for_completed_order(db, order)
     return order, qualified, issued
@@ -260,6 +266,136 @@ async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
         )
     )
     assert notification_count == 1
+
+
+@pytest.mark.asyncio
+async def test_referral_uses_completion_time_when_processed_after_campaign_end(db):
+    case = await _setup_referral_case(db)
+    completed_at = datetime.now(UTC) - timedelta(days=2)
+
+    case["campaign"].starts_at = completed_at - timedelta(days=1)
+    case["campaign"].ends_at = completed_at + timedelta(days=1)
+    await db.flush()
+
+    order, qualified, issued = await _record_order(
+        db,
+        case,
+        case["referred"],
+        completed_at=completed_at,
+    )
+
+    await db.refresh(case["referral"])
+    claim = await db.scalar(
+        __import__("sqlalchemy").select(RewardClaim).where(
+            RewardClaim.campaign_id == case["campaign"].id,
+            RewardClaim.customer_id == case["referrer"].id,
+        )
+    )
+
+    assert datetime.now(UTC) >= case["campaign"].ends_at
+    assert qualified == 1
+    assert issued == 1
+    assert case["referral"].status == ReferralStatus.REWARDED
+    assert case["referral"].qualified_at == completed_at
+    assert case["referral"].qualifying_order_id == order.id
+    assert claim is not None
+    assert claim.status == RewardClaimStatus.FULFILLED
+    assert claim.claimed_at > completed_at
+
+
+@pytest.mark.asyncio
+async def test_order_completed_exactly_at_referral_campaign_start_qualifies(db):
+    case = await _setup_referral_case(db)
+    completed_at = datetime.now(UTC)
+
+    case["campaign"].starts_at = completed_at
+    case["campaign"].ends_at = completed_at + timedelta(days=1)
+    await db.flush()
+
+    order, qualified, issued = await _record_order(
+        db,
+        case,
+        case["referred"],
+        completed_at=completed_at,
+    )
+
+    await db.refresh(case["referral"])
+
+    assert qualified == 1
+    assert issued == 1
+    assert case["referral"].status == ReferralStatus.REWARDED
+    assert case["referral"].qualified_at == completed_at
+    assert case["referral"].qualifying_order_id == order.id
+
+
+@pytest.mark.asyncio
+async def test_order_completed_before_referral_campaign_does_not_qualify(db):
+    case = await _setup_referral_case(db)
+    completed_at = datetime.now(UTC) - timedelta(days=2)
+
+    case["campaign"].starts_at = completed_at + timedelta(days=1)
+    await db.flush()
+
+    _, qualified, issued = await _record_order(
+        db,
+        case,
+        case["referred"],
+        completed_at=completed_at,
+    )
+
+    await db.refresh(case["referral"])
+
+    assert qualified == 0
+    assert issued == 0
+    assert case["referral"].status == ReferralStatus.PENDING
+    assert case["referral"].qualified_at is None
+
+
+@pytest.mark.asyncio
+async def test_order_completed_exactly_at_referral_campaign_end_does_not_qualify(
+    db,
+):
+    case = await _setup_referral_case(db)
+    completed_at = case["campaign"].ends_at
+
+    _, qualified, issued = await _record_order(
+        db,
+        case,
+        case["referred"],
+        completed_at=completed_at,
+    )
+
+    await db.refresh(case["referral"])
+
+    assert qualified == 0
+    assert issued == 0
+    assert case["referral"].status == ReferralStatus.PENDING
+    assert case["referral"].qualified_at is None
+
+
+@pytest.mark.asyncio
+async def test_referral_order_without_completion_timestamp_does_not_qualify(db):
+    case = await _setup_referral_case(db)
+
+    order, _, _ = await _record_order(
+        db,
+        case,
+        case["referred"],
+        qualify=False,
+    )
+    order.completed_at = None
+    await db.flush()
+
+    from app.services.referrals import qualify_referrals_for_completed_order
+
+    qualified, issued = await qualify_referrals_for_completed_order(db, order)
+
+    await db.refresh(case["referral"])
+
+    assert qualified == 0
+    assert issued == 0
+    assert case["referral"].status == ReferralStatus.PENDING
+    assert case["referral"].qualified_at is None
 
 
 @pytest.mark.asyncio
@@ -867,6 +1003,7 @@ async def test_concurrent_referral_allocations_respect_max_winners(
                 order_number=f"CR-{uuid.uuid4().hex[:12]}",
                 customer_id=customer.id,
                 status=OrderStatus.COMPLETED,
+                completed_at=now,
                 subtotal_amount=Decimal("10.00"),
                 discount_amount=Decimal("0.00"),
                 total_amount=Decimal("10.00"),

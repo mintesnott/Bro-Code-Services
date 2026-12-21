@@ -318,7 +318,7 @@ async def qualify_referrals_for_completed_order(
     """
     from app.models.order import OrderStatus
 
-    if order.status != OrderStatus.COMPLETED:
+    if order.status != OrderStatus.COMPLETED or order.completed_at is None:
         return 0, 0
 
     customer = await db.get(Customer, order.customer_id)
@@ -339,6 +339,7 @@ async def qualify_referrals_for_completed_order(
         ).all()
     )
 
+    completed_at = order.completed_at
     now = datetime.now(UTC)
     qualified_count = 0
     rewards_issued = 0
@@ -349,7 +350,7 @@ async def qualify_referrals_for_completed_order(
             .where(
                 RewardCampaign.campaign_type == CampaignType.REFERRAL,
                 RewardCampaign.is_active.is_(True),
-                RewardCampaign.starts_at <= now,
+                RewardCampaign.starts_at <= completed_at,
             )
             .order_by(RewardCampaign.id)
         )
@@ -364,9 +365,12 @@ async def qualify_referrals_for_completed_order(
         )
         if campaign is None or not campaign.is_active:
             continue
-        if campaign.starts_at > now:
+        if campaign.starts_at > completed_at:
             continue
-        if campaign.ends_at is not None and campaign.ends_at <= now:
+        if (
+            campaign.ends_at is not None
+            and campaign.ends_at <= completed_at
+        ):
             continue
 
         if (
@@ -398,7 +402,7 @@ async def qualify_referrals_for_completed_order(
                 )
                 if already_used is None:
                     referral.status = ReferralStatus.QUALIFIED
-                    referral.qualified_at = now
+                    referral.qualified_at = completed_at
                     referral.qualifying_order_id = order.id
                     qualified_count += 1
 

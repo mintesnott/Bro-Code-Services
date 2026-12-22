@@ -172,7 +172,15 @@ BANNER = Path(__file__).resolve().parent.parent / "assets" / "banner.jpg"
 
 async def _welcome(message: Message, lang: str) -> None:
     """Welcome card with the persistent button bar."""
-    caption = t(lang, "welcome")
+    username = esc(message.from_user.first_name if message.from_user else "there")
+    wave = custom_emoji("welcome_wave")
+    if lang == "am":
+        greeting = f"\u1230\u120b\u121d {username} {wave}\u1363 "
+        greeting += "\u12c8\u12f0 \u1218\u12f0\u1265\u122b\u127d\u1295 "
+        greeting += "\u12a5\u1295\u12b3\u1295 \u1260\u12f0\u1205\u1293 \u1218\u1321!\n\n"
+    else:
+        greeting = f"Hi {username} {wave}, Welcome to the store!\n\n"
+    caption = greeting + t(lang, "welcome")
     keyboard = kb.main_reply_kb(lang)
 
     if BANNER.exists():
@@ -1186,7 +1194,7 @@ async def wallet_deposit_choose_account(
     await state.set_state(Flow.wallet_deposit_amount)
 
     details = (
-        f"🏦 <b>{esc(str(account.get('label') or method_label(lang, method)))}</b>\n"
+        f"{custom_emoji({'telebirr': 'telebirr', 'cbe_birr': 'cbe_birr', 'bank_transfer': 'bank_transfer'}.get(method, 'payments'))} <b>{esc(str(account.get('label') or method_label(lang, method)))}</b>\n"
         f"Account name: <b>{esc(str(account.get('account_name') or '—'))}</b>\n"
         f"Account number: <code>{esc(str(account.get('account_number') or '—'))}</code>"
     )
@@ -1830,12 +1838,12 @@ async def show_cart(
         )
 
         if item.get("is_gift"):
-            details += f"\n  🎁 <b>{esc(t(lang, 'btn_gift_product'))}</b>"
+            details += f"\n  {custom_emoji('rewards')} <b>{esc(t(lang, 'btn_gift_product'))}</b>"
             for key, value in (item.get("recipient_data") or {}).items():
                 details += f"\n  • {esc(key)}: {esc(str(value))}"
 
         for key, value in (item.get("customer_input") or {}).items():
-            details += f"\n  📝 {esc(key)}: {esc(str(value))}"
+            details += f"\n  {custom_emoji('note')} {esc(key)}: {esc(str(value))}"
 
         lines.append(details)
 
@@ -2056,14 +2064,14 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
     details = ""
 
     if data.get("is_gift"):
-        details += f"\n🎁 <b>{esc(t(lang, 'btn_gift_product'))}</b>"
+        details += f"\n{custom_emoji('rewards')} <b>{esc(t(lang, 'btn_gift_product'))}</b>"
         if data.get("gift_recipient_label"):
-            details += f"\n👤 {esc(data['gift_recipient_label'])}"
+            details += f"\n{custom_emoji('profile')} {esc(data['gift_recipient_label'])}"
         for key, value in data.get("gift_display_data", {}).items():
             details += f"\n• {esc(key)}: {esc(value)}"
 
     details += "".join(
-        f"\n📝 {esc(f.get('label') or f['key'])}: {esc(data['answers'][f['key']])}"
+        f"\n{custom_emoji('note')} {esc(f.get('label') or f['key'])}: {esc(data['answers'][f['key']])}"
         for f in data["fields"]
         if f["key"] in data["answers"]
     )

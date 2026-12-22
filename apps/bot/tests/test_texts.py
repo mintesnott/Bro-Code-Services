@@ -133,11 +133,25 @@ def test_telegram_html_stays_balanced_in_every_text():
 
 
 def test_progress_tracker_follows_the_order_status():
-    assert progress_line("en", "pending_payment").splitlines()[0].startswith("⏳")
-    assert progress_line("en", "paid").splitlines()[:2] == ["✅ Payment", "⏳ Processing"]
-    assert progress_line("en", "completed").count("✅") == 3
-    assert progress_line("en", "cancelled") == "" and progress_line("am", "expired") == ""
-    assert progress_line("am", "paid").startswith("✅")
+    pending_id = f'emoji-id="{emoji_id("pending_yellow")}"'
+    empty_id = f'emoji-id="{emoji_id("progress_empty")}"'
+    success_id = f'emoji-id="{emoji_id("success")}"'
+
+    pending = progress_line("en", "pending_payment").splitlines()
+    assert pending[0].startswith("<tg-emoji ")
+    assert pending_id in pending[0]
+    assert pending[1].count(empty_id) == 1
+    assert pending[2].count(empty_id) == 1
+
+    paid = progress_line("en", "paid").splitlines()
+    assert success_id in paid[0]
+    assert pending_id in paid[1]
+    assert empty_id in paid[2]
+
+    completed = progress_line("en", "completed")
+    assert completed.count(success_id) == 3
+    assert progress_line("en", "cancelled") == ""
+    assert progress_line("am", "expired") == ""
 
 
 def test_icons_are_picked_from_the_name_with_a_fallback():

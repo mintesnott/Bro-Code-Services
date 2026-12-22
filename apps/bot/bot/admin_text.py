@@ -12,7 +12,7 @@ STATUS_HEADERS = {
 VERIFICATION = {
     "auto": "verified automatically",
     "manual": "approved by an admin",
-    "override": "⚠️ approved by admin override (no bank proof)",
+    "override": f"{custom_emoji('warning')} approved by admin override (no bank proof)",
 }
 METHOD_NAMES = {"telebirr": "Telebirr", "cbe_birr": "CBE Birr", "bank_transfer": "CBE Bank"}
 
@@ -47,24 +47,24 @@ def _payment(detail: dict) -> dict | None:
 def _customer_line(detail: dict) -> str:
     customer = detail["customer"]
     username = f"@{esc(customer['telegram_username'])}" if customer.get("telegram_username") else "no username"
-    return f"👤 Customer: {esc(customer['full_name'])} ({username}) · ID <code>{customer['telegram_id']}</code>"
+    return f"{custom_emoji('profile')} Customer: {esc(customer['full_name'])} ({username}) · ID <code>{customer['telegram_id']}</code>"
 
 
 def render_admin_card(detail: dict) -> str:
     """Render a clear delivery card with order, item, payment and customer sections."""
     status = detail["status"]
     status_header = STATUS_HEADERS.get(
-        status, f"📌 <b>{esc(status)}</b>"
+        status, f"{custom_emoji('information')} <b>{esc(status)}</b>"
     )
 
     lines = [
         status_header,
         HEADER,
         "",
-        "🧾 <b>ORDER DETAILS</b>",
+        f"{custom_emoji('receipt')} <b>ORDER DETAILS</b>",
         f"Order: <code>{esc(detail['order_number'])}</code>",
         "",
-        "📦 <b>ITEMS &amp; DELIVERY DETAILS</b>",
+        f"{custom_emoji('products')} <b>ITEMS &amp; DELIVERY DETAILS</b>",
     ]
 
     items = detail.get("items") or []
@@ -85,7 +85,7 @@ def render_admin_card(detail: dict) -> str:
 
     lines.extend([
         "",
-        "💳 <b>PAYMENT DETAILS</b>",
+        f"{custom_emoji('payments')} <b>PAYMENT DETAILS</b>",
         (f"Amount: <b>{money(detail['total_amount'])} "
          f"{esc(detail.get('currency', 'ETB'))}</b>"),
     ])
@@ -106,11 +106,11 @@ def render_admin_card(detail: dict) -> str:
                 f"Reference: <code>{esc(payment['claimed_reference'])}</code>"
             )
         if payment.get("admin_note"):
-            lines.append(f"📝 Admin note: {esc(payment['admin_note'])}")
+            lines.append(f"{custom_emoji('note')} Admin note: {esc(payment['admin_note'])}")
 
     lines.extend([
         "",
-        "👤 <b>CUSTOMER DETAILS</b>",
+        f"{custom_emoji('profile')} <b>CUSTOMER DETAILS</b>",
         _customer_line(detail),
     ])
 
@@ -127,31 +127,31 @@ def render_review_alert(detail: dict) -> str:
         f"{custom_emoji('warning')} <b>Payment needs review</b>",
         HEADER,
         "",
-        f"🧾 Order: <code>{esc(detail['order_number'])}</code>",
-        (f"💵 Expected amount: <b>{money(detail['total_amount'])} "
+        f"{custom_emoji('receipt')} Order: <code>{esc(detail['order_number'])}</code>",
+        (f"{custom_emoji('money')} Expected amount: <b>{money(detail['total_amount'])} "
          f"{esc(detail.get('currency', 'ETB'))}</b>"),
-        f"💳 Payment method: {esc(method)}",
+        f"{custom_emoji('payments')} Payment method: {esc(method)}",
     ]
 
     if payment.get("claimed_reference"):
         lines.append(
-            f"🔗 Transaction reference: "
+            f"{custom_emoji('link')} Transaction reference: "
             f"<code>{esc(payment['claimed_reference'])}</code>"
         )
 
     if payment.get("review_reason"):
         lines.extend([
             "",
-            "❓ <b>Review reason</b>",
+            f"{custom_emoji('information')} <b>Review reason</b>",
             esc(payment["review_reason"]),
         ])
 
     lines.extend([
         "",
-        "👤 <b>CUSTOMER</b>",
+        f"{custom_emoji('profile')} <b>CUSTOMER</b>",
         _customer_line(detail),
         "",
-        "➡️ Open <b>Payments</b> in the admin portal and review this claim.",
+        f"{custom_emoji('arrow_right')} Open <b>Payments</b> in the admin portal and review this claim.",
     ])
 
     return "\n".join(lines)

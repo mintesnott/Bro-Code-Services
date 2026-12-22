@@ -17,9 +17,9 @@ TEXTS: dict[str, dict[str, str]] = {
     "en": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
         "welcome": (
-            custom_emoji("brand") + " <b>BRO CODE</b>\n"
+            custom_emoji("brand") + " <b>BROCODE STORE</b>\n"
             "<i>Your digital essentials, made simple.</i>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
             + custom_emoji("payments") + " Fast payment verification\n"
             + custom_emoji("welcome_wallet") + " Convenient local payment options\n"
             + custom_emoji("welcome_gift") + " Digital subscriptions & data bundles\n\n"
@@ -365,9 +365,9 @@ TEXTS: dict[str, dict[str, str]] = {
     "am": {
         "choose_language": "🌐 Please choose your language\nቋንቋ ይምረጡ",
         "welcome": (
-            custom_emoji("brand") + " <b>BRO CODE</b>\n"
+            custom_emoji("brand") + " <b>BROCODE STORE</b>\n"
             "<i>ፕሪሚየም ደንበኝነቶችና የዳታ ፓኬጆች — በፍጥነት።</i>\n"
-            "━━━━━━━━━━━━━━━━━━\n"
+            "━━━━━━━━━━━━━━━━━━━━━━\n"
             + custom_emoji("payments") + " ፈጣን የክፍያ ማረጋገጫ\n"
             + custom_emoji("welcome_wallet") + " ምቹ የአገር ውስጥ ክፍያዎች\n"
             + custom_emoji("welcome_gift") + " ዲጂታል ደንበኝነቶችና የዳታ ፓኬጆች\n\n"
@@ -853,18 +853,18 @@ def status_label(lang: str, status: str) -> str:
 def progress_line(lang: str, status: str) -> str:
     """A small three-step tracker: Payment, Processing, Delivered."""
     marks = {
-        "pending_payment": ("⏳", "▫️", "▫️"),
-        "payment_submitted": ("⏳", "▫️", "▫️"),
-        "paid": ("✅", "⏳", "▫️"),
-        "processing": ("✅", "⏳", "▫️"),
-        "completed": ("✅", "✅", "✅"),
+        "pending_payment": ("pending_yellow", "progress_empty", "progress_empty"),
+        "payment_submitted": ("pending_yellow", "progress_empty", "progress_empty"),
+        "paid": ("success", "pending_yellow", "progress_empty"),
+        "processing": ("success", "pending_yellow", "progress_empty"),
+        "completed": ("success", "success", "success"),
     }.get(status)
     if marks is None:
         return ""
     return "\n".join([
-        f"{marks[0]} {t(lang, 'prog_payment')}",
-        f"{marks[1]} {t(lang, 'prog_processing')}",
-        f"{marks[2]} {t(lang, 'prog_done')}",
+        f"{custom_emoji(marks[0])} {t(lang, 'prog_payment')}",
+        f"{custom_emoji(marks[1])} {t(lang, 'prog_processing')}",
+        f"{custom_emoji(marks[2])} {t(lang, 'prog_done')}",
     ])
 
 

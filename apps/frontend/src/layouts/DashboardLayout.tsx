@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import logo from '../assets/logo.png'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 import type { AdminRole } from '../types/auth'
@@ -141,7 +142,7 @@ export default function DashboardLayout() {
     <div className="app-shell" data-theme={theme}>
       <aside className="app-sidebar">
         <div className="sidebar-brand">
-          <div className="brand-mark">BC</div>
+          <img className="brand-logo" src={logo} alt="Bro Code logo" />
           <div className="min-w-0">
             <strong className="block text-[15px] font-bold tracking-tight text-white">
               Bro Code

@@ -84,20 +84,13 @@ button {
   border-bottom: 1px solid rgb(255 255 255 / 9%);
 }
 
-.brand-mark {
-  display: grid;
+.brand-logo {
+  display: block;
   width: 42px;
   height: 42px;
   flex: 0 0 42px;
-  place-items: center;
-  border: 1px solid rgb(255 255 255 / 15%);
   border-radius: 13px;
-  background: linear-gradient(145deg, #2563eb, #0d9488);
-  color: white;
-  font-size: 14px;
-  font-weight: 900;
-  letter-spacing: -0.06em;
-  box-shadow: 0 5px 18px rgb(0 0 0 / 15%);
+  object-fit: contain;
 }
 
 .sidebar-navigation {
@@ -507,7 +500,7 @@ button {
     padding: 0 4px 13px;
   }
 
-  .brand-mark {
+  .brand-logo {
     width: 36px;
     height: 36px;
     flex-basis: 36px;
@@ -838,8 +831,8 @@ button {
 }
 
 
-.login-brand-panel .brand-mark,
-.login-mobile-brand .brand-mark {
+.login-brand-panel .brand-logo,
+.login-mobile-brand .brand-logo {
   width: 36px;
   height: 36px;
   flex-basis: 36px;

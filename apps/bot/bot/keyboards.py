@@ -10,7 +10,7 @@ from bot.visual import button_icon, button_text, visual_key_for_name
 
 # Telegram limits button data to 64 bytes, so buttons carry ids, never names.
 
-METHOD_ICONS = {"telebirr": "📱", "cbe_birr": "🏦", "bank_transfer": "🏦", "wallet": "👛"}
+METHOD_ICONS = {"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "bank_transfer", "wallet": "welcome_wallet"}
 
 
 ORDER_STATUS_ICONS = {
@@ -154,7 +154,7 @@ def milestones_kb(lang: str) -> InlineKeyboardMarkup:
 
 def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"🎁 {str(campaign['name'])[:45]}", f"refinvite:{campaign['campaign_id']}")]
+        [_btn(str(campaign["name"])[:45], f"refinvite:{campaign['campaign_id']}", icon="rewards")]
         for campaign in campaigns
     ]
     rows.append([_btn(t(lang, "btn_menu"), "menu:campaigns", icon="featured")])
@@ -278,7 +278,7 @@ def purchase_method_kb(
 
 def gift_recipient_kb(lang: str, recipients: list[dict]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"👤 {item['label'][:35]}", f"gift:recipient:{item['id']}")]
+        [_btn(item["label"][:35], f"gift:recipient:{item['id']}", icon="profile")]
         for item in recipients
     ]
     rows.append([
@@ -305,7 +305,7 @@ def confirm_kb(lang: str, *, add_to_cart: bool = False) -> InlineKeyboardMarkup:
 
 def methods_kb(lang: str, order_number: str, methods: list[str]) -> InlineKeyboardMarkup:
     rows = [
-        [_btn(f"{METHOD_ICONS.get(m, '💳')} {method_label(lang, m)}", f"pay:{order_number}:{m}", icon={"telebirr": "telebirr", "cbe_birr": "cbe_birr", "bank_transfer": "bank_transfer", "wallet": "welcome_wallet"}.get(m, "payments"), style="primary")] for m in methods
+        [_btn(method_label(lang, m), f"pay:{order_number}:{m}", icon=METHOD_ICONS.get(m, "payments"), style="primary")] for m in methods
     ]
     rows.append([_btn(t(lang, "btn_cancel_order"), f"cancelorder:{order_number}", icon="warning", style="danger")])
     return _markup(rows)
@@ -483,8 +483,9 @@ def my_rewards_kb(lang: str) -> InlineKeyboardMarkup:
 def recipients_kb(lang: str, recipients: list[dict]) -> InlineKeyboardMarkup:
     rows = [
         [_btn(
-            f"👤 {item['label'][:35]}",
+            item["label"][:35],
             f"recipient:view:{item['id']}",
+            icon="profile",
         )]
         for item in recipients
     ]
@@ -529,9 +530,9 @@ def support_kb(lang: str, contact: str) -> InlineKeyboardMarkup | None:
 def admin_kb(order_number: str, status: str, customer_id: int | None = None) -> InlineKeyboardMarkup | None:
     rows = []
     if status == "paid":
-        rows.append([_btn("🛠 Start processing", f"adm:proc:{order_number}", icon="processing", style="primary"), _btn("✅ Delivered", f"adm:done:{order_number}", icon="success", style="success")])
+        rows.append([_btn("Start processing", f"adm:proc:{order_number}", icon="processing", style="primary"), _btn("Delivered", f"adm:done:{order_number}", icon="success", style="success")])
     elif status == "processing":
-        rows.append([_btn("✅ Delivered", f"adm:done:{order_number}", icon="success", style="success")])
+        rows.append([_btn("Delivered", f"adm:done:{order_number}", icon="success", style="success")])
     if customer_id:
-        rows.append([InlineKeyboardButton(text="💬 Message customer", url=f"tg://user?id={customer_id}")])
+        rows.append([InlineKeyboardButton(text="Message customer", url=f"tg://user?id={customer_id}", icon_custom_emoji_id=button_icon("support"))])
     return _markup(rows) if rows else None

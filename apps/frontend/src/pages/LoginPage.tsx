@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import logo from '../assets/logo.png'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/useAuth'
 
@@ -44,7 +45,7 @@ export default function LoginPage() {
     <main className="login-shell">
       <section className="login-brand-panel">
         <div className="flex items-center gap-3">
-          <div className="brand-mark">BC</div>
+          <img className="brand-logo" src={logo} alt="Bro Code logo" />
           <div>
             <strong className="block text-base font-bold tracking-tight">
               Bro Code
@@ -76,7 +77,7 @@ export default function LoginPage() {
       <section className="login-form-panel">
         <div className="login-card">
           <div className="login-mobile-brand">
-            <div className="brand-mark">BC</div>
+            <img className="brand-logo" src={logo} alt="Bro Code logo" />
             <div className="login-mobile-brand-text">
               <strong>Bro Code</strong>
               <small>Business management platform</small>

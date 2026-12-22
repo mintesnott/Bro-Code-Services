@@ -75,8 +75,17 @@ def test_confirm_and_cancel_buttons_have_correct_styles(lang):
 
 
 def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
-    assert len(EMOJI) == 80
-    assert len(EMOJI_ALTERNATIVES) == 4
+    assert {
+        "brand",
+        "store",
+        "products",
+        "usdt",
+        "polygon_address",
+        "bep20_address",
+        "pending_yellow",
+        "progress_empty",
+    } <= set(EMOJI)
+    assert {"cart", "cbe_birr", "rewards", "brand", "support", "campaign_tag"} <= set(EMOJI_ALTERNATIVES)
 
     for name, (custom_id, fallback) in EMOJI.items():
         assert custom_id.isdigit(), name
@@ -449,3 +458,8 @@ def test_cart_translations_use_real_line_breaks(lang, key):
     assert "\\n" not in rendered
     assert "\n" in rendered
 
+
+
+def test_welcome_brand_uses_the_new_custom_emoji_id():
+    assert emoji_id("brand") == "6271459718896554468"
+    assert "bro_code_tag" not in EMOJI

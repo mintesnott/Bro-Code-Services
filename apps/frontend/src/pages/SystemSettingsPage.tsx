@@ -29,6 +29,22 @@ interface DeviceCreated extends Device {
   api_key: string
 }
 
+type PendingConfirmation =
+  | {
+      kind: 'account'
+      item: ReceivingAccount
+      action: 'activate' | 'deactivate'
+    }
+  | {
+      kind: 'device'
+      item: Device
+      action: 'activate' | 'deactivate'
+    }
+  | {
+      kind: 'rotate-key'
+      item: Device
+    }
+
 const paymentMethods: PaymentMethod[] = [
   'telebirr',
   'cbe_birr',
@@ -134,6 +150,10 @@ export default function SystemSettingsPage() {
 
   const [newDeviceKey, setNewDeviceKey] = useState('')
   const [keyCopied, setKeyCopied] = useState(false)
+  const [pendingConfirmation, setPendingConfirmation] =
+    useState<PendingConfirmation | null>(null)
+  const [confirmationError, setConfirmationError] = useState('')
+  const [confirmationSaving, setConfirmationSaving] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -331,74 +351,74 @@ export default function SystemSettingsPage() {
     }
   }
 
-  async function toggleAccount(account: ReceivingAccount) {
-    if (!token) return
-
-    const action = account.is_active ? 'deactivate' : 'activate'
-    if (!window.confirm(`Are you sure you want to ${action} "${account.label}"?`)) return
-
-    setPageError('')
-
-    try {
-      await apiRequest<ReceivingAccount>(
-        `/admin/receiving-accounts/${account.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ is_active: !account.is_active }),
-        },
-        token,
-      )
-      setReloadKey((value) => value + 1)
-    } catch (error) {
-      setPageError(error instanceof Error ? error.message : 'Unable to update account.')
-    }
+  function requestAccountToggle(account: ReceivingAccount) {
+    setConfirmationError('')
+    setPendingConfirmation({
+      kind: 'account',
+      item: account,
+      action: account.is_active ? 'deactivate' : 'activate',
+    })
   }
 
-  async function toggleDevice(device: Device) {
-    if (!token) return
-
-    const action = device.is_active ? 'deactivate' : 'activate'
-    if (!window.confirm(`Are you sure you want to ${action} "${device.name}"?`)) return
-
-    setPageError('')
-
-    try {
-      await apiRequest<Device>(
-        `/admin/devices/${device.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ is_active: !device.is_active }),
-        },
-        token,
-      )
-      setReloadKey((value) => value + 1)
-    } catch (error) {
-      setPageError(error instanceof Error ? error.message : 'Unable to update device.')
-    }
+  function requestDeviceToggle(device: Device) {
+    setConfirmationError('')
+    setPendingConfirmation({
+      kind: 'device',
+      item: device,
+      action: device.is_active ? 'deactivate' : 'activate',
+    })
   }
 
-  async function rotateDeviceKey(device: Device) {
-    if (!token) return
+  function requestDeviceKeyRotation(device: Device) {
+    setConfirmationError('')
+    setPendingConfirmation({ kind: 'rotate-key', item: device })
+  }
 
-    const confirmed = window.confirm(
-      `Rotate the API key for "${device.name}"?\n\nThe current key will stop working immediately. The new key will only be shown once.`,
-    )
-    if (!confirmed) return
+  async function confirmPendingAction() {
+    if (!token || !pendingConfirmation || confirmationSaving) return
 
-    setPageError('')
+    setConfirmationSaving(true)
+    setConfirmationError('')
 
     try {
-      const result = await apiRequest<DeviceCreated>(
-        `/admin/devices/${device.id}/rotate-key`,
-        { method: 'POST' },
-        token,
-      )
+      if (pendingConfirmation.kind === 'account') {
+        const { item, action } = pendingConfirmation
+        await apiRequest<ReceivingAccount>(
+          `/admin/receiving-accounts/${item.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ is_active: action === 'activate' }),
+          },
+          token,
+        )
+      } else if (pendingConfirmation.kind === 'device') {
+        const { item, action } = pendingConfirmation
+        await apiRequest<Device>(
+          `/admin/devices/${item.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ is_active: action === 'activate' }),
+          },
+          token,
+        )
+      } else {
+        const result = await apiRequest<DeviceCreated>(
+          `/admin/devices/${pendingConfirmation.item.id}/rotate-key`,
+          { method: 'POST' },
+          token,
+        )
+        setNewDeviceKey(result.api_key)
+        setKeyCopied(false)
+      }
 
-      setNewDeviceKey(result.api_key)
-      setKeyCopied(false)
+      setPendingConfirmation(null)
       setReloadKey((value) => value + 1)
     } catch (error) {
-      setPageError(error instanceof Error ? error.message : 'Unable to rotate device key.')
+      setConfirmationError(
+        error instanceof Error ? error.message : 'Unable to complete this action.',
+      )
+    } finally {
+      setConfirmationSaving(false)
     }
   }
 
@@ -534,7 +554,7 @@ export default function SystemSettingsPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void toggleAccount(account)}
+                            onClick={() => requestAccountToggle(account)}
                             className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                               account.is_active
                                 ? 'border-red-200 text-red-700 hover:bg-red-50'
@@ -610,14 +630,14 @@ export default function SystemSettingsPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void rotateDeviceKey(device)}
+                              onClick={() => requestDeviceKeyRotation(device)}
                               className="rounded-lg border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50"
                             >
                               Rotate key
                             </button>
                             <button
                               type="button"
-                              onClick={() => void toggleDevice(device)}
+                              onClick={() => requestDeviceToggle(device)}
                               className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                                 device.is_active
                                   ? 'border-red-200 text-red-700 hover:bg-red-50'
@@ -810,6 +830,75 @@ export default function SystemSettingsPage() {
               </div>
             </form>
           )}
+        </ModalWindow>
+      )}
+
+      {pendingConfirmation && (
+        <ModalWindow
+          title={
+            pendingConfirmation.kind === 'rotate-key'
+              ? 'Rotate device API key'
+              : `${pendingConfirmation.action === 'activate' ? 'Activate' : 'Deactivate'} ${
+                  pendingConfirmation.kind === 'account' ? 'receiving account' : 'SMS device'
+                }`
+          }
+          onClose={() => {
+            if (!confirmationSaving) setPendingConfirmation(null)
+          }}
+        >
+          <div className="space-y-4">
+            {pendingConfirmation.kind === 'rotate-key' ? (
+              <>
+                <p className="text-sm text-slate-700">
+                  Rotate the API key for "{pendingConfirmation.item.name}"?
+                </p>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  The current key will stop working immediately. The new key
+                  will only be shown once, so save it securely when it appears.
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-slate-700">
+                Are you sure you want to {pendingConfirmation.action} "
+                {pendingConfirmation.kind === 'account'
+                  ? pendingConfirmation.item.label
+                  : pendingConfirmation.item.name}
+                "?
+              </p>
+            )}
+
+            {confirmationError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+              >
+                {confirmationError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={confirmationSaving}
+                onClick={() => setPendingConfirmation(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmationSaving}
+                onClick={() => void confirmPendingAction()}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {confirmationSaving
+                  ? 'Please wait...'
+                  : pendingConfirmation.kind === 'rotate-key'
+                    ? 'Confirm rotation'
+                    : `Confirm ${pendingConfirmation.action}`}
+              </button>
+            </div>
+          </div>
         </ModalWindow>
       )}
 

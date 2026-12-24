@@ -23,7 +23,8 @@ def _date_label(value: str | None) -> str | None:
         return value
 
 
-def _campaign_message(item: dict, lang: str) -> str:
+def _campaign_message(item: dict) -> str:
+    lang = "en"
     campaign = item["campaign"]
     name = escape(str(campaign.get("name") or "Campaign"))
     reward_type = str(campaign.get("reward_type") or "")
@@ -215,8 +216,7 @@ async def deliver_outbox(bot, backend, store) -> None:
         recipient_id = item["recipient_telegram_id"]
 
         try:
-            lang = await store.get_lang(recipient_id) or "en"
-            message = _campaign_message(item, lang)
+            message = _campaign_message(item)
             await bot.send_message(
                 chat_id=recipient_id,
                 text=message,

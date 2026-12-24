@@ -1,7 +1,6 @@
 import asyncio
 from copy import deepcopy
 
-import pytest
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
 
@@ -69,23 +68,21 @@ class FakeBackend:
 
 class FakeStore:
     async def get_lang(self, chat_id):
-        return "en"
+        raise AssertionError("campaign broadcasts must not read recipient language")
 
 
-@pytest.mark.parametrize("lang", ["en", "am"])
-def test_campaign_message_contains_details_and_restrictions(lang):
-    message = _campaign_message(ITEM, lang)
+def test_campaign_message_contains_details_and_restrictions():
+    message = _campaign_message(ITEM)
     assert "Welcome Campaign" in message
     assert "15.00" in message
     assert "100.00" in message
     assert "Eligible Product" in message
     assert "2026-12-31" in message
-    if lang == "am":
-        assert any(0x1200 <= ord(char) <= 0x137F for char in message)
+    assert not any(0x1200 <= ord(char) <= 0x137F for char in message)
 
 
 def test_campaign_message_uses_custom_heading_and_section_separators():
-    message = _campaign_message(ITEM, "en")
+    message = _campaign_message(ITEM)
 
     assert message.startswith(
         '<tg-emoji emoji-id="5041852827350074289">'
@@ -94,25 +91,23 @@ def test_campaign_message_uses_custom_heading_and_section_separators():
     assert chr(0x2501) * 18 in message
 
 
-def test_free_addon_quantity_is_rendered_in_amharic():
+def test_free_addon_quantity_is_rendered_in_english():
     item = deepcopy(ITEM)
     item["campaign"]["reward_type"] = "free_addon"
     item["campaign"]["reward_product_name"] = "Bonus Product"
     item["campaign"]["reward_quantity"] = 2
 
-    message = _campaign_message(item, "am")
+    message = _campaign_message(item)
 
-    expected_quantity = (
-        chr(0x1265) + chr(0x12DB) + chr(0x1275) + ": 2"
-    )
     assert "Bonus Product" in message
-    assert expected_quantity in message
+    assert "Quantity: 2" in message
+    assert not any(0x1200 <= ord(char) <= 0x137F for char in message)
 
 
 def test_campaign_message_escapes_untrusted_values():
     item = deepcopy(ITEM)
     item["campaign"]["name"] = "Gift <script> & Co"
-    message = _campaign_message(item, "en")
+    message = _campaign_message(item)
     assert "<script>" not in message
     assert "Gift &lt;script&gt; &amp; Co" in message
 
@@ -125,6 +120,10 @@ def test_successful_delivery_is_acknowledged():
         assert len(bot.messages) == 1
         assert bot.messages[0]["chat_id"] == 123456789
         assert bot.messages[0]["parse_mode"] == "HTML"
+        assert not any(
+            0x1200 <= ord(char) <= 0x137F
+            for char in bot.messages[0]["text"]
+        )
         assert backend.sent_acks == [(ITEM["outbox_id"], ITEM["lease_token"])]
         assert backend.failed_acks == []
 

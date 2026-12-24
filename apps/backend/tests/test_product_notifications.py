@@ -220,3 +220,21 @@ async def test_reservation_release_creates_back_in_stock_event(
         )
     )
     assert event.product_snapshot["available_quantity"] == 1
+
+
+
+async def test_notification_recipients_include_opted_out_and_exclude_blocked(
+    client, db, bot_h
+):
+    opted_in, opted_out, blocked = await _add_customers(db)
+    db.add(Customer(full_name="No Telegram ID"))
+    await db.commit()
+
+    response = await client.get(
+        f"{API}/bot/customers/notification-recipients",
+        headers=bot_h,
+    )
+
+    assert response.status_code == 200, response.text
+    assert set(response.json()) == {opted_in.telegram_id, opted_out.telegram_id}
+    assert blocked.telegram_id not in response.json()

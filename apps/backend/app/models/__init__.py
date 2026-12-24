@@ -10,6 +10,10 @@ from app.models.banking import (  # noqa: F401
     Device,
     ReceivingAccount,
 )
+from app.models.campaign_notification import (  # noqa: F401
+    CampaignNotificationEvent,
+    CampaignNotificationOutbox,
+)
 from app.models.cart import Cart, CartItem, SavedRecipient  # noqa: F401
 from app.models.catalog import Category, Product  # noqa: F401
 from app.models.customer import Customer  # noqa: F401

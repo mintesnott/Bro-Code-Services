@@ -10,6 +10,7 @@ from aiogram.types import BotCommand, MenuButtonCommands
 
 from bot.admin_handlers import router as admin_router
 from bot.api import Backend
+from bot.catalogue_notify import catalogue_notify_loop
 from bot.config import get_settings
 from bot.handlers import router
 from bot.notifier import notify_loop
@@ -93,10 +94,19 @@ async def main() -> None:
 
     await configure_profile(bot)
     notifier = asyncio.create_task(notify_loop(bot, backend, store, settings, settings.POLL_INTERVAL_SECONDS))
+    catalogue_notifier = asyncio.create_task(
+        catalogue_notify_loop(bot, backend, store)
+    )
     try:
         await dp.start_polling(bot)
     finally:
         notifier.cancel()
+        catalogue_notifier.cancel()
+        await asyncio.gather(
+            notifier,
+            catalogue_notifier,
+            return_exceptions=True,
+        )
         await backend.close()
         await bot.session.close()
 

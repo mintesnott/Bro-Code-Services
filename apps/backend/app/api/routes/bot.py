@@ -15,6 +15,8 @@ from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
     AdminNotificationOutbox,
+    CampaignNotificationEvent,
+    CampaignNotificationOutbox,
     Cart,
     CartItem,
     Customer,
@@ -1044,6 +1046,17 @@ async def upsert_customer(payload: CustomerUpsert, db: DbSession):
 
     await db.refresh(customer)
     return customer
+
+
+@router.get("/customers/notification-recipients", response_model=list[int])
+async def notification_recipients(db: DbSession) -> list[int]:
+    result = await db.scalars(
+        select(Customer.telegram_id).where(
+            Customer.telegram_id.is_not(None),
+            Customer.is_blocked.is_(False),
+        )
+    )
+    return list(result.all())
 
 
 @router.get("/profile", response_model=BotProfile)
@@ -2727,6 +2740,156 @@ async def acknowledge_reward_customer_notification_failed(
         db, outbox_id, payload.lease_token
     )
 
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    if payload.permanent:
+        row.status = "failed"
+        await db.commit()
+        return {"status": "failed", "permanent": True}
+
+    delay_seconds = min(
+        1800,
+        30 * (2 ** min(max(row.attempts - 1, 0), 10)),
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "permanent": False,
+        "retry_after_seconds": delay_seconds,
+    }
+
+
+# ------------------------------------------------------------------ customer campaign notification outbox
+class CampaignNotificationFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+    permanent: bool = False
+
+
+async def _locked_campaign_notification(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> CampaignNotificationOutbox:
+    row = await db.scalar(
+        select(CampaignNotificationOutbox)
+        .where(CampaignNotificationOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(
+            409,
+            "Campaign notification lease is invalid or expired",
+        )
+
+    return row
+
+
+@router.post("/campaign-notifications/outbox/claim")
+async def claim_campaign_notification_outbox(
+    db: DbSession,
+    limit: int = 20,
+):
+    """Claim due announcements only while their campaign remains active."""
+    now = now_utc()
+    stmt = (
+        select(
+            CampaignNotificationOutbox,
+            CampaignNotificationEvent,
+        )
+        .join(
+            CampaignNotificationEvent,
+            CampaignNotificationEvent.id
+            == CampaignNotificationOutbox.event_id,
+        )
+        .join(
+            RewardCampaign,
+            RewardCampaign.id == CampaignNotificationEvent.campaign_id,
+        )
+        .where(
+            CampaignNotificationOutbox.status == "pending",
+            CampaignNotificationOutbox.next_attempt_at <= now,
+            CampaignNotificationEvent.scheduled_for <= now,
+            RewardCampaign.is_active.is_(True),
+            RewardCampaign.starts_at <= now,
+            or_(
+                RewardCampaign.ends_at.is_(None),
+                RewardCampaign.ends_at > now,
+            ),
+            or_(
+                CampaignNotificationOutbox.locked_until.is_(None),
+                CampaignNotificationOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            CampaignNotificationOutbox.next_attempt_at,
+            CampaignNotificationOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(of=CampaignNotificationOutbox, skip_locked=True)
+    )
+
+    rows = (await db.execute(stmt)).all()
+    result = []
+
+    for outbox, event in rows:
+        token = uuid.uuid4()
+        outbox.lease_token = token
+        outbox.locked_until = now + timedelta(minutes=2)
+        outbox.attempts += 1
+        result.append({
+            "outbox_id": str(outbox.id),
+            "lease_token": str(token),
+            "attempts": outbox.attempts,
+            "recipient_telegram_id": outbox.recipient_telegram_id,
+            "event_type": event.event_type,
+            "campaign": event.campaign_snapshot,
+        })
+
+    await db.commit()
+    return result
+
+
+@router.post("/campaign-notifications/outbox/{outbox_id}/sent")
+async def acknowledge_campaign_notification_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_campaign_notification(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/campaign-notifications/outbox/{outbox_id}/failed")
+async def acknowledge_campaign_notification_failed(
+    outbox_id: uuid.UUID,
+    payload: CampaignNotificationFailureIn,
+    db: DbSession,
+):
+    row = await _locked_campaign_notification(
+        db, outbox_id, payload.lease_token
+    )
     row.locked_until = None
     row.lease_token = None
     row.last_error = payload.error[:1000]

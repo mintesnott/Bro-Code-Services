@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramAPIError
 
 from bot import (
     admin_notify,
+    campaign_notify,
     logs,
     product_notify,
     reward_notify,
@@ -32,6 +33,7 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     await wallet_notify.deliver_outbox(bot, backend, store)
     await wallet_transaction_notify.deliver_outbox(bot, backend, store)
     await reward_notify.deliver_outbox(bot, backend, store)
+    await campaign_notify.deliver_outbox(bot, backend, store)
 
     watched = await store.watched()
     if not watched:

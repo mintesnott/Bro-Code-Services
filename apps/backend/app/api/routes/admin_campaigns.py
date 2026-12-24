@@ -20,6 +20,10 @@ from app.schemas.rewards import (
     RewardCampaignOut,
     RewardCampaignUpdate,
 )
+from app.services.campaign_notifications import (
+    cancel_pending_campaign_notifications,
+    create_campaign_activation_notification,
+)
 from app.services.lucky_draws import execute_lucky_draw
 from app.services.rewards import reserve_budget
 
@@ -355,6 +359,7 @@ async def activate_campaign(
         )
 
     campaign.is_active = True
+    await create_campaign_activation_notification(db, campaign)
     await db.commit()
     await db.refresh(campaign)
     return campaign
@@ -391,6 +396,7 @@ async def draw_lucky_campaign_winner(
 async def deactivate_campaign(campaign_id: uuid.UUID, db: DbSession):
     campaign = await _lock_campaign(db, campaign_id)
     campaign.is_active = False
+    await cancel_pending_campaign_notifications(db, campaign.id)
     await db.commit()
     await db.refresh(campaign)
     return campaign

@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC
 
 import pytest
 
@@ -198,51 +199,133 @@ def test_confirm_clears_flow_when_backend_reports_stock_conflict(monkeypatch):
 
 
 
-@pytest.mark.parametrize("lang", ["en", "am"])
-def test_available_products_table_groups_categories_and_formats_currency(lang):
-    from bot.handlers import _available_products_messages
-    from bot.texts import t
+def test_available_products_sends_only_catalogue_image(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
 
-    messages = _available_products_messages(
-        [
-            (
-                "Telecom",
-                [
-                    {
-                        "id": 1,
-                        "name": "Data <1GB>",
-                        "price": "25",
-                        "currency": "ETB",
-                        "available_quantity": 4,
-                    }
-                ],
-            ),
-            (
-                "Gift Cards",
-                [
-                    {
-                        "id": 2,
-                        "name": "USDT",
-                        "price": "2.50",
-                        "currency": "USD",
-                        "available_quantity": 3,
-                    }
-                ],
-            ),
-        ],
-        lang,
+    from aiogram.types import Chat, Message
+
+    from bot import handlers
+
+    events = []
+
+    class FakeMessage(Message):
+        async def delete(self, **kwargs):
+            events.append(("delete", kwargs))
+
+        async def answer_photo(self, photo, **kwargs):
+            events.append(("photo", photo, kwargs))
+
+        async def answer(self, text, **kwargs):
+            events.append(("text", text, kwargs))
+
+    message = FakeMessage(
+        message_id=1,
+        date=datetime.now(UTC),
+        chat=Chat(id=12345, type="private"),
     )
 
-    assert len(messages) == 1
-    assert t(lang, "available_products_title", count=2) in messages[0]
-    assert "<b>Telecom</b>" in messages[0]
-    assert "<b>Gift Cards</b>" in messages[0]
-    assert "25.00 ETB │ 4" in messages[0]
-    assert "2.50 USD │ 3" in messages[0]
-    assert "Data &lt;1GB&gt;" in messages[0]
-    assert "\\\\n" not in messages[0]
-    assert "\\n" not in messages[0]
-    assert "\n" in messages[0]
+    class FakeCallback:
+        def __init__(self):
+            self.message = message
+            self.from_user = SimpleNamespace(id=12345)
+
+        async def answer(self):
+            events.append(("callback_answer",))
+
+    class FakeBackend:
+        pass
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_groups(backend):
+        return [("Telecom", [{"name": "Data Bundle", "price": "25"}])]
+
+    def fake_render(groups, lang):
+        return [b"png-image-1", b"png-image-2"]
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_available_product_groups", fake_groups)
+    monkeypatch.setattr(handlers, "render_catalog_images", fake_render)
+
+    asyncio.run(
+        handlers.show_available_products(
+            FakeCallback(), object(), FakeBackend()
+        )
+    )
+
+    assert [event[0] for event in events] == [
+        "photo",
+        "delete",
+        "photo",
+        "callback_answer",
+    ]
+    first_photo, last_photo = events[0], events[2]
+    assert first_photo[2]["reply_markup"] == handlers.kb.back_menu_kb("en")
+    assert last_photo[2].get("reply_markup") is None
+    assert not any(event[0] == "text" for event in events)
+
+
+
+def test_available_products_keeps_original_menu_when_first_photo_fails(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from aiogram.types import Chat, Message
+
+    from bot import handlers
+
+    events = []
+
+    class FakeMessage(Message):
+        async def delete(self, **kwargs):
+            events.append(("delete", kwargs))
+
+        async def answer_photo(self, photo, **kwargs):
+            events.append(("photo_failed", photo, kwargs))
+            raise RuntimeError("Simulated photo send failure")
+
+    message = FakeMessage(
+        message_id=1,
+        date=datetime.now(UTC),
+        chat=Chat(id=12345, type="private"),
+    )
+
+    class FakeCallback:
+        def __init__(self):
+            self.message = message
+            self.from_user = SimpleNamespace(id=12345)
+
+        async def answer(self):
+            events.append(("callback_answer",))
+
+    class FakeBackend:
+        pass
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_groups(backend):
+        return [("Telecom", [{"name": "Data Bundle", "price": "25"}])]
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_available_product_groups", fake_groups)
+    monkeypatch.setattr(
+        handlers, "render_catalog_images", lambda groups, lang: [b"png-image"]
+    )
+
+    asyncio.run(
+        handlers.show_available_products(
+            FakeCallback(), object(), FakeBackend()
+        )
+    )
+
+    assert [event[0] for event in events] == [
+        "photo_failed",
+        "callback_answer",
+    ]
+    assert not any(event[0] == "delete" for event in events)
 
 
 def test_available_products_fetches_nested_categories_and_excludes_zero_stock():
@@ -292,7 +375,7 @@ def test_available_products_image_renders_live_catalogue_as_png():
 
     from PIL import Image
 
-    from bot.catalog_image import render_catalog_image
+    from bot.catalog_image import render_catalog_images
 
     groups = [
         (
@@ -328,12 +411,61 @@ def test_available_products_image_renders_live_catalogue_as_png():
         ),
     ]
 
-    image_bytes = render_catalog_image(groups, "en")
-    image = Image.open(BytesIO(image_bytes))
+    image_pages = render_catalog_images(groups, "en")
+
+    assert len(image_pages) == 1
+    image = Image.open(BytesIO(image_pages[0]))
 
     assert image.format == "PNG"
     assert image.width == 1080
     assert image.height > 500
+
+
+
+def test_catalogue_image_height_is_bounded_for_very_long_product_names():
+    from io import BytesIO
+
+    from PIL import Image
+
+    from bot.catalog_image import render_catalog_images
+
+    products = [
+        {
+            "id": index,
+            "name": ("Very long product name " * 500),
+            "price": "25.00",
+            "currency": "ETB",
+            "available_quantity": 4,
+        }
+        for index in range(15)
+    ]
+
+    image_pages = render_catalog_images([("Telecom", products)], "en")
+
+    assert len(image_pages) == 1
+    image = Image.open(BytesIO(image_pages[0]))
+    assert image.width == 1080
+    assert image.height <= 6000
+
+
+def test_catalogue_pagination_limits_products_and_repeats_category():
+    from bot.catalog_image import _paginate_catalog_groups
+
+    products = [
+        {"id": index, "name": f"Product {index}"}
+        for index in range(1, 18)
+    ]
+
+    pages = _paginate_catalog_groups([("Telecom", products)])
+
+    assert [sum(len(items) for _, items in page) for page in pages] == [15, 2]
+    assert all(category == "Telecom" for page in pages for category, _ in page)
+    assert [
+        product["id"]
+        for page in pages
+        for _, items in page
+        for product in items
+    ] == list(range(1, 18))
 
 
 def test_purchase_back_reopens_previous_product_field_and_preserves_other_answers(monkeypatch):

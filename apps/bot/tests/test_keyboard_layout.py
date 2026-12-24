@@ -1,6 +1,7 @@
 import pytest
 
 from bot.keyboards import (
+    back_menu_kb,
     back_orders_kb,
     main_reply_kb,
     menu_kb,
@@ -160,3 +161,19 @@ def test_profile_menu_has_green_my_rewards_button(lang):
     assert "menu:recipients" in buttons
     assert buttons["menu:language"].style is None
     assert buttons["menu:home"].style is None
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_back_menu_keyboard_has_shop_back_and_main_menu(lang):
+    markup = back_menu_kb(lang)
+
+    assert len(markup.inline_keyboard) == 2
+    back_button = markup.inline_keyboard[0][0]
+    menu_button = markup.inline_keyboard[1][0]
+
+    assert back_button.text == button_text(t(lang, "btn_back"))
+    assert back_button.callback_data == "menu:shop"
+    assert back_button.icon_custom_emoji_id == emoji_id("back")
+
+    assert menu_button.text == button_text(t(lang, "btn_menu"))
+    assert menu_button.callback_data == "menu:home"
+    assert menu_button.icon_custom_emoji_id == emoji_id("navigation")

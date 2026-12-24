@@ -60,6 +60,9 @@ class Backend:
     async def product(self, product_id: str) -> dict:
         return await self._request("GET", f"/catalog/products/{product_id}")
 
+    async def notification_recipients(self) -> list[int]:
+        return await self._request("GET", "/bot/customers/notification-recipients")
+
     # ---- shop information
     async def info(self) -> dict:
         return await self._request("GET", "/bot/info")
@@ -627,6 +630,42 @@ class Backend:
         return await self._request(
             "POST",
             f"/bot/reward-customer-notifications/outbox/{outbox_id}/failed",
+            json={
+                "lease_token": lease_token,
+                "error": error[:1000],
+                "permanent": permanent,
+            },
+        )
+
+    # ---- durable campaign activation notifications
+    async def claim_campaign_notification_outbox(
+        self, limit: int = 20
+    ) -> list[dict]:
+        return await self._request(
+            "POST",
+            "/bot/campaign-notifications/outbox/claim",
+            params={"limit": limit},
+        )
+
+    async def acknowledge_campaign_notification_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/campaign-notifications/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_campaign_notification_outbox(
+        self,
+        outbox_id: str,
+        lease_token: str,
+        error: str,
+        permanent: bool = False,
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/campaign-notifications/outbox/{outbox_id}/failed",
             json={
                 "lease_token": lease_token,
                 "error": error[:1000],

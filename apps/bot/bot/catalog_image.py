@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,10 +20,15 @@ TEXT = "#F1F6FC"
 MUTED = "#9CB2C8"
 DIVIDER = "#29445E"
 
-FONT_LATIN_REGULAR = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
-FONT_LATIN_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
-FONT_ETHIOPIC_REGULAR = "/usr/share/fonts/truetype/noto/NotoSansEthiopic-Regular.ttf"
-FONT_ETHIOPIC_BOLD = "/usr/share/fonts/truetype/noto/NotoSansEthiopic-Bold.ttf"
+FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+FONT_LATIN_REGULAR = FONT_DIR / "noto-sans" / "NotoSans-Regular.ttf"
+FONT_LATIN_BOLD = FONT_DIR / "noto-sans" / "NotoSans-Bold.ttf"
+FONT_ETHIOPIC_REGULAR = (
+    FONT_DIR / "noto-sans-ethiopic" / "NotoSansEthiopic-Regular.ttf"
+)
+FONT_ETHIOPIC_BOLD = (
+    FONT_DIR / "noto-sans-ethiopic" / "NotoSansEthiopic-Bold.ttf"
+)
 
 
 def _is_ethiopic(char: str) -> bool:
@@ -128,8 +134,51 @@ def _wrap(
     return lines
 
 
+
+def _paginate_catalog_groups(
+    groups: list[tuple[str, list[dict]]],
+    max_products: int = 15,
+) -> list[list[tuple[str, list[dict]]]]:
+    """Split catalogue groups into pages without separating category labels from products."""
+    if max_products < 1:
+        raise ValueError("max_products must be at least 1")
+
+    pages: list[list[tuple[str, list[dict]]]] = []
+    page: list[tuple[str, list[dict]]] = []
+    page_count = 0
+
+    for category, products in groups:
+        for product in products:
+            if page_count == max_products:
+                pages.append(page)
+                page = []
+                page_count = 0
+
+            if page and page[-1][0] == category:
+                page[-1][1].append(product)
+            else:
+                page.append((category, [product]))
+
+            page_count += 1
+
+    if page:
+        pages.append(page)
+
+    return pages
+
+
+def render_catalog_images(
+    groups: list[tuple[str, list[dict]]],
+    lang: str = "en",
+) -> list[bytes]:
+    """Return one PNG image per catalogue page."""
+    return [
+        render_catalog_image(page, lang)
+        for page in _paginate_catalog_groups(groups)
+    ]
+
 def render_catalog_image(groups: list[tuple[str, list[dict]]], lang: str = "en") -> bytes:
-    """Return a PNG image containing all in-stock products and their prices."""
+    """Return a PNG image containing a bordered, three-column product catalogue."""
     products = [
         product
         for _, category_products in groups
@@ -140,46 +189,61 @@ def render_catalog_image(groups: list[tuple[str, list[dict]]], lang: str = "en")
     title = (
         f"Currently Available Products ({count})"
         if lang == "en"
-        else f"አሁን በክምችት ያሉ ምርቶች ({count})"
+        else f"\u12a0\u1201\u1295 \u1260\u12ad\u121d\u127d\u1275 \u12eb\u1209 \u121d\u122d\u1276\u127d ({count})"
     )
     headings = (
-        ("PRODUCT", "PRICE / UNIT", "STOCK")
+        ("PRODUCT", "PRICE (ETB)" if all((p.get("currency") or "ETB") == "ETB" for p in products) else "PRICE / UNIT", "STOCK")
         if lang == "en"
-        else ("ምርት", "የአንዱ ዋጋ", "ብዛት")
+        else ("\u121d\u122d\u1275", "\u12e8\u12a0\u1291\u12f5 \u12cb\u130b", "\u1265\u12db\u1275")
     )
 
     title_size = 39
     subtitle_size = 21
-    category_size = 27
-    header_size = 21
-    product_size = 23
-    value_size = 22
+    category_size = 25
+    header_size = 20
+    product_size = 22
+    value_size = 21
     small_size = 18
 
     measurement = Image.new("RGB", (WIDTH, 100), BACKGROUND)
     measure = ImageDraw.Draw(measurement)
 
-    product_width = 510
+    # Fixed column boundaries keep every row aligned.
+    left = PAD
+    right = WIDTH - PAD
+    product_right = 650
+    price_right = 850
+    column_edges = (left, product_right, price_right, right)
+    product_text_width = product_right - left - 92
+
     row_specs: list[tuple[str, dict | None, list[str], int]] = []
-
     for category, category_products in groups:
-        row_specs.append((category, None, [], 76))
-
+        row_specs.append((category, None, [], 62))
         for product in category_products:
             name_lines = _wrap(
                 measure,
                 product.get("name") or "Unnamed product",
                 product_size,
-                product_width,
+                product_text_width,
             )
-            row_height = max(76, 28 + len(name_lines) * 34)
+            if len(name_lines) > 10:
+                name_lines = name_lines[:10]
+                last_line = name_lines[-1]
+                while last_line and (
+                    _text_width(
+                        measure, f"{last_line}?", product_size
+                    ) > product_text_width
+                ):
+                    last_line = last_line[:-1].rstrip()
+                name_lines[-1] = f"{last_line}?"
+            row_height = max(68, 24 + len(name_lines) * 31)
             row_specs.append(("", product, name_lines, row_height))
 
-    height = 230 + sum(spec[3] for spec in row_specs) + 80
+    height = 230 + 64 + sum(spec[3] for spec in row_specs) + 76
     image = Image.new("RGB", (WIDTH, height), BACKGROUND)
     draw = ImageDraw.Draw(image)
 
-    # Decorative header.
+    # Decorative title panel.
     draw.rounded_rectangle(
         (PAD, 36, WIDTH - PAD, 190),
         radius=28,
@@ -192,112 +256,102 @@ def render_catalog_image(groups: list[tuple[str, list[dict]]], lang: str = "en")
         radius=5,
         fill=ACCENT,
     )
-
     _draw_text(draw, (PAD + 34, 61), title, title_size, TEXT, bold=True)
 
     subtitle = (
-        "Live stock • Unit prices • Updated from the store"
+        "Live stock  |  Unit prices  |  Updated from the store"
         if lang == "en"
-        else "የአሁኑ ክምችት • የአንዱ ዋጋ • ከሱቁ የተወሰደ"
+        else "BRO CODE 5G  |  LIVE CATALOGUE"
     )
     _draw_text(draw, (PAD + 36, 125), subtitle, subtitle_size, MUTED)
 
-    # Three-column table header.
     y = 216
-    draw.rounded_rectangle(
-        (PAD, y, WIDTH - PAD, y + 64),
-        radius=16,
-        fill="#17415A",
+    header_bottom = y + 64
+    draw.rectangle((left, y, right, header_bottom), fill="#17415A")
+    for edge in column_edges:
+        draw.line((edge, y, edge, header_bottom), fill=ACCENT, width=2)
+    draw.line((left, y, right, y), fill=ACCENT, width=2)
+    draw.line((left, header_bottom, right, header_bottom), fill=ACCENT, width=2)
+
+    header_positions = (
+        (left + 20, headings[0]),
+        (product_right + 12, headings[1]),
+        (price_right + 12, headings[2]),
     )
+    for x, heading in header_positions:
+        _draw_text(draw, (x, y + 19), heading, header_size, ACCENT, bold=True)
 
-    x_product = PAD + 24
-    x_price = 650
-    x_stock = 910
-
-    _draw_text(draw, (x_product, y + 18), headings[0], header_size, ACCENT, bold=True)
-    _draw_text(draw, (x_price, y + 18), headings[1], header_size, ACCENT, bold=True)
-    _draw_text(draw, (x_stock, y + 18), headings[2], header_size, ACCENT, bold=True)
-
-    y += 78
+    y = header_bottom
     product_index = 0
 
     for category, product, name_lines, row_height in row_specs:
+        bottom = y + row_height
+
         if product is None:
-            draw.rounded_rectangle(
-                (PAD, y, WIDTH - PAD, y + row_height - 10),
-                radius=14,
-                fill="#15364C",
-            )
-            draw.rounded_rectangle(
-                (PAD, y, PAD + 7, y + row_height - 10),
-                radius=4,
-                fill=GREEN,
-            )
+            draw.rectangle((left, y, right, bottom), fill="#15364C")
+            draw.rectangle((left, y, left + 7, bottom), fill=GREEN)
             _draw_text(
                 draw,
-                (PAD + 26, y + 18),
+                (left + 24, y + 16),
                 category,
                 category_size,
                 TEXT,
                 bold=True,
             )
-            y += row_height
+            draw.rectangle((left, y, right, bottom), outline=DIVIDER, width=2)
+            y = bottom
             continue
 
         fill = CARD if product_index % 2 == 0 else CARD_ALT
-        draw.rounded_rectangle(
-            (PAD, y, WIDTH - PAD, y + row_height - 8),
-            radius=13,
-            fill=fill,
-        )
+        draw.rectangle((left, y, right, bottom), fill=fill)
 
+        # Product marker and wrapped name.
         draw.ellipse(
-            (PAD + 20, y + 24, PAD + 42, y + 46),
+            (left + 18, y + 23, left + 38, y + 43),
             fill=ACCENT,
         )
-
-        text_y = y + max(15, (row_height - len(name_lines) * 34) // 2)
-
+        text_height = len(name_lines) * 31
+        text_y = y + max(12, (row_height - text_height) // 2)
         for line in name_lines:
-            _draw_text(draw, (PAD + 56, text_y), line, product_size, TEXT)
-            text_y += 34
+            _draw_text(draw, (left + 52, text_y), line, product_size, TEXT)
+            text_y += 31
 
         price = f'{product.get("price", "0.00")} {product.get("currency") or "ETB"}'
-        _draw_text(draw, (x_price, y + 24), price, value_size, TEXT, bold=True)
-
         quantity = int(product.get("available_quantity") or 0)
         stock_color = GREEN if quantity > 3 else "#F5C76B"
 
-        draw.rounded_rectangle(
-            (x_stock - 8, y + 15, WIDTH - PAD - 18, y + 58),
-            radius=12,
-            fill="#183D43",
+        price_width = _text_width(draw, price, value_size, bold=True)
+        price_x = product_right + max(
+            12, (price_right - product_right - price_width) // 2
         )
-        _draw_text(
-            draw,
-            (x_stock + 8, y + 22),
-            str(quantity),
-            value_size,
-            stock_color,
-            bold=True,
-        )
+        _draw_text(draw, (price_x, y + (row_height - value_size) // 2 - 2),
+                   price, value_size, TEXT, bold=True)
 
-        y += row_height
+        stock_text = str(quantity)
+        stock_width = _text_width(draw, stock_text, value_size, bold=True)
+        stock_x = price_right + max(
+            12, (right - price_right - stock_width) // 2
+        )
+        _draw_text(draw, (stock_x, y + (row_height - value_size) // 2 - 2),
+                   stock_text, value_size, stock_color, bold=True)
+
+        # Draw the complete rectangular cell grid.
+        draw.rectangle((left, y, right, bottom), outline=DIVIDER, width=2)
+        for edge in column_edges[1:-1]:
+            draw.line((edge, y, edge, bottom), fill=DIVIDER, width=2)
+
+        y = bottom
         product_index += 1
 
-    # Footer.
-    draw.line(
-        (PAD, y + 8, WIDTH - PAD, y + 8),
-        fill=DIVIDER,
-        width=2,
-    )
+    footer_y = y + 24
+    draw.line((PAD, footer_y, WIDTH - PAD, footer_y), fill=DIVIDER, width=2)
 
     footer = (
-        "BRO CODE 5G  •  Thank you for shopping with us"
+        "BRO CODE 5G  |  Thank you for shopping with us"
         if lang == "en"
-        else "BRO CODE 5G  •  ስለገዙን እናመሰግናለን"
+        else "BRO CODE 5G"
     )
-    _draw_text(draw, (PAD + 4, y + 28), footer, small_size, MUTED)
+    _draw_text(draw, (PAD + 4, footer_y + 18), footer, small_size, MUTED)
 
     output = BytesIO()
     image.save(output, format="PNG", optimize=True)

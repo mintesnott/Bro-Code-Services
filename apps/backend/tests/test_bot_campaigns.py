@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
+
 from app.models import Customer, Order, OrderStatus
 from app.models.referral import ReferralInvite
 from app.models.rewards import (
@@ -16,8 +18,6 @@ from app.models.rewards import (
     RewardTransactionType,
     RewardType,
 )
-from sqlalchemy import select
-
 from tests.helpers import API, register_customer
 
 

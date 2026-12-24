@@ -168,7 +168,10 @@ def referral_link_kb(lang: str, share_url: str) -> InlineKeyboardMarkup:
     ])
 
 def back_menu_kb(lang: str) -> InlineKeyboardMarkup:
-    return _markup([[_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")]])
+    return _markup([
+        [_btn(t(lang, "btn_back"), "menu:shop", icon="back")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
 
 
 def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:

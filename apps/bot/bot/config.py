@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     SUPPORT_CONTACT: str = ""          # e.g. "@your_support_username"
     ADMIN_IDS: str = ""                # Telegram user ids of admins, comma separated, e.g. "123456789,987654321"
     CHANNEL_URL: str = ""              # e.g. "https://t.me/your_channel"  (button on the guide)
+    CHANNEL1: str = ""
+    CHANNEL2: str = ""
     REVIEWS_URL: str = ""              # e.g. "https://t.me/your_reviews_channel"
     LOGS_URL: str = ""                 # public link to the activity channel
     LOG_CHANNEL_ID: str = ""           # "@channelname" or "-100..."; the bot must be an admin there

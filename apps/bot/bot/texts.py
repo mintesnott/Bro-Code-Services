@@ -237,7 +237,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_payment_insufficient": "⚠️ Your wallet balance is insufficient. Deposit funds or choose another payment method.",
         "btn_support": "💬 Support",
         "btn_policies": "📜 Policies",
-        "btn_channel": "📣 Channel",
+        "btn_channel": "📣 Channels",
         "btn_campaigns": "🏷 Campaigns",
         "campaigns_title": custom_emoji('featured') + " <b>EXCLUSIVE OFFERS</b>\n━━━━━━━━━━━━━━━━━━\n<i>Explore available discounts and claim an offer.</i>",
         "campaigns_empty": "There are no active discount campaigns right now. Please check again later.",
@@ -310,7 +310,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "referral_invite_error": "Unable to create your invite link. Please try again later.",
         "referral_reward_already_received": "You have already received the reward available for this referral campaign. You cannot refer additional customers through this campaign.",
         "btn_reviews": "⭐ Reviews",
-        "btn_logs": "🧾 Bot logs",
+        "btn_logs": "🧾 Bot Logs",
+        "logs_description": "<b>LIVE STORE ACTIVITY</b>\n\nFollow Bro Code Store updates: completed orders, successful payments, delivery updates, and more. Customer identities and private information are never shared.\n",
         "btn_my_rewards": "🎁 My Rewards",
         "my_rewards_title": "🎁 <b>My Rewards</b>",
         "my_rewards_empty": "You do not have any allocated rewards yet.",
@@ -614,7 +615,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "wallet_payment_insufficient": "⚠️ በኪስ ቦርሳዎ ያለው ቀሪ ሂሳብ በቂ አይደለም። ገንዘብ ያስገቡ ወይም ሌላ የክፍያ ዘዴ ይምረጡ።",
         "btn_support": "💬 ድጋፍ",
         "btn_policies": "📜 ፖሊሲዎች",
-        "btn_channel": "📣 ቻናል",
+        "btn_channel": "📣 ቻናሎች",
         "btn_campaigns": "🏷 የቅናሽ ዘመቻዎች",
         "campaigns_title": custom_emoji('featured') + " <b>የቅናሽ አቅርቦቶች</b>\n━━━━━━━━━━━━━━━━━━\n<i>ያሉትን ቅናሾች ይመልከቱና ይጠቀሙ።</i>",
         "campaigns_empty": "በአሁኑ ጊዜ ንቁ የቅናሽ ዘመቻ የለም። እባክዎ ቆይተው ይመለሱ።",
@@ -688,6 +689,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "referral_reward_already_received": "በዚህ የሪፈራል ዘመባቻ የሚገኘውን ሽልማት አስቀድመው ተቀብለዋል። በዚህ ዘመባቻ ተጨማሪ ደንበኞችን መጋበዝ አይችሉም።",
         "btn_reviews": "⭐ አስተያየቶች",
         "btn_logs": "🧾 የቦት መዝገብ",
+        "logs_description": "\u12e8\u1218\u12f0\u1265\u122b\u127d\u1295 \u1240\u1325\u1273 \u12a5\u1295\u1245\u1235\u1243\u1234\n\n\u12e8Bro Code Store \u12e8\u1245\u122d\u1265 \u130a\u12dc \u12dc\u1293\u12ce\u127d\u1295 \u12ed\u12a8\u1273\u1270\u1209\u1366 \u12e8\u1270\u1320\u1293\u1240\u1241 \u1275\u12d5\u12db\u12de\u127d\u1363 \u12e8\u1270\u1233\u12a9 \u12ad\u134d\u12eb\u12ce\u127d\u1363 \u12e8\u121b\u12f5\u1228\u1235 \u12dd\u1218\u1293\u12ce\u127d \u12a5\u1293 \u120c\u120e\u127d\u121d\u1362 \u12e8\u12f0\u1295\u1260\u129e\u127b\u127d\u1295 \u121b\u1295\u1290\u1275\u1293 \u12e8\u130d\u120d \u1218\u1228\u1303 \u1260\u134d\u1339\u121d \u12a0\u12ed\u130b\u122b\u121d\u1362",
         "btn_my_rewards": "🎁 ሽልማቶቼ",
         "my_rewards_title": "🎁 <b>ሽልማቶቼ</b>",
         "my_rewards_empty": "እስካሁን የተመደበልዎት ሽልማት የለም።",
@@ -852,7 +854,7 @@ for _language, _templates in _MESSAGE_EMOJI_REPLACEMENTS.items():
 # ---------------------------------------------------------------- menu labels (persistent bottom bar)
 MENU_LABELS: dict[str, set[str]] = {
     action: {button_text(TEXTS[lang][f"btn_{action}"]) for lang in LANGS}
-    for action in ("shop", "cart", "orders", "wallet", "profile", "help", "language", "policies", "campaigns", "pending", "support", "referrals")
+    for action in ("shop", "cart", "orders", "wallet", "profile", "language", "help", "logs", "channel", "campaigns", "pending", "support", "referrals")
 }
 
 # ---------------------------------------------------------------- icons picked from a name

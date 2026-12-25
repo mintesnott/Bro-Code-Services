@@ -9,7 +9,6 @@ from bot.keyboards import (
     confirm_kb,
     help_kb,
     language_kb,
-    menu_kb,
     methods_kb,
     order_actions_kb,
     pay_kb,
@@ -28,36 +27,6 @@ from bot.visual import (
     format_product_name,
     visual_key_for_name,
 )
-
-
-@pytest.mark.parametrize("lang", ["en", "am"])
-def test_main_menu_uses_registered_custom_icons_without_duplicate_unicode(lang):
-    markup = menu_kb(lang)
-
-    expected = {
-        "menu:shop": "store",
-        "menu:cart": "cart",
-        "menu:orders": "orders",
-        "menu:wallet": "welcome_wallet",
-        "menu:profile": "profile",
-        "menu:help": "help",
-        "menu:language": "language",
-        "menu:policies": "document",
-        "menu:campaigns": "featured",
-    }
-
-    buttons = {
-        button.callback_data: button
-        for row in markup.inline_keyboard
-        for button in row
-    }
-
-    for callback, icon_name in expected.items():
-        button = buttons[callback]
-        assert button.icon_custom_emoji_id == emoji_id(icon_name)
-        assert button.text == button_text(button.text)
-        assert button.text
-        assert button.callback_data == callback
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
@@ -171,10 +140,11 @@ def test_help_links_keep_their_urls(lang):
     buttons = [button for button in _buttons(markup) if button.url]
 
     assert [button.url for button in buttons] == [
-        "https://t.me/example_channel",
         "https://t.me/example_reviews",
-        "https://t.me/example_logs",
     ]
+    callbacks = [button.callback_data for button in _buttons(markup)]
+    assert "menu:policies" in callbacks
+    assert "menu:support" in callbacks
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
@@ -190,7 +160,7 @@ def test_phase2_action_buttons_use_registered_icons_and_styles(lang):
         "category_id": 3,
         "available_quantity": 5,
     }))
-    buy_myself, gift_product, back = product_buttons
+    buy_myself, gift_product, back, menu = product_buttons
 
     assert buy_myself.callback_data == "purchase:me:25"
     assert buy_myself.icon_custom_emoji_id == emoji_id("buy_myself")
@@ -203,6 +173,9 @@ def test_phase2_action_buttons_use_registered_icons_and_styles(lang):
     assert gift_product.text == button_text(gift_product.text)
 
     assert back.callback_data == "cat:3"
+    assert back.icon_custom_emoji_id == emoji_id("back")
+    assert menu.callback_data == "menu:home"
+    assert menu.icon_custom_emoji_id == emoji_id("navigation")
 
     payment_buttons = _buttons(
         methods_kb(lang, "ORD-001", ["telebirr", "cbe_birr", "bank_transfer"])
@@ -253,9 +226,11 @@ def test_product_without_stock_has_no_order_action():
         "available_quantity": 0,
     }))
 
-    assert len(buttons) == 1
+    assert len(buttons) == 2
     assert buttons[0].callback_data == "cat:3"
     assert buttons[0].icon_custom_emoji_id == emoji_id("back")
+    assert buttons[1].callback_data == "menu:home"
+    assert buttons[1].icon_custom_emoji_id == emoji_id("navigation")
 
 
 def test_admin_order_actions_use_correct_icons_and_styles():
@@ -326,7 +301,7 @@ def test_category_buttons_use_custom_icons_without_unicode_duplicates(lang):
     # Category buttons come first.
     assert row_callbacks[0] == ["cat:1", "cat:2"]
 
-    # Available Products is below categories and immediately above Menu.
+    # Available Products is followed by Menu only.
     assert row_callbacks[-2] == ["shop:available"]
     assert row_callbacks[-1] == ["menu:home"]
 

@@ -18,6 +18,7 @@ from aiogram.types import (
     CallbackQuery,
     FSInputFile,
     Message,
+    ReplyKeyboardMarkup,
     User,
 )
 
@@ -73,19 +74,26 @@ async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None
     if isinstance(target, CallbackQuery):
         message = target.message
         if isinstance(message, Message):
-            try:
-                await message.edit_text(
+            if isinstance(markup, ReplyKeyboardMarkup):
+                await message.answer(
                     text,
                     reply_markup=markup,
                     parse_mode="HTML",
                 )
-            except TelegramBadRequest as exc:
-                if "not modified" not in str(exc):
-                    await message.answer(
+            else:
+                try:
+                    await message.edit_text(
                         text,
                         reply_markup=markup,
                         parse_mode="HTML",
                     )
+                except TelegramBadRequest as exc:
+                    if "not modified" not in str(exc):
+                        await message.answer(
+                            text,
+                            reply_markup=markup,
+                            parse_mode="HTML",
+                        )
         await target.answer()
     else:
         await target.answer(
@@ -158,8 +166,7 @@ def _minutes_left(expires_at: str | None, fallback: int) -> int:
 
 
 async def _home(target: Message | CallbackQuery, lang: str) -> None:
-    # The main navigation is provided by Telegram's native Menu button.
-    await _send(target, t(lang, "menu_title"))
+    await _send(target, t(lang, "menu_title"), kb.main_reply_kb(lang))
 
 
 def _tidy(text: str) -> str:
@@ -171,7 +178,7 @@ BANNER = Path(__file__).resolve().parent.parent / "assets" / "banner.jpg"
 
 
 async def _welcome(message: Message, lang: str) -> None:
-    """Welcome card with the persistent button bar."""
+    """Welcome card with inline navigation and a persistent button bar."""
     username = esc(message.from_user.first_name if message.from_user else "there")
     wave = custom_emoji("welcome_wave")
     if lang == "am":
@@ -261,7 +268,11 @@ async def choose_language(call: CallbackQuery, store: Store, backend: Backend) -
 
 
 @router.message(Command("menu"))
-async def cmd_menu(message: Message, state: FSMContext, store: Store) -> None:
+async def cmd_menu(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+) -> None:
     await state.clear()
     await _home(message, await _lang(store, message.from_user.id))
 
@@ -428,13 +439,24 @@ async def btn_orders(message: Message, state: FSMContext, store: Store, backend:
 @router.message(F.text.in_(MENU_LABELS["language"]))
 async def btn_language(message: Message, state: FSMContext) -> None:
     await state.clear()
-    await message.answer(t("en", "choose_language"), reply_markup=kb.language_kb())
+    await _send(message, t("en", "choose_language"), kb.language_kb())
 
 
-@router.message(F.text.in_(MENU_LABELS["policies"]))
-async def btn_policies(message: Message, state: FSMContext, store: Store) -> None:
+@router.message(F.text.in_(MENU_LABELS["logs"]))
+async def btn_logs(message: Message, state: FSMContext, store: Store, settings: Settings) -> None:
     await state.clear()
-    await show_policies(message, await _lang(store, message.from_user.id))
+    lang = await _lang(store, message.from_user.id)
+    logs_url = settings.LOGS_URL.strip()
+    if logs_url:
+        await _send(message, t(lang, "logs_description"), kb.logs_kb(lang, logs_url))
+    else:
+        await _send(message, t(lang, "logs_description"))
+
+
+@router.message(F.text.in_(MENU_LABELS["channel"]))
+async def btn_channel(message: Message, state: FSMContext, store: Store, settings: Settings) -> None:
+    await state.clear()
+    await show_channels(message, await _lang(store, message.from_user.id), settings)
 
 
 @router.message(F.text.in_(MENU_LABELS["help"]))
@@ -482,6 +504,8 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_support(call, lang, backend, settings)
     elif target == "policies":
         await show_policies(call, lang)
+    elif target == "channels":
+        await show_channels(call, lang, settings)
     elif target == "campaigns":
         await show_campaigns_menu(call, lang)
     elif target == "discounts":
@@ -911,7 +935,7 @@ async def flow_cancel(call: CallbackQuery, state: FSMContext, store: Store) -> N
 
 
 def _links(settings: Settings) -> dict[str, str]:
-    return {"channel": settings.CHANNEL_URL.strip(), "reviews": settings.REVIEWS_URL.strip(), "logs": settings.LOGS_URL.strip()}
+    return {"reviews": settings.REVIEWS_URL.strip()}
 
 
 def _support_line(lang: str, settings: Settings) -> str:
@@ -1082,6 +1106,14 @@ async def show_milestones(
 
 async def show_help(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:
     await _send(target, t(lang, "help", support=_support_line(lang, settings)), kb.help_kb(lang, _links(settings)))
+
+
+async def show_channels(target: Message | CallbackQuery, lang: str, settings: Settings) -> None:
+    await _send(
+        target,
+        t(lang, "btn_channel"),
+        kb.channels_kb(lang, settings.CHANNEL1.strip(), settings.CHANNEL2.strip()),
+    )
 
 
 async def show_pending(target: Message | CallbackQuery, lang: str, backend: Backend, user_id: int) -> None:
@@ -1802,7 +1834,7 @@ async def show_support(target: Message | CallbackQuery, lang: str, backend: Back
 
 
 async def show_policies(target: Message | CallbackQuery, lang: str) -> None:
-    await _send(target, t(lang, "policies"), kb.back_menu_kb(lang))
+    await _send(target, t(lang, "policies"), kb.policies_kb(lang))
 
 
 async def show_cart(

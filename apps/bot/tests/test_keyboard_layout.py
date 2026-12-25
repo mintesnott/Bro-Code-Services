@@ -2,9 +2,10 @@ import pytest
 
 from bot.keyboards import (
     back_menu_kb,
+    channels_kb,
+    logs_kb,
     back_orders_kb,
     main_reply_kb,
-    menu_kb,
     order_actions_kb,
     orders_kb,
     profile_kb,
@@ -18,18 +19,17 @@ def test_main_keyboard_has_five_compact_rows(lang):
     markup = main_reply_kb(lang)
 
     assert len(markup.keyboard) == 5
+    assert len(markup.keyboard[3]) == 2
     assert len(markup.keyboard[-1]) == 1
     assert markup.keyboard[-1][0].text == button_text(t(lang, "btn_campaigns"))
 
     buttons = [button for row in markup.keyboard for button in row]
-
     assert len(buttons) == 9
     assert all(
         button.icon_custom_emoji_id
         and button.icon_custom_emoji_id.isdigit()
         for button in buttons
     )
-
     assert [button.style for button in buttons] == [
         "primary", "primary",
         "primary", "primary",
@@ -37,29 +37,10 @@ def test_main_keyboard_has_five_compact_rows(lang):
         "primary", "primary",
         "success",
     ]
-
-
-@pytest.mark.parametrize("lang", ["en", "am"])
-def test_inline_menu_preserves_navigation_callbacks(lang):
-    markup = menu_kb(lang)
-    callbacks = {
-        button.callback_data
-        for row in markup.inline_keyboard
-        for button in row
-    }
-
-    assert len(markup.inline_keyboard) == 5
-    assert callbacks == {
-        "menu:shop",
-        "menu:cart",
-        "menu:orders",
-        "menu:wallet",
-        "menu:profile",
-        "menu:help",
-        "menu:language",
-        "menu:policies",
-        "menu:campaigns",
-    }
+    assert markup.keyboard[3][0].text == button_text(t(lang, "btn_logs"))
+    assert markup.keyboard[3][1].text == button_text(t(lang, "btn_channel"))
+    assert all(button.text != button_text(t(lang, "btn_policies")) for button in buttons)
+    assert all(button.text != button_text(t(lang, "btn_language")) for button in buttons)
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
@@ -71,27 +52,38 @@ def test_campaign_claim_success_uses_real_line_breaks(lang):
     assert "TEST-CODE" in message
 
 @pytest.mark.parametrize("lang", ["en", "am"])
-def test_inline_menu_uses_intentional_button_styles(lang):
-    markup = menu_kb(lang)
-    buttons = {
-        button.callback_data: button
-        for row in markup.inline_keyboard
-        for button in row
-    }
+def test_persistent_menu_replaces_inline_main_menu(lang):
+    markup = main_reply_kb(lang)
+    buttons = [button for row in markup.keyboard for button in row]
 
-    assert buttons["menu:shop"].style == "primary"
-    assert buttons["menu:orders"].style == "primary"
-    assert buttons["menu:campaigns"].style == "success"
-    assert buttons["menu:cart"].style == "primary"
-    for callback in (
-        "menu:wallet",
-        "menu:profile",
-        "menu:help",
-        "menu:language",
-        "menu:policies",
-    ):
-        assert buttons[callback].style == "primary"
+    assert markup.is_persistent is True
+    assert len(buttons) == 9
+    assert buttons[-1].text == button_text(t(lang, "btn_campaigns"))
+    assert all(button.text != button_text(t(lang, "btn_language")) for button in buttons)
 
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_logs_and_channel_links_use_custom_emojis(lang):
+    logs_button = logs_kb(lang, "https://t.me/example_logs").inline_keyboard[0][0]
+    assert logs_button.url == "https://t.me/example_logs"
+    assert logs_button.icon_custom_emoji_id == emoji_id("logs")
+
+    channels = channels_kb(
+        lang,
+        "https://t.me/example_channel",
+        "https://t.me/example_services",
+    )
+    channel_buttons = [
+        button for row in channels.inline_keyboard for button in row if button.url
+    ]
+    assert [button.url for button in channel_buttons] == [
+        "https://t.me/example_channel",
+        "https://t.me/example_services",
+    ]
+    assert [button.icon_custom_emoji_id for button in channel_buttons] == [
+        emoji_id("channel_one"),
+        emoji_id("channel_two"),
+    ]
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
@@ -114,7 +106,7 @@ def test_order_buttons_use_custom_icons_without_html_markup(lang, status, icon):
 
     expected_label = button_text(status_label(lang, status))
 
-    assert button.text == f"BC-TEST · {expected_label}"
+    assert button.text == button_text(f"BC-TEST {chr(183)} {expected_label}")
     assert "<tg-emoji" not in button.text
     assert "</tg-emoji>" not in button.text
     assert button.icon_custom_emoji_id == emoji_id(icon)
@@ -130,8 +122,8 @@ def test_pending_orders_navigation_preserves_list_context(lang):
         button for row in pending_markup.inline_keyboard for button in row
     ]
     assert pending_buttons[0].callback_data == "pendingorder:BC-TEST"
-    assert pending_buttons[-1].callback_data == "menu:orders"
-    assert pending_buttons[-1].icon_custom_emoji_id == emoji_id("back")
+    assert pending_buttons[-1].callback_data == "menu:home"
+    assert pending_buttons[-1].icon_custom_emoji_id == emoji_id("navigation")
 
     empty_back = back_orders_kb(lang).inline_keyboard[0][0]
     assert empty_back.callback_data == "menu:orders"

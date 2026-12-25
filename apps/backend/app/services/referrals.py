@@ -1,10 +1,6 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models import (
     Customer,
     Order,
@@ -26,12 +22,16 @@ from app.models.rewards import (
 )
 from app.models.wallet import WalletTransactionType
 from app.schemas.service_transaction import ServiceTransactionCreate
+from app.services.public_activity import enqueue_public_activity
 from app.services.reward_claims import create_reward_delivery
 from app.services.rewards import reserve_budget, spend_budget
 from app.services.wallet import (
     get_or_create_wallet_account,
     post_wallet_transaction,
 )
+from fastapi import HTTPException
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,
@@ -302,6 +302,14 @@ async def record_service_transaction(
     )
     db.add(transaction)
     await db.flush()
+    await enqueue_public_activity(
+        db,
+        f"service_completed:{transaction.id}",
+        "service_completed",
+        service_name=service.name,
+        amount=transaction.amount,
+        currency=transaction.currency,
+    )
 
     return transaction, 0, 0
 

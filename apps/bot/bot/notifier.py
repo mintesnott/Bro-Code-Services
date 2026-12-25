@@ -10,8 +10,8 @@ from aiogram.exceptions import TelegramAPIError
 from bot import (
     admin_notify,
     campaign_notify,
-    logs,
     product_notify,
+    public_activity_notify,
     reward_notify,
     wallet_notify,
     wallet_transaction_notify,
@@ -34,6 +34,7 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
     await wallet_transaction_notify.deliver_outbox(bot, backend, store)
     await reward_notify.deliver_outbox(bot, backend, store)
     await campaign_notify.deliver_outbox(bot, backend, store)
+    await public_activity_notify.deliver_outbox(bot, backend, settings)
 
     watched = await store.watched()
     if not watched:
@@ -75,9 +76,6 @@ async def run_once(bot: Bot, backend: Backend, store: Store, settings) -> None:
                 log.warning("Could not message chat %s: %s", entry.chat_id, type(exc).__name__)
                 await store.forget(number)  # e.g. the customer blocked the bot
                 continue
-
-        if message_key == "n_paid":
-            await logs.publish_purchase(bot, backend, settings, number, entry.chat_id)
 
         if status in TERMINAL:
             await store.forget(number)

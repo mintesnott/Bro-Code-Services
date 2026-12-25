@@ -21,7 +21,7 @@ from aiogram.types import (
     User,
 )
 
-from bot import admin_notify, logs
+from bot import admin_notify
 from bot import keyboards as kb
 from bot.api import Backend, BackendError
 from bot.catalog_image import render_catalog_images
@@ -638,7 +638,6 @@ async def cart_checkout_callback(
         call.from_user.id,
         state_key(order["status"], None),
     )
-    await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
 
     methods = _order_methods(order)
     if not methods:
@@ -2592,7 +2591,6 @@ async def confirm(
 
     await state.clear()
     await store.watch(order["order_number"], call.from_user.id, state_key(order["status"], None))
-    await logs.publish_order(bot, settings, "pending", order, call.from_user.id)
 
     methods = _order_methods(order)
     if not methods:
@@ -2666,7 +2664,6 @@ async def pay(
             order_number,
             state_key(result["order_status"], result["payment"]["status"]),
         )
-        await logs.publish_purchase(bot, backend, settings, order_number, call.from_user.id)
         await _send(call, t(lang, "proof_verified", order=order_number), kb.back_menu_kb(lang))
         return
 
@@ -2714,9 +2711,7 @@ async def _submit_claim(
     await state.clear()
     # Record what the customer has just been told so the notifier does not repeat it.
     await store.set_state(order_number, state_key(result["order_status"], status))
-    if status == "verified":
-        await logs.publish_purchase(bot, backend, settings, order_number, message.from_user.id)
-    elif status == "needs_review":
+    if status == "needs_review":
         await admin_notify.notify_review(bot, backend, store, settings, order_number)
     await message.answer(t(lang, key, order=order_number))
 

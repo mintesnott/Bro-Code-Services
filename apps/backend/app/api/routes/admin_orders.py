@@ -1,10 +1,5 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import String, cast, func, or_, select
-from sqlalchemy.orm import selectinload
-
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
 from app.models import (
@@ -38,6 +33,10 @@ from app.services.orders import (
     lock_row,
     now_utc,
 )
+from app.services.public_activity import (
+    enqueue_order_public_activity,
+    enqueue_public_activity,
+)
 from app.services.referrals import qualify_referrals_for_completed_order
 from app.services.rewards import release_order_discount
 from app.services.wallet import (
@@ -47,6 +46,10 @@ from app.services.wallet import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 
@@ -337,7 +340,26 @@ async def change_item_fulfillment_status(
     if not item:
         raise HTTPException(404, "Order item not found")
 
+    previous_fulfillment_status = item.fulfillment_status
     item.fulfillment_status = payload.status
+    if (
+        payload.status == FulfillmentStatus.DELIVERED
+        and previous_fulfillment_status != FulfillmentStatus.DELIVERED
+    ):
+        await db.flush()
+        remaining_items = await db.scalar(
+            select(func.count(OrderItem.id)).where(
+                OrderItem.order_id == order.id,
+                OrderItem.fulfillment_status != FulfillmentStatus.DELIVERED,
+            )
+        )
+        if remaining_items == 0:
+            await enqueue_public_activity(
+                db,
+                f"delivery_completed:{order.id}",
+                "delivery_completed",
+                order_number=order.order_number,
+            )
     await db.commit()
     await db.refresh(item)
     return OrderItemOut.model_validate(item)
@@ -446,6 +468,12 @@ async def change_status(
         return await load_order(db, order.id)
 
     order.status = payload.status
+    if (
+        payload.status == OrderStatus.PROCESSING
+        and previous_status != OrderStatus.PROCESSING
+    ):
+        await enqueue_order_public_activity(db, order, "order_confirmed")
+
     if (
         payload.status == OrderStatus.COMPLETED
         and previous_status != OrderStatus.COMPLETED

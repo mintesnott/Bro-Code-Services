@@ -35,6 +35,7 @@ from app.models.product_notification import (
 from app.models.product_notification import (
     ProductNotificationOutbox as ProductNotificationOutbox,
 )
+from app.models.public_activity import PublicActivityOutbox  # noqa: F401
 from app.models.referral import (
     ReferralInvite as ReferralInvite,
 )

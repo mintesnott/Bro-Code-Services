@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from aiogram.types import Message, User
-
 from bot import handlers
 
 
@@ -279,16 +278,12 @@ def test_cart_checkout_success_submits_reward_and_creates_order(monkeypatch):
         bot = object()
         settings = object()
         send = AsyncMock()
-        publish_order = AsyncMock()
-
         monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value="en"))
         monkeypatch.setattr(handlers, "_ensure_customer", AsyncMock())
         monkeypatch.setattr(handlers, "_send", send)
         monkeypatch.setattr(handlers, "state_key", lambda status, _: status)
         monkeypatch.setattr(handlers, "_methods", lambda accounts: ["test-method"])
         monkeypatch.setattr(handlers.kb, "methods_kb", lambda *args: "payment-keyboard")
-        monkeypatch.setattr(handlers.logs, "publish_order", publish_order)
-
         await handlers.cart_checkout_callback(
             call, state, store, backend, settings, bot
         )
@@ -300,9 +295,6 @@ def test_cart_checkout_success_submits_reward_and_creates_order(monkeypatch):
         assert state.state is None
         store.watch.assert_awaited_once_with(
             "BC-TEST-001", 12345, "pending"
-        )
-        publish_order.assert_awaited_once_with(
-            bot, settings, "pending", order, 12345
         )
         send.assert_awaited_once()
 

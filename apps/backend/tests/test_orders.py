@@ -3,10 +3,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, update
-
 from app.models import Order
 from app.models.admin_assignment import OrderAssignment
+from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -14,6 +13,8 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from sqlalchemy import select, update
+
 from tests.helpers import (
     API,
     claim,
@@ -52,6 +53,24 @@ async def test_order_snapshots_price_and_total(client, bot_h, db, catalog):
     assert float(order["total_amount"]) == 15.0
     assert order["items"][0]["product_name"] == "5 Birr Daily"
     assert order["order_number"].startswith("BC-")
+
+    announcements = list(
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_type == "order_created"
+            )
+        )
+    )
+    assert len(announcements) == 1
+    announcement = announcements[0]
+    assert announcement.event_key.startswith("order_created:")
+    assert announcement.payload["order_number"] == (
+        order["order_number"][:3] + "***" + order["order_number"][-2:]
+    )
+    assert announcement.payload["product_names"] == ["5 Birr Daily"]
+    assert announcement.payload["amount"] == "15.00"
+    assert announcement.payload["currency"] == "ETB"
+
     await db.refresh(catalog.p5)
     assert catalog.p5.stock_quantity == 1000
     assert catalog.p5.reserved_quantity == 3
@@ -104,6 +123,20 @@ async def test_customer_can_cancel_pending_order_once(client, bot_h, db, catalog
     r = await client.post(url, params={"telegram_id": 1001}, headers=bot_h)
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     assert (await client.post(url, params={"telegram_id": 1001}, headers=bot_h)).status_code == 409
+
+    announcements = list(
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_type == "order_cancelled"
+            )
+        )
+    )
+    assert len(announcements) == 1
+    announcement = announcements[0]
+    assert announcement.event_key == f"order_cancelled:{r.json()['id']}"
+    assert announcement.payload["product_names"] == ["5 Birr Daily"]
+    assert announcement.payload["amount"] == "5.00"
+    assert announcement.payload["currency"] == "ETB"
     assert (await claim(client, bot_h, order["order_number"], "AFTERCANCEL")).status_code == 409
     await db.refresh(catalog.p5)
     assert catalog.p5.stock_quantity == 1000
@@ -413,6 +446,82 @@ async def test_admin_updates_order_item_fulfillment_independently(
     assert detail.json()["status"] == "pending_payment"
 
 
+async def test_delivery_completed_is_announced_only_after_all_items_are_delivered(
+    client, bot_h, catalog, admin_h, db
+):
+    await register_customer(client, bot_h)
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [
+                {
+                    "product_id": str(catalog.p5.id),
+                    "customer_input": {"phone_number": "0911"},
+                },
+                {
+                    "product_id": str(catalog.p10.id),
+                    "customer_input": {"phone_number": "0922"},
+                },
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    order_data = response.json()
+    assert len(order_data["items"]) == 2
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == order_data["order_number"])
+    )
+    item_ids = [item["id"] for item in order_data["items"]]
+
+    async def completion_events():
+        return list(
+            await db.scalars(
+                select(PublicActivityOutbox).where(
+                    PublicActivityOutbox.event_type == "delivery_completed"
+                )
+            )
+        )
+
+    assert await completion_events() == []
+
+    first = await client.post(
+        f"{API}/admin/orders/{order_data['order_number']}/items/{item_ids[0]}/fulfillment",
+        json={"status": "delivered"},
+        headers=admin_h,
+    )
+    assert first.status_code == 200, first.text
+    assert await completion_events() == []
+
+    second = await client.post(
+        f"{API}/admin/orders/{order_data['order_number']}/items/{item_ids[1]}/fulfillment",
+        json={"status": "delivered"},
+        headers=admin_h,
+    )
+    assert second.status_code == 200, second.text
+
+    events = await completion_events()
+    assert len(events) == 1
+    event = events[0]
+    assert event.event_key == f"delivery_completed:{order.id}"
+    assert event.payload["order_number"] == (
+        order_data["order_number"][:3] + "***" + order_data["order_number"][-2:]
+    )
+    assert "product_names" not in event.payload
+    assert "amount" not in event.payload
+    assert "currency" not in event.payload
+
+    repeated = await client.post(
+        f"{API}/admin/orders/{order_data['order_number']}/items/{item_ids[1]}/fulfillment",
+        json={"status": "delivered"},
+        headers=admin_h,
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert len(await completion_events()) == 1
+
+
 async def test_admin_cannot_update_item_from_another_order(
     client, bot_h, catalog, admin_h
 ):
@@ -534,6 +643,46 @@ async def test_regular_admin_completion_triggers_milestone_reward(
         assert retry.json()["detail"] == (
             "Cannot move an order from completed to completed"
         )
+
+    confirmed_orders = list(
+        (
+            await db.scalars(
+                select(Order).where(
+                    Order.order_number.in_(
+                        [first["order_number"], second["order_number"]]
+                    )
+                )
+            )
+        ).all()
+    )
+    confirmation_events = list(
+        (
+            await db.scalars(
+                select(PublicActivityOutbox).where(
+                    PublicActivityOutbox.event_type == "order_confirmed"
+                )
+            )
+        ).all()
+    )
+    assert len(confirmation_events) == 2
+
+    expected_event_keys = {
+        f"order_confirmed:{order.id}" for order in confirmed_orders
+    }
+    assert {event.event_key for event in confirmation_events} == expected_event_keys
+
+    expected_order_numbers = {
+        order.order_number[:3] + "***" + order.order_number[-2:]
+        for order in confirmed_orders
+    }
+    assert {
+        event.payload["order_number"] for event in confirmation_events
+    } == expected_order_numbers
+
+    for event in confirmation_events:
+        assert event.payload["product_names"]
+        assert event.payload["amount"] == "5.00"
+        assert event.payload["currency"] == "ETB"
 
     claims = list(
         (

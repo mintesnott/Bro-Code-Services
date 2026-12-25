@@ -1,10 +1,6 @@
 import uuid
 from datetime import timedelta
 
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models import (
     BankTransaction,
@@ -16,11 +12,15 @@ from app.models import (
     WalletTransactionType,
 )
 from app.services.orders import lock_row, now_utc
+from app.services.public_activity import enqueue_public_activity
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
 from app.services.wallet_notifications import (
     enqueue_wallet_deposit_notifications,
     enqueue_wallet_deposit_rejected_notification,
 )
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def approve_wallet_deposit(
@@ -127,6 +127,13 @@ async def approve_wallet_deposit(
     deposit.admin_note = note
     deposit.review_reason = None
 
+    await enqueue_public_activity(
+        db,
+        f"deposit_approved:{deposit.id}",
+        "deposit_approved",
+        amount=deposit.amount,
+        currency=deposit.currency,
+    )
     await enqueue_wallet_deposit_notifications(db, deposit)
     await db.commit()
     await db.refresh(deposit)
@@ -165,6 +172,13 @@ async def reject_wallet_deposit(
     deposit.reviewed_by = admin.id
     deposit.reviewed_at = now
     deposit.review_reason = reason.strip()
+    await enqueue_public_activity(
+        db,
+        f"deposit_rejected:{deposit.id}",
+        "deposit_rejected",
+        amount=deposit.amount,
+        currency=deposit.currency,
+    )
     await enqueue_wallet_deposit_rejected_notification(db, deposit)
     await db.commit()
     await db.refresh(deposit)

@@ -4,11 +4,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
-
 from app.core.config import settings
 from app.models import (
     Customer,
@@ -28,6 +23,11 @@ from app.models.rewards import (
 )
 from app.schemas.order import OrderCreate
 from app.services.catalog import category_chain_active
+from app.services.public_activity import enqueue_public_activity
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I confusion
 
@@ -428,5 +428,15 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
 
     if reward_claim is not None:
         reward_claim.order_id = order.id
+
+    await enqueue_public_activity(
+        db,
+        f"order_created:{order.id}",
+        "order_created",
+        order_number=order.order_number,
+        product_names=[item.product_name for item in order.items],
+        amount=order.total_amount,
+        currency=order.currency,
+    )
 
     return await load_order(db, order.id)

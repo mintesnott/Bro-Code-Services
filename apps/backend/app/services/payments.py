@@ -1,11 +1,6 @@
 import uuid
 from datetime import timedelta
 
-from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models import (
     AdminUser,
@@ -26,6 +21,7 @@ from app.models import (
     WalletDeposit,
     WalletDepositStatus,
 )
+from app.models.order import OrderItem
 from app.models.payment_evidence import (
     PaymentEvidence,
     PaymentEvidenceSource,
@@ -36,6 +32,7 @@ from app.schemas.payment import BankTransactionIn
 from app.services.admin_assignments import assign_paid_order
 from app.services.cbe_receipts import CBEReceipt, match_cbe_recipient
 from app.services.orders import expire_if_due, lock_row, now_utc
+from app.services.public_activity import enqueue_public_activity
 from app.services.rewards import (
     release_order_discount,
     restore_expired_order_discount,
@@ -43,6 +40,10 @@ from app.services.rewards import (
 )
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 from app.services.wallet_deposits import match_wallet_deposit
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
 CLAIMABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.EXPIRED)
@@ -51,6 +52,27 @@ ADMIN_APPROVABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYM
 
 
 # ------------------------------------------------------------------ customer claim
+async def _enqueue_payment_received(
+    db: AsyncSession,
+    payment: Payment,
+    order: Order,
+) -> None:
+    order_items = list(
+        await db.scalars(
+            select(OrderItem).where(OrderItem.order_id == order.id)
+        )
+    )
+    await enqueue_public_activity(
+        db,
+        f"payment_received:{payment.id}",
+        "payment_received",
+        order_number=order.order_number,
+        product_names=[item.product_name for item in order_items],
+        amount=order.total_amount,
+        currency=order.currency,
+    )
+
+
 async def submit_claim(
     db: AsyncSession,
     order: Order,
@@ -346,6 +368,7 @@ async def _apply_cbe_receipt(
     await commit_order_inventory(db, order)
     await settle_order_discount(db, order)
     await assign_paid_order(db, order)
+    await _enqueue_payment_received(db, payment, order)
 
 
 # ------------------------------------------------------------------ matching
@@ -411,6 +434,7 @@ async def _apply_and_assign(
     if payment.status == PaymentStatus.VERIFIED and order.status == OrderStatus.PAID:
         await settle_order_discount(db, order)
         await assign_paid_order(db, order)
+        await _enqueue_payment_received(db, payment, order)
 
 
 def _apply(payment: Payment, tx: BankTransaction, order: Order, problems: list[str]) -> None:
@@ -956,6 +980,7 @@ async def approve_payment(
         payment.id if is_late_order else None,
     )
     await assign_paid_order(db, order)
+    await _enqueue_payment_received(db, payment, order)
     await db.commit()
     return payment
 
@@ -983,6 +1008,23 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
     payment.reviewed_by = admin.id
     payment.reviewed_at = now_utc()
 
+    order_items = list(
+        await db.scalars(
+            select(OrderItem).where(OrderItem.order_id == order.id)
+        )
+    )
+    product_names = [item.product_name for item in order_items]
+
+    await enqueue_public_activity(
+        db,
+        f"payment_verification_failed:{payment.id}",
+        "payment_verification_failed",
+        order_number=order.order_number,
+        product_names=product_names,
+        amount=order.total_amount,
+        currency=order.currency,
+    )
+
     if order.status in (
         OrderStatus.PENDING_PAYMENT,
         OrderStatus.PAYMENT_SUBMITTED,
@@ -993,6 +1035,15 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
         order.status = OrderStatus.CANCELLED
         await release_order_inventory(db, order)
         await release_order_discount(db, order, payment_id=payment.id)
+        await enqueue_public_activity(
+            db,
+            f"order_cancelled:{order.id}",
+            "order_cancelled",
+            order_number=order.order_number,
+            product_names=product_names,
+            amount=order.total_amount,
+            currency=order.currency,
+        )
 
     await db.commit()
     return payment

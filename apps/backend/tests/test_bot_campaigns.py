@@ -3,9 +3,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
-
-from app.models import Customer, Order, OrderStatus
+from app.models import Customer, Order, OrderStatus, PublicActivityOutbox
 from app.models.referral import ReferralInvite
 from app.models.rewards import (
     CampaignType,
@@ -18,7 +16,60 @@ from app.models.rewards import (
     RewardTransactionType,
     RewardType,
 )
+from sqlalchemy import select
+
 from tests.helpers import API, register_customer
+
+
+async def test_customer_registration_publishes_one_sanitized_event(
+    client, bot_h, db
+):
+    registration = {
+        "telegram_id": 987654321,
+        "full_name": "Public Activity Test Customer",
+        "telegram_username": "private_test_user",
+        "phone": "+251900000000",
+    }
+
+    response = await client.put(
+        f"{API}/bot/customers",
+        headers=bot_h,
+        json=registration,
+    )
+    assert response.status_code == 200, response.text
+
+    events = (
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_type == "customer_registered"
+            )
+        )
+    ).all()
+
+    assert len(events) == 1
+    assert events[0].payload["event_type"] == "customer_registered"
+    assert set(events[0].payload) == {"event_type", "occurred_at"}
+
+    update = {
+        **registration,
+        "full_name": "Updated Private Customer Name",
+    }
+    response = await client.put(
+        f"{API}/bot/customers",
+        headers=bot_h,
+        json=update,
+    )
+    assert response.status_code == 200, response.text
+
+    events_after_update = (
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_type == "customer_registered"
+            )
+        )
+    ).all()
+
+    assert len(events_after_update) == 1
 
 
 async def _create_discount_campaign(db):

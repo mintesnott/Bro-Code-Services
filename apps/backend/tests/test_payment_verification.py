@@ -3,11 +3,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, update
-
 from app.core.config import settings
 from app.models import Customer, Order
 from app.models.banking import BankTransaction
+from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -17,6 +16,8 @@ from app.models.rewards import (
     RewardType,
 )
 from app.services.rewards import create_customer_claim
+from sqlalchemy import select, update
+
 from tests.helpers import (
     API,
     claim,
@@ -40,6 +41,7 @@ async def test_claim_then_notification_verifies_and_pays(client, bot_h, device_h
     r = await claim(client, bot_h, order["order_number"], "TX-100001")
     assert r.status_code == 201 and r.json()["payment"]["status"] == "pending"
     assert r.json()["order_status"] == "payment_submitted"
+    payment_id = r.json()["payment"]["id"]
 
     r = await ingest(client, device_h, "TX-100001", "5.00")
     assert r.status_code == 200 and r.json()["status"] == "matched" and r.json()["duplicate"] is False
@@ -50,6 +52,20 @@ async def test_claim_then_notification_verifies_and_pays(client, bot_h, device_h
     assert catalog.p5.stock_quantity == 999
     assert catalog.p5.reserved_quantity == 0
     assert catalog.p5.available_quantity == 999
+
+    events = list(await db.scalars(
+        select(PublicActivityOutbox).where(
+            PublicActivityOutbox.event_key == f"payment_received:{payment_id}"
+        )
+    ))
+    assert len(events) == 1
+    payload = events[0].payload
+    assert payload["event_type"] == "payment_received"
+    assert payload["order_number"] == order["order_number"][:3] + "***" + order["order_number"][-2:]
+    assert payload["product_names"] == [catalog.p5.name]
+    assert payload["amount"] == "5.00"
+    assert payload["currency"] == "ETB"
+    assert "TX-100001" not in str(payload)
 
 
 async def test_notification_then_claim_verifies_immediately(client, bot_h, device_h, db, catalog):
@@ -109,7 +125,8 @@ async def test_amount_mismatch_needs_review_then_manual_approval(client, bot_h, 
 
     [payment] = await pending_review(client, super_h)
     assert "Amount mismatch" in payment["review_reason"]
-    url = f"{API}/admin/payments/{payment['id']}/approve"
+    payment_id = payment["id"]
+    url = f"{API}/admin/payments/{payment_id}/approve"
     assert (await client.post(url, json={}, headers=admin_h)).status_code == 400  # note required
     r = await client.post(url, json={"note": "Customer confirmed short payment"}, headers=admin_h)
     assert r.status_code == 200
@@ -119,6 +136,20 @@ async def test_amount_mismatch_needs_review_then_manual_approval(client, bot_h, 
     await db.refresh(catalog.p5)
     assert catalog.p5.stock_quantity == 999
     assert catalog.p5.reserved_quantity == 0
+
+    events = list(await db.scalars(
+        select(PublicActivityOutbox).where(
+            PublicActivityOutbox.event_key == f"payment_received:{payment_id}"
+        )
+    ))
+    assert len(events) == 1
+    payload = events[0].payload
+    assert payload["event_type"] == "payment_received"
+    assert payload["order_number"] == order["order_number"][:3] + "***" + order["order_number"][-2:]
+    assert payload["product_names"] == [catalog.p5.name]
+    assert payload["amount"] == "5.00"
+    assert payload["currency"] == "ETB"
+    assert "MISMATCH1" not in str(payload)
 
 
 async def test_currency_mismatch_needs_review(client, bot_h, device_h, super_h, catalog):
@@ -235,9 +266,61 @@ async def test_reject_cancels_order_and_releases_inventory(client, bot_h, device
     assert r.status_code == 200 and r.json()["status"] == "rejected"
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "cancelled"
 
+    activity_rows = list(
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_key.in_(
+                    [
+                        f"payment_verification_failed:{payment['id']}",
+                        f"order_cancelled:{order['id']}",
+                    ]
+                )
+            )
+        )
+    )
+    activities = {row.event_key: row for row in activity_rows}
+    assert set(activities) == {
+        f"payment_verification_failed:{payment['id']}",
+        f"order_cancelled:{order['id']}",
+    }
+
+    for activity in activities.values():
+        assert activity.payload["order_number"] == (
+            order["order_number"][:3] + "***" + order["order_number"][-2:]
+        )
+        assert activity.payload["product_names"] == [catalog.p5.name]
+        assert activity.payload["amount"] == "5.00"
+        assert activity.payload["currency"] == "ETB"
+        assert "REJECTME01" not in str(activity.payload)
+        assert "Wrong amount" not in str(activity.payload)
+
     txs = (await client.get(f"{API}/admin/bank-transactions", params={"status": "unmatched"}, headers=admin_h)).json()
     assert [t["reference"] for t in txs] == ["REJECTME01"]  # evidence freed
     assert (await client.post(f"{API}/admin/payments/{payment['id']}/reject", json={"reason": "again"}, headers=admin_h)).status_code == 409
+    assert await db.scalar(
+        select(PublicActivityOutbox.id).where(
+            PublicActivityOutbox.event_key.in_(
+                [
+                    f"payment_verification_failed:{payment['id']}",
+                    f"order_cancelled:{order['id']}",
+                ]
+            )
+        ).limit(1)
+    ) is not None
+    assert len(
+        list(
+            await db.scalars(
+                select(PublicActivityOutbox).where(
+                    PublicActivityOutbox.event_key.in_(
+                        [
+                            f"payment_verification_failed:{payment['id']}",
+                            f"order_cancelled:{order['id']}",
+                        ]
+                    )
+                )
+            )
+        )
+    ) == 2
 
     # The rejected order cannot accept another claim.
     assert (await claim(client, bot_h, order["order_number"], "SECONDTRY1")).status_code == 409
@@ -339,12 +422,11 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-ENRICH-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -391,12 +473,11 @@ async def test_duplicate_ingestion_accepts_different_cbe_receipt_id_for_same_ref
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-CONFLICT-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -452,12 +533,11 @@ async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-UPGRADE-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -1127,8 +1207,6 @@ async def test_rejecting_discounted_order_releases_reward_reservation(
 async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit(
     client, bot_h, device_h, db
 ):
-    from sqlalchemy import select
-
     from app.models import (
         Customer,
         WalletAccount,
@@ -1136,6 +1214,7 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
         WalletDepositStatus,
         WalletTransaction,
     )
+    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)
@@ -1191,8 +1270,6 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
 async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     client, bot_h, device_h, db
 ):
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import (
         BankTransaction,
@@ -1206,6 +1283,7 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     )
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)

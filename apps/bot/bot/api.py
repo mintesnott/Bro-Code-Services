@@ -673,6 +673,42 @@ class Backend:
             },
         )
 
+    # ---- durable public activity announcements
+    async def claim_public_activity_outbox(
+        self, limit: int = 20
+    ) -> list[dict]:
+        return await self._request(
+            "POST",
+            "/bot/public-activity/outbox/claim",
+            params={"limit": limit},
+        )
+
+    async def acknowledge_public_activity_sent(
+        self, outbox_id: str, lease_token: str
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/public-activity/outbox/{outbox_id}/sent",
+            json={"lease_token": lease_token},
+        )
+
+    async def fail_public_activity_outbox(
+        self,
+        outbox_id: str,
+        lease_token: str,
+        error: str,
+        permanent: bool = False,
+    ) -> dict:
+        return await self._request(
+            "POST",
+            f"/bot/public-activity/outbox/{outbox_id}/failed",
+            json={
+                "lease_token": lease_token,
+                "error": error[:1000],
+                "permanent": permanent,
+            },
+        )
+
     async def admin_review_order(
         self, order_number: str, admin_telegram_id: int
     ) -> dict:

@@ -2,10 +2,6 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models import (
     BankTransaction,
@@ -25,6 +21,7 @@ from app.models.payment_evidence import (
 )
 from app.services.cbe_receipts import CBEReceipt
 from app.services.orders import lock_row, now_utc
+from app.services.public_activity import enqueue_public_activity
 from app.services.sms_parser import normalize_reference
 from app.services.wallet import (
     _validated_amount,
@@ -32,6 +29,9 @@ from app.services.wallet import (
     post_wallet_transaction,
 )
 from app.services.wallet_notifications import enqueue_wallet_deposit_notifications
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def create_wallet_deposit(
@@ -82,6 +82,13 @@ async def create_wallet_deposit(
     )
     db.add(deposit)
     await db.flush()
+    await enqueue_public_activity(
+        db,
+        f"deposit_submitted:{deposit.id}",
+        "deposit_submitted",
+        amount=deposit.amount,
+        currency=deposit.currency,
+    )
     return deposit
 
 
@@ -171,6 +178,13 @@ async def _credit_verified_deposit(
     deposit.verified_at = now
     deposit.review_reason = None
 
+    await enqueue_public_activity(
+        db,
+        f"deposit_approved:{deposit.id}",
+        "deposit_approved",
+        amount=deposit.amount,
+        currency=deposit.currency,
+    )
     await enqueue_wallet_deposit_notifications(db, deposit)
 
     if tx is not None:

@@ -5,11 +5,12 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
-
 from app.core.config import settings
 from app.models import Payment, PaymentMethod, ReceivingAccount
+from app.models.public_activity import PublicActivityOutbox
 from app.services.cbe_receipts import CBEReceipt
+from sqlalchemy import select
+
 from tests import sms_samples as S
 from tests.helpers import (
     API,
@@ -91,7 +92,7 @@ async def test_customer_can_paste_a_receipt_link_instead_of_the_id(client, bot_h
 
 
 async def test_customer_can_paste_a_cbe_bank_receipt_link_without_device_sms(
-    client, bot_h, device_h, catalog
+    client, bot_h, device_h, db, catalog
 ):
     token = "aBcD1234eFgH5678iJkL"
     receipt_id = f"v2-{token}"
@@ -107,6 +108,23 @@ async def test_customer_can_paste_a_cbe_bank_receipt_link_without_device_sms(
     assert response.json()["payment"]["status"] == "verified"
     assert response.json()["payment"]["claimed_reference"] == transaction_id
     assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+    payment_id = response.json()["payment"]["id"]
+    events = list(await db.scalars(
+        select(PublicActivityOutbox).where(
+            PublicActivityOutbox.event_key == f"payment_received:{payment_id}"
+        )
+    ))
+    assert len(events) == 1
+    payload = events[0].payload
+    assert payload["event_type"] == "payment_received"
+    assert payload["order_number"] == order["order_number"][:3] + "***" + order["order_number"][-2:]
+    assert payload["product_names"] == [catalog.p5.name]
+    assert payload["amount"] == "5.00"
+    assert payload["currency"] == "ETB"
+    assert token not in str(payload)
+    assert transaction_id not in str(payload)
+    assert link not in str(payload)
 
 
 async def test_customer_can_paste_cbe_bank_receipt_inside_text_without_device_sms(

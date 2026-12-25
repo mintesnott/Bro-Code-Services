@@ -1,10 +1,8 @@
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select
-
 from app.models import (
+    AdminUser,
     BankTransaction,
     BankTransactionStatus,
     Customer,
@@ -14,6 +12,7 @@ from app.models import (
     PaymentMethod,
     PaymentProvider,
     PaymentTransactionIdentity,
+    PublicActivityOutbox,
     ReceivingAccount,
     WalletAccount,
     WalletDepositNotificationOutbox,
@@ -22,11 +21,17 @@ from app.models import (
 )
 from app.services.cbe_receipts import CBEReceipt
 from app.services.orders import now_utc
+from app.services.wallet_admin import (
+    approve_wallet_deposit,
+    reject_wallet_deposit,
+)
 from app.services.wallet_deposits import (
     create_wallet_deposit,
     match_wallet_deposit,
     reconcile_cbe_wallet_deposit,
 )
+from fastapi import HTTPException
+from sqlalchemy import select
 
 
 async def make_customer(db, telegram_id=None):
@@ -60,6 +65,19 @@ async def test_deposit_claim_does_not_credit_until_matching_bank_transaction(db)
     wallet = await db.get(WalletAccount, None) if False else None
     assert deposit.status == WalletDepositStatus.PENDING
     assert wallet is None
+
+    events = (
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_key == f"deposit_submitted:{deposit.id}"
+            )
+        )
+    ).all()
+    assert len(events) == 1
+    assert events[0].event_type == "deposit_submitted"
+    assert events[0].payload["amount"] == "50.00"
+    assert events[0].payload["currency"] == "ETB"
+    assert set(events[0].payload) == {"event_type", "occurred_at", "amount", "currency"}
 
 
 @pytest.mark.asyncio
@@ -128,6 +146,27 @@ async def test_matching_bank_transaction_verifies_deposit_and_credits_wallet(db)
     assert notifications[0].event_type == "customer_verified"
     assert notifications[0].recipient_telegram_id == 123456789
     assert notifications[0].status == "pending"
+
+    public_events = (
+        await db.scalars(
+            select(PublicActivityOutbox)
+            .where(PublicActivityOutbox.event_key.in_([
+                f"deposit_submitted:{deposit.id}",
+                f"deposit_approved:{deposit.id}",
+            ]))
+            .order_by(PublicActivityOutbox.event_type)
+        )
+    ).all()
+    assert {event.event_type for event in public_events} == {
+        "deposit_submitted",
+        "deposit_approved",
+    }
+    assert all(
+        set(event.payload) == {"event_type", "occurred_at", "amount", "currency"}
+        for event in public_events
+    )
+    assert all(event.payload["amount"] == "50.00" for event in public_events)
+    assert all(event.payload["currency"] == "ETB" for event in public_events)
 
 
 @pytest.mark.asyncio
@@ -473,3 +512,96 @@ async def test_cbe_receipt_sms_linked_to_different_identity_requires_review(db):
     assert tx.wallet_deposit_id is None
     assert wallet is None
 
+
+
+
+async def _make_public_activity_admin(db, deposit_id):
+    admin = AdminUser(
+        email=f"public-activity-{deposit_id}@test.local",
+        full_name="Public Activity Test Admin",
+        password_hash="test-hash",
+        role="super_admin",
+    )
+    db.add(admin)
+    await db.flush()
+    return admin
+
+
+@pytest.mark.asyncio
+async def test_manual_deposit_approval_publishes_sanitized_event(db):
+    customer = await make_customer(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("85.00"),
+        method=PaymentMethod.TELEBIRR,
+        claimed_reference="PRIVATE-REFERENCE-APPROVE",
+        payer_name="Private Payer Name",
+        payer_phone="0912345678",
+    )
+    admin = await _make_public_activity_admin(db, deposit.id)
+
+    await approve_wallet_deposit(
+        db,
+        deposit.id,
+        admin,
+        bank_transaction_id=None,
+        note="Evidence manually reviewed",
+        can_override=True,
+    )
+
+    events = (
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_key == f"deposit_approved:{deposit.id}"
+            )
+        )
+    ).all()
+
+    assert deposit.status == WalletDepositStatus.VERIFIED
+    assert len(events) == 1
+    assert events[0].payload["amount"] == "85.00"
+    assert events[0].payload["currency"] == "ETB"
+    assert set(events[0].payload) == {"event_type", "occurred_at", "amount", "currency"}
+    assert "PRIVATE-REFERENCE-APPROVE" not in str(events[0].payload)
+    assert "Private Payer Name" not in str(events[0].payload)
+    assert "0912345678" not in str(events[0].payload)
+
+
+@pytest.mark.asyncio
+async def test_manual_deposit_rejection_publishes_sanitized_event(db):
+    customer = await make_customer(db)
+    deposit = await create_wallet_deposit(
+        db,
+        customer_id=customer.id,
+        amount=Decimal("95.00"),
+        method=PaymentMethod.TELEBIRR,
+        claimed_reference="PRIVATE-REFERENCE-REJECT",
+        payer_name="Another Private Payer",
+        payer_phone="0998765432",
+    )
+    admin = await _make_public_activity_admin(db, deposit.id)
+
+    await reject_wallet_deposit(
+        db,
+        deposit.id,
+        admin,
+        reason="Evidence could not be verified",
+    )
+
+    events = (
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_key == f"deposit_rejected:{deposit.id}"
+            )
+        )
+    ).all()
+
+    assert deposit.status == WalletDepositStatus.REJECTED
+    assert len(events) == 1
+    assert events[0].payload["amount"] == "95.00"
+    assert events[0].payload["currency"] == "ETB"
+    assert set(events[0].payload) == {"event_type", "occurred_at", "amount", "currency"}
+    assert "PRIVATE-REFERENCE-REJECT" not in str(events[0].payload)
+    assert "Another Private Payer" not in str(events[0].payload)
+    assert "0998765432" not in str(events[0].payload)

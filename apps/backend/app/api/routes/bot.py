@@ -5,12 +5,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
-
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
@@ -29,6 +23,7 @@ from app.models import (
     Product,
     ProductNotificationEvent,
     ProductNotificationOutbox,
+    PublicActivityOutbox,
     ReceivingAccount,
     RewardCustomerNotificationOutbox,
     SavedRecipient,
@@ -39,6 +34,7 @@ from app.models import (
     WalletTransactionNotificationOutbox,
 )
 from app.models.admin_user import AdminUser
+from app.models.order import OrderItem
 from app.models.referral import ReferralInvite
 from app.models.rewards import (
     CampaignType,
@@ -126,6 +122,10 @@ from app.services.orders import (
     now_utc,
 )
 from app.services.payments import submit_claim
+from app.services.public_activity import (
+    enqueue_order_public_activity,
+    enqueue_public_activity,
+)
 from app.services.referrals import (
     has_issued_referral_reward,
     qualify_referrals_for_completed_order,
@@ -145,6 +145,11 @@ from app.services.wallet_deposits import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -1035,6 +1040,13 @@ async def upsert_customer(payload: CustomerUpsert, db: DbSession):
                     )
                 )
 
+    if is_new_customer:
+        await enqueue_public_activity(
+            db,
+            f"customer_registered:{customer.id}",
+            "customer_registered",
+        )
+
     try:
         await db.commit()
     except IntegrityError:
@@ -1884,6 +1896,20 @@ async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     from app.services.inventory import release_order_inventory
     await release_order_inventory(db, order)
     await release_order_discount(db, order)
+    order_items = list(
+        await db.scalars(
+            select(OrderItem).where(OrderItem.order_id == order.id)
+        )
+    )
+    await enqueue_public_activity(
+        db,
+        f"order_cancelled:{order.id}",
+        "order_cancelled",
+        order_number=order.order_number,
+        product_names=[item.product_name for item in order_items],
+        amount=order.total_amount,
+        currency=order.currency,
+    )
     await db.commit()
     return await load_order(db, order.id)
 
@@ -2072,6 +2098,12 @@ async def admin_set_status(
 
     previous_status = order.status
     order.status = payload.status
+    if (
+        payload.status == OrderStatus.PROCESSING
+        and previous_status != OrderStatus.PROCESSING
+    ):
+        await enqueue_order_public_activity(db, order, "order_confirmed")
+
     if (
         payload.status == OrderStatus.COMPLETED
         and previous_status != OrderStatus.COMPLETED
@@ -2888,6 +2920,138 @@ async def acknowledge_campaign_notification_failed(
     db: DbSession,
 ):
     row = await _locked_campaign_notification(
+        db, outbox_id, payload.lease_token
+    )
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = payload.error[:1000]
+
+    if payload.permanent:
+        row.status = "failed"
+        await db.commit()
+        return {"status": "failed", "permanent": True}
+
+    delay_seconds = min(
+        1800,
+        30 * (2 ** min(max(row.attempts - 1, 0), 10)),
+    )
+    row.status = "pending"
+    row.next_attempt_at = now_utc() + timedelta(seconds=delay_seconds)
+
+    await db.commit()
+    return {
+        "status": "pending",
+        "permanent": False,
+        "retry_after_seconds": delay_seconds,
+    }
+
+
+# ------------------------------------------------------------------ public activity outbox
+class PublicActivityFailureIn(OutboxLeaseIn):
+    error: str = "Telegram delivery failed"
+    permanent: bool = False
+
+
+async def _locked_public_activity(
+    db: DbSession,
+    outbox_id: uuid.UUID,
+    lease_token: uuid.UUID,
+) -> PublicActivityOutbox:
+    row = await db.scalar(
+        select(PublicActivityOutbox)
+        .where(PublicActivityOutbox.id == outbox_id)
+        .with_for_update()
+    )
+    now = now_utc()
+
+    if (
+        row is None
+        or row.lease_token != lease_token
+        or row.locked_until is None
+        or row.locked_until <= now
+        or row.status != "pending"
+    ):
+        raise HTTPException(
+            409,
+            "Public activity lease is invalid or expired",
+        )
+
+    return row
+
+
+@router.post("/public-activity/outbox/claim")
+async def claim_public_activity_outbox(
+    db: DbSession,
+    limit: int = 20,
+):
+    """Claim due, sanitized public activity announcements."""
+    now = now_utc()
+    stmt = (
+        select(PublicActivityOutbox)
+        .where(
+            PublicActivityOutbox.status == "pending",
+            PublicActivityOutbox.next_attempt_at <= now,
+            or_(
+                PublicActivityOutbox.locked_until.is_(None),
+                PublicActivityOutbox.locked_until <= now,
+            ),
+        )
+        .order_by(
+            PublicActivityOutbox.next_attempt_at,
+            PublicActivityOutbox.created_at,
+        )
+        .limit(max(1, min(limit, 50)))
+        .with_for_update(skip_locked=True)
+    )
+
+    rows = (await db.scalars(stmt)).all()
+    result = []
+
+    for row in rows:
+        token = uuid.uuid4()
+        row.lease_token = token
+        row.locked_until = now + timedelta(minutes=2)
+        row.attempts += 1
+        result.append(
+            {
+                "outbox_id": str(row.id),
+                "lease_token": str(token),
+                "attempts": row.attempts,
+                "event_type": row.event_type,
+                "payload": row.payload,
+            }
+        )
+
+    await db.commit()
+    return result
+
+
+@router.post("/public-activity/outbox/{outbox_id}/sent")
+async def acknowledge_public_activity_sent(
+    outbox_id: uuid.UUID,
+    payload: OutboxLeaseIn,
+    db: DbSession,
+):
+    row = await _locked_public_activity(
+        db, outbox_id, payload.lease_token
+    )
+    row.status = "sent"
+    row.sent_at = now_utc()
+    row.locked_until = None
+    row.lease_token = None
+    row.last_error = None
+
+    await db.commit()
+    return {"status": "sent"}
+
+
+@router.post("/public-activity/outbox/{outbox_id}/failed")
+async def acknowledge_public_activity_failed(
+    outbox_id: uuid.UUID,
+    payload: PublicActivityFailureIn,
+    db: DbSession,
+):
+    row = await _locked_public_activity(
         db, outbox_id, payload.lease_token
     )
     row.locked_until = None

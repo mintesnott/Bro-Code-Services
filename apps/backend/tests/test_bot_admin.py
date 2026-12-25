@@ -2,9 +2,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest_asyncio
-from sqlalchemy import select
-
 from app.models import Customer, Order, OrderAssignment
+from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
     CampaignType,
     Referral,
@@ -14,6 +13,8 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from sqlalchemy import select
+
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
 
 
@@ -82,6 +83,23 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
     )
     assert r.status_code == 200 and r.json()["status"] == "processing"
 
+    order = await db.scalar(select(Order).where(Order.order_number == number))
+    announcements = list(
+        await db.scalars(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_type == "order_confirmed"
+            )
+        )
+    )
+    assert len(announcements) == 1
+    assert announcements[0].event_key == f"order_confirmed:{order.id}"
+    assert announcements[0].payload["order_number"] == (
+        number[:3] + "***" + number[-2:]
+    )
+    assert announcements[0].payload["product_names"] == ["5 Birr Daily"]
+    assert announcements[0].payload["amount"] == "5.00"
+    assert announcements[0].payload["currency"] == "ETB"
+
     r = await client.post(
         url,
         json={"status": "completed"},
@@ -97,12 +115,22 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
         params=_admin_params(),
     )
     assert retry.status_code == 409
+    assert len(
+        list(
+            await db.scalars(
+                select(PublicActivityOutbox).where(
+                    PublicActivityOutbox.event_type == "order_confirmed"
+                )
+            )
+        )
+    ) == 1
     assert retry.json()["detail"] == (
         "Cannot move an order from completed to completed"
     )
     assert (await get_order(client, bot_h, number))["status"] == "completed"
 
     order = await db.scalar(select(Order).where(Order.order_number == number))
+    await db.refresh(order)
     assert order.completed_at is not None
     completed_at = order.completed_at
     order.notes = "Edited after completion"

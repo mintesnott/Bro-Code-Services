@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.methods import SendMessage
+
 from bot import public_activity_notify as activity
 from bot.api import BackendError
 

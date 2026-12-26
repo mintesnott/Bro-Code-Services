@@ -15,6 +15,7 @@ from bot.config import get_settings
 from bot.handlers import router
 from bot.notifier import notify_loop
 from bot.store import Store
+from bot.subscription import MembershipGateMiddleware
 
 log = logging.getLogger("bot")
 
@@ -86,6 +87,8 @@ async def main() -> None:
 
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(admin_router)   # admin commands first
+    router.message.outer_middleware(MembershipGateMiddleware())
+    router.callback_query.outer_middleware(MembershipGateMiddleware())
     dp.include_router(router)
     # These are injected into handlers by parameter name.
     dp["backend"] = backend

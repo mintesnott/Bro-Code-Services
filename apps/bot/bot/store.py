@@ -29,6 +29,10 @@ class Store:
             "CREATE TABLE IF NOT EXISTS watched ("
             "order_number TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, last_state TEXT NOT NULL)"
         )
+        self._exec(
+            "CREATE TABLE IF NOT EXISTS membership_verified ("
+            "chat_id INTEGER PRIMARY KEY, verified_at REAL NOT NULL)"
+        )
 
     def _exec(self, sql: str, params: tuple = ()) -> list[tuple]:
         with closing(sqlite3.connect(self._path)) as conn:
@@ -90,5 +94,26 @@ class Store:
     async def clear_pending_referral(self, chat_id: int) -> None:
         await self._run(
             "DELETE FROM pending_referrals WHERE chat_id = ?",
+            (chat_id,),
+        )
+
+
+    async def membership_verified_at(self, chat_id: int) -> float | None:
+        rows = await self._run(
+            "SELECT verified_at FROM membership_verified WHERE chat_id = ?",
+            (chat_id,),
+        )
+        return float(rows[0][0]) if rows else None
+
+    async def mark_membership_verified(self, chat_id: int, verified_at: float) -> None:
+        await self._run(
+            "INSERT INTO membership_verified (chat_id, verified_at) VALUES (?, ?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET verified_at = excluded.verified_at",
+            (chat_id, verified_at),
+        )
+
+    async def clear_membership_verified(self, chat_id: int) -> None:
+        await self._run(
+            "DELETE FROM membership_verified WHERE chat_id = ?",
             (chat_id,),
         )

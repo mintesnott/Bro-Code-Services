@@ -112,6 +112,45 @@ def logs_kb(lang: str, logs_url: str) -> InlineKeyboardMarkup:
 
 
 
+
+def subscription_gate_kb(
+    lang: str,
+    channel1: str,
+    channel2: str,
+    channel3: str,
+    membership_results: tuple[bool, bool, bool],
+) -> InlineKeyboardMarkup:
+    rows = []
+    if channel1 and not membership_results[0]:
+        rows.append([
+            InlineKeyboardButton(
+                text=button_text(t(lang, "subscription_join_channel1")),
+                url=channel1,
+                icon_custom_emoji_id=button_icon("channel_one"),
+            )
+        ])
+    if channel2 and not membership_results[1]:
+        rows.append([
+            InlineKeyboardButton(
+                text=button_text(t(lang, "subscription_join_channel2")),
+                url=channel2,
+                icon_custom_emoji_id=button_icon("channel_two"),
+            )
+        ])
+    if channel3 and not membership_results[2]:
+        rows.append([
+            InlineKeyboardButton(
+                text=button_text(t(lang, "subscription_join_channel3")),
+                url=channel3,
+                icon_custom_emoji_id=button_icon("channel"),
+            )
+        ])
+    rows.append([
+        _btn(t(lang, "subscription_verify"), "membership:verify", icon="success", style="success")
+    ])
+    return _markup(rows)
+
+
 def channels_kb(
     lang: str, channel1: str, channel2: str
 ) -> InlineKeyboardMarkup:

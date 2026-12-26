@@ -2,13 +2,14 @@ import pytest
 
 from bot.keyboards import (
     back_menu_kb,
+    back_orders_kb,
     channels_kb,
     logs_kb,
-    back_orders_kb,
     main_reply_kb,
     order_actions_kb,
     orders_kb,
     profile_kb,
+    subscription_gate_kb,
 )
 from bot.texts import status_label, t
 from bot.visual import button_text, emoji_id
@@ -169,3 +170,34 @@ def test_back_menu_keyboard_has_shop_back_and_main_menu(lang):
     assert menu_button.text == button_text(t(lang, "btn_menu"))
     assert menu_button.callback_data == "menu:home"
     assert menu_button.icon_custom_emoji_id == emoji_id("navigation")
+
+
+@pytest.mark.parametrize(
+    ("membership_results", "expected_urls"),
+    [
+        ((True, True, True), []),
+        ((False, True, True), ["https://t.me/example_channel"]),
+        ((True, False, True), ["https://t.me/example_services"]),
+        ((True, True, False), ["https://t.me/example_activity"]),
+        ((False, False, False), [
+            "https://t.me/example_channel",
+            "https://t.me/example_services",
+            "https://t.me/example_activity",
+        ]),
+    ],
+)
+def test_subscription_gate_shows_only_unjoined_destinations(
+    membership_results, expected_urls
+):
+    markup = subscription_gate_kb(
+        "en",
+        "https://t.me/example_channel",
+        "https://t.me/example_services",
+        "https://t.me/example_activity",
+        membership_results,
+    )
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    join_urls = [button.url for button in buttons if button.url]
+
+    assert join_urls == expected_urls
+    assert buttons[-1].callback_data == "membership:verify"

@@ -29,6 +29,11 @@ from bot.catalog_image import render_catalog_images
 from bot.config import Settings
 from bot.events import state_key
 from bot.store import Store
+from bot.subscription import (
+    check_memberships,
+    membership_is_current,
+    send_membership_gate,
+)
 from bot.texts import (
     MENU_LABELS,
     esc,
@@ -208,6 +213,8 @@ async def cmd_start(
     state: FSMContext,
     store: Store,
     backend: Backend,
+    settings: Settings,
+    bot: Bot,
 ) -> None:
     await state.clear()
 
@@ -221,6 +228,24 @@ async def cmd_start(
         await message.answer(
             t("en", "choose_language"),
             reply_markup=kb.language_kb(),
+        )
+        return
+
+    try:
+        allowed, check_failed, membership_results = await membership_is_current(
+            bot, settings, store, message.from_user.id
+        )
+    except Exception:
+        log.exception("Membership verification failed during /start.")
+        allowed, check_failed, membership_results = False, True, (False, False, False)
+
+    if not allowed:
+        await send_membership_gate(
+            message,
+            lang,
+            settings,
+            membership_results,
+            check_failed=check_failed,
         )
         return
 
@@ -242,12 +267,36 @@ async def cmd_start(
 
 
 @router.callback_query(F.data.startswith("lang:"))
-async def choose_language(call: CallbackQuery, store: Store, backend: Backend) -> None:
+async def choose_language(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+    settings: Settings,
+    bot: Bot,
+) -> None:
     lang = call.data.split(":", 1)[1]
     if lang not in ("en", "am"):
         await call.answer()
         return
     await store.set_lang(call.from_user.id, lang)
+
+    try:
+        allowed, check_failed, membership_results = await membership_is_current(
+            bot, settings, store, call.from_user.id
+        )
+    except Exception:
+        log.exception("Membership verification failed after language selection.")
+        allowed, check_failed, membership_results = False, True, (False, False, False)
+
+    if not allowed:
+        await send_membership_gate(
+            call,
+            lang,
+            settings,
+            membership_results,
+            check_failed=check_failed,
+        )
+        return
 
     referral_code = await store.get_pending_referral(call.from_user.id)
 
@@ -262,6 +311,57 @@ async def choose_language(call: CallbackQuery, store: Store, backend: Backend) -
     except BackendError as exc:
         await _error(call, lang, exc)
         return
+    await _send(call, t(lang, "lang_set"))
+    if isinstance(call.message, Message):
+        await _welcome(call.message, lang)
+
+
+@router.callback_query(F.data == "membership:verify")
+async def verify_membership(
+    call: CallbackQuery,
+    store: Store,
+    backend: Backend,
+    settings: Settings,
+    bot: Bot,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+
+    try:
+        results, check_failed = await check_memberships(
+            bot, settings, call.from_user.id
+        )
+    except Exception:
+        log.exception("Membership verification failed unexpectedly.")
+        results, check_failed = (False, False, False), True
+
+    if not all(results) or check_failed:
+        await store.clear_membership_verified(call.from_user.id)
+        await send_membership_gate(
+            call,
+            lang,
+            settings,
+            results,
+            check_failed=check_failed,
+        )
+        return
+
+    referral_code = await store.get_pending_referral(call.from_user.id)
+
+    try:
+        await _ensure_customer(
+            backend,
+            call.from_user,
+            referral_code=referral_code,
+        )
+        await store.mark_membership_verified(
+            call.from_user.id, datetime.now(UTC).timestamp()
+        )
+        if referral_code:
+            await store.clear_pending_referral(call.from_user.id)
+    except BackendError as exc:
+        await _error(call, lang, exc)
+        return
+
     await _send(call, t(lang, "lang_set"))
     if isinstance(call.message, Message):
         await _welcome(call.message, lang)

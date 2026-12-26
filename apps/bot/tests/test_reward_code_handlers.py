@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from aiogram.types import Message, User
+
 from bot import handlers
 
 

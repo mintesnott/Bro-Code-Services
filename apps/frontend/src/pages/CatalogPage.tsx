@@ -95,6 +95,8 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [categoryModalError, setCategoryModalError] = useState('')
+  const [productModalError, setProductModalError] = useState('')
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [reloadKey, setReloadKey] = useState(0)
@@ -196,6 +198,7 @@ export default function CatalogPage() {
   }
 
   function openNewCategory() {
+    setCategoryModalError('')
     setEditingCategory(null)
     setCategoryForm({
       name: '',
@@ -210,6 +213,7 @@ export default function CatalogPage() {
   }
 
   function openEditCategory(category: Category) {
+    setCategoryModalError('')
     setEditingCategory(category)
     setCategoryForm({
       name: category.name,
@@ -224,6 +228,7 @@ export default function CatalogPage() {
   }
 
   function openNewProduct() {
+    setProductModalError('')
     setEditingProduct(null)
     setProductForm({
       category_id: categories[0]?.id ?? '',
@@ -242,6 +247,7 @@ export default function CatalogPage() {
   }
 
   function openEditProduct(product: Product) {
+    setProductModalError('')
     setEditingProduct(product)
     setProductForm({
       category_id: product.category_id,
@@ -264,7 +270,7 @@ export default function CatalogPage() {
     if (!token) return
 
     setSaving(true)
-    setError('')
+    setCategoryModalError('')
 
     const payload = {
       name: categoryForm.name.trim(),
@@ -292,9 +298,10 @@ export default function CatalogPage() {
       }
 
       setCategoryModal(false)
+      setCategoryModalError('')
       setReloadKey((value) => value + 1)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save category.')
+      setCategoryModalError(err instanceof Error ? err.message : 'Unable to save category.')
     } finally {
       setSaving(false)
     }
@@ -319,17 +326,17 @@ export default function CatalogPage() {
 
       details = parsed as Record<string, unknown>
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid product details JSON.')
+      setProductModalError(err instanceof Error ? err.message : 'Invalid product details JSON.')
       return
     }
 
     if (!productForm.category_id) {
-      setError('Please create a category before adding a product.')
+      setProductModalError('Please create a category before adding a product.')
       return
     }
 
     setSaving(true)
-    setError('')
+    setProductModalError('')
 
     const payload = {
       category_id: productForm.category_id,
@@ -361,9 +368,10 @@ export default function CatalogPage() {
       }
 
       setProductModal(false)
+      setProductModalError('')
       setReloadKey((value) => value + 1)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save product.')
+      setProductModalError(err instanceof Error ? err.message : 'Unable to save product.')
     } finally {
       setSaving(false)
     }
@@ -712,9 +720,10 @@ export default function CatalogPage() {
       {categoryModal && (
         <Modal
           title={editingCategory ? 'Edit category' : 'Create category'}
-          onClose={() => setCategoryModal(false)}
+          onClose={() => { setCategoryModal(false); setCategoryModalError('') }}
         >
           <form onSubmit={(event) => void saveCategory(event)} className="space-y-4">
+            {categoryModalError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{categoryModalError}</div>}
             <div>
               <label className={labelClass}>Category name *</label>
               <input
@@ -794,7 +803,7 @@ export default function CatalogPage() {
             </div>
 
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <button type="button" onClick={() => setCategoryModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
+              <button type="button" onClick={() => { setCategoryModal(false); setCategoryModalError('') }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
                 Cancel
               </button>
               <button disabled={saving} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
@@ -808,9 +817,10 @@ export default function CatalogPage() {
       {productModal && (
         <Modal
           title={editingProduct ? 'Edit product' : 'Create product'}
-          onClose={() => setProductModal(false)}
+          onClose={() => { setProductModal(false); setProductModalError('') }}
         >
           <form onSubmit={(event) => void saveProduct(event)} className="space-y-4">
+            {productModalError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{productModalError}</div>}
             <div>
               <label className={labelClass}>Product name *</label>
               <input
@@ -1025,7 +1035,7 @@ export default function CatalogPage() {
             </label>
 
             <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <button type="button" onClick={() => setProductModal(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
+              <button type="button" onClick={() => { setProductModal(false); setProductModalError('') }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm">
                 Cancel
               </button>
               <button disabled={saving} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">

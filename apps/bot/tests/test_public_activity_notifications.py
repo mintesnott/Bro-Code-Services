@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.methods import SendMessage
-
 from bot import public_activity_notify as activity
 from bot.api import BackendError
 
@@ -106,6 +105,76 @@ def test_public_activity_message_escapes_untrusted_fields(monkeypatch):
     assert "ET&amp;B" in message
     assert "<ORD&123>" not in message
     assert "<Premium & Plus>" not in message
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_lines"),
+    [
+        (
+            {
+                "event_type": "personal_gift_assigned",
+                "campaign_name": "Loyal Customer",
+                "masked_customer_name": "M***",
+                "reward_type": "free_addon",
+                "product_name": "Premium & Plus",
+                "amount": "18.50",
+                "currency": "ETB",
+                "occurred_at": "2026-12-25T10:00:00Z",
+            },
+            [
+                "Personal gift assigned",
+                "Campaign: Loyal Customer",
+                "Reward: Premium &amp; Plus",
+                "Customer: M***",
+                "Reward cost: 18.50 ETB",
+            ],
+        ),
+        (
+            {
+                "event_type": "milestone_reward_awarded",
+                "campaign_name": "Loyal Customer",
+                "reward_type": "store_credit",
+                "amount": "100.00",
+                "currency": "ETB",
+                "occurred_at": "2026-12-25T10:00:00Z",
+            },
+            ["Milestone reward awarded", "Reward: 100.00 ETB"],
+        ),
+        (
+            {
+                "event_type": "referral_reward_awarded",
+                "campaign_name": "Refer a Friend",
+                "reward_type": "store_credit",
+                "amount": "50.00",
+                "currency": "ETB",
+                "occurred_at": "2026-12-25T10:00:00Z",
+            },
+            ["Referral reward awarded", "Reward: 50.00 ETB"],
+        ),
+        (
+            {
+                "event_type": "discount_redeemed",
+                "campaign_name": "Weekend Offer",
+                "amount": "25.50",
+                "currency": "ETB",
+                "occurred_at": "2026-12-25T10:00:00Z",
+            },
+            ["Discount redeemed", "Discount applied: 25.50 ETB"],
+        ),
+    ],
+)
+def test_reward_and_discount_announcements_show_actual_values(
+    payload, expected_lines, monkeypatch
+):
+    monkeypatch.setattr(activity, "custom_emoji", lambda name: "")
+    message = activity._activity_message({"payload": payload})
+
+    for expected in expected_lines:
+        assert expected in message
+
+    if payload["event_type"] == "personal_gift_assigned":
+        assert "M***" in message
+        assert "Premium & Plus" not in message
 
 
 def test_public_activity_message_rejects_malformed_payload():

@@ -262,7 +262,7 @@ def test_available_products_sends_only_catalogue_image(monkeypatch):
         "callback_answer",
     ]
     first_photo, last_photo = events[0], events[2]
-    assert first_photo[2]["reply_markup"] == handlers.kb.back_menu_kb("en")
+    assert first_photo[2]["reply_markup"] == handlers.kb.available_products_kb("en")
     assert last_photo[2].get("reply_markup") is None
     assert not any(event[0] == "text" for event in events)
 

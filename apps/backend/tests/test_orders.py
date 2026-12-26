@@ -684,6 +684,27 @@ async def test_regular_admin_completion_triggers_milestone_reward(
         assert event.payload["amount"] == "5.00"
         assert event.payload["currency"] == "ETB"
 
+    completion_events = list(
+        (
+            await db.scalars(
+                select(PublicActivityOutbox).where(
+                    PublicActivityOutbox.event_type == "delivery_completed"
+                )
+            )
+        ).all()
+    )
+    assert len(completion_events) == 2
+    expected_completion_order_numbers = {
+        f"delivery_completed:{order.id}": (
+            order.order_number[:3] + "***" + order.order_number[-2:]
+        )
+        for order in confirmed_orders
+    }
+    assert {
+        event.event_key: event.payload["order_number"]
+        for event in completion_events
+    } == expected_completion_order_numbers
+
     claims = list(
         (
             await db.scalars(

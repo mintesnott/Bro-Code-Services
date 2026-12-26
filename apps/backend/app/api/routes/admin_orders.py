@@ -479,6 +479,12 @@ async def change_status(
         and previous_status != OrderStatus.COMPLETED
     ):
         order.completed_at = now_utc()
+        await enqueue_public_activity(
+            db,
+            f"delivery_completed:{order.id}",
+            "delivery_completed",
+            order_number=order.order_number,
+        )
 
     if payload.status == OrderStatus.CANCELLED:
         from app.services.inventory import release_order_inventory

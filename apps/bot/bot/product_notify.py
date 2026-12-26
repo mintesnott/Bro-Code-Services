@@ -65,7 +65,22 @@ def _notification_message(item: dict, lang: str) -> tuple[str, InlineKeyboardMar
                     icon_custom_emoji_id=button_icon("cart"),
                     style="primary",
                 )
-            ]
+            ],
+            [
+                InlineKeyboardButton(
+                    text=button_text(t(lang, "btn_gift_product")),
+                    callback_data=f"purchase:gift:{product_id}",
+                    icon_custom_emoji_id=button_icon("gift_product"),
+                    style="success",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=button_text(t(lang, "btn_menu")),
+                    callback_data="menu:home",
+                    icon_custom_emoji_id=button_icon("navigation"),
+                )
+            ],
         ]
     )
     return message, keyboard

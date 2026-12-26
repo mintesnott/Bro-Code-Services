@@ -76,6 +76,66 @@ async def test_duplicate_event_key_creates_only_one_announcement(db):
     assert len(items) == 1
 
 
+async def test_reward_announcements_keep_value_and_mask_customer_name(db):
+    events = (
+        ("personal_gift_assigned", "gift", {"customer_name": "Melos Example"}),
+        ("milestone_reward_awarded", "milestone", {}),
+        ("referral_reward_awarded", "referral", {}),
+    )
+
+    for event_type, key, extra in events:
+        await enqueue_public_activity(
+            db,
+            f"{key}:reward-test",
+            event_type,
+            campaign_name="Loyal Customer",
+            reward_type="store_credit",
+            amount=Decimal("100.00"),
+            currency="etb",
+            **extra,
+        )
+
+    for event_type, key, _ in events:
+        item = await db.scalar(
+            select(PublicActivityOutbox).where(
+                PublicActivityOutbox.event_key == f"{key}:reward-test"
+            )
+        )
+        assert item is not None
+        assert item.payload["event_type"] == event_type
+        assert item.payload["campaign_name"] == "Loyal Customer"
+        assert item.payload["reward_type"] == "store_credit"
+        assert item.payload["amount"] == "100.00"
+        assert item.payload["currency"] == "ETB"
+
+        if event_type == "personal_gift_assigned":
+            assert item.payload["masked_customer_name"] == "M***"
+            assert "customer_name" not in item.payload
+            assert "Melos Example" not in str(item.payload)
+
+
+async def test_discount_announcement_keeps_actual_discount_amount(db):
+    await enqueue_public_activity(
+        db,
+        "discount:redeemed-test",
+        "discount_redeemed",
+        campaign_name="Weekend Offer",
+        amount=Decimal("25.50"),
+        currency="etb",
+    )
+
+    item = await db.scalar(
+        select(PublicActivityOutbox).where(
+            PublicActivityOutbox.event_key == "discount:redeemed-test"
+        )
+    )
+
+    assert item is not None
+    assert item.payload["campaign_name"] == "Weekend Offer"
+    assert item.payload["amount"] == "25.50"
+    assert item.payload["currency"] == "ETB"
+
+
 async def test_unsupported_event_type_is_rejected(db):
     with pytest.raises(ValueError, match="Unsupported public activity event"):
         await enqueue_public_activity(

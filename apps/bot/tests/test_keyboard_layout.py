@@ -1,6 +1,7 @@
 import pytest
 
 from bot.keyboards import (
+    available_products_kb,
     back_menu_kb,
     back_orders_kb,
     channels_kb,
@@ -201,3 +202,19 @@ def test_subscription_gate_shows_only_unjoined_destinations(
 
     assert join_urls == expected_urls
     assert buttons[-1].callback_data == "membership:verify"
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_available_products_keyboard_has_shop_and_menu(lang):
+    markup = available_products_kb(lang)
+
+    assert len(markup.inline_keyboard) == 2
+    shop_button = markup.inline_keyboard[0][0]
+    menu_button = markup.inline_keyboard[1][0]
+
+    assert shop_button.text == button_text(t(lang, "btn_go_to_shop"))
+    assert shop_button.callback_data == "menu:shop"
+    assert shop_button.icon_custom_emoji_id == emoji_id("store")
+
+    assert menu_button.text == button_text(t(lang, "btn_menu"))
+    assert menu_button.callback_data == "menu:home"
+    assert menu_button.icon_custom_emoji_id == emoji_id("navigation")

@@ -99,11 +99,20 @@ def test_notification_message_and_buy_button(event_type, lang, badge_key):
     assert "250.00" in message
     assert EMOJI[badge_key][0] in message
 
-    [row] = keyboard.inline_keyboard
-    [button] = row
+    assert len(keyboard.inline_keyboard) == 3
 
-    assert button.callback_data == "buy:product-uuid-123"
-    assert button.icon_custom_emoji_id == EMOJI["cart"][0]
+    [buy_button] = keyboard.inline_keyboard[0]
+    [gift_button] = keyboard.inline_keyboard[1]
+    [menu_button] = keyboard.inline_keyboard[2]
+
+    assert buy_button.callback_data == "buy:product-uuid-123"
+    assert buy_button.icon_custom_emoji_id == EMOJI["cart"][0]
+
+    assert gift_button.callback_data == "purchase:gift:product-uuid-123"
+    assert gift_button.icon_custom_emoji_id == EMOJI["gift_product"][0]
+
+    assert menu_button.callback_data == "menu:home"
+    assert menu_button.icon_custom_emoji_id == EMOJI["navigation"][0]
 
 
 def test_notification_message_escapes_untrusted_product_content():

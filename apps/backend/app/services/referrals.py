@@ -233,7 +233,7 @@ async def _issue_qualified_referral_reward(
             .values(status=ReferralStatus.REWARDED)
         )
     else:
-        await create_reward_delivery(db, campaign, claim)
+        delivery = await create_reward_delivery(db, campaign, claim)
 
     referrer = await db.get(Customer, referrer_id)
     if referrer is not None and referrer.telegram_id is not None:
@@ -253,6 +253,25 @@ async def _issue_qualified_referral_reward(
                 },
             )
         )
+
+    await enqueue_public_activity(
+        db,
+        f"referral_reward_awarded:{claim.id}",
+        "referral_reward_awarded",
+        campaign_name=campaign.name,
+        reward_type=campaign.reward_type.value,
+        product_name=(
+            delivery.product_name_snapshot
+            if campaign.reward_type == RewardType.FREE_ADDON
+            else None
+        ),
+        amount=(
+            campaign.reward_value
+            if campaign.reward_type == RewardType.STORE_CREDIT
+            else claim.actual_cost
+        ),
+        currency=campaign.currency,
+    )
 
     # The claim is now allocated. Deactivate immediately if this used
     # the final reward slot; the scheduled end date remains unchanged.

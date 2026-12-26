@@ -26,6 +26,10 @@ EVENT_PRESENTATION = {
     "delivery_assigned": ("orders", "Delivery assigned"),
     "delivery_completed": ("success", "Delivery completed"),
     "customer_registered": ("new", "New customer registered"),
+    "personal_gift_assigned": ("success", "Personal gift assigned"),
+    "milestone_reward_awarded": ("success", "Milestone reward awarded"),
+    "referral_reward_awarded": ("success", "Referral reward awarded"),
+    "discount_redeemed": ("success", "Discount redeemed"),
 }
 
 
@@ -70,6 +74,18 @@ def _activity_message(item: dict) -> str:
         if names:
             lines.append("Products: " + ", ".join(names))
 
+    campaign_name = payload.get("campaign_name")
+    if campaign_name:
+        lines.append(f"Campaign: {escape(str(campaign_name))}")
+
+    product_name = payload.get("product_name")
+    if product_name:
+        lines.append(f"Reward: {escape(str(product_name))}")
+
+    masked_customer_name = payload.get("masked_customer_name")
+    if masked_customer_name:
+        lines.append(f"Customer: {escape(str(masked_customer_name))}")
+
     service_name = payload.get("service_name")
     if service_name:
         lines.append(f"Service: {escape(str(service_name))}")
@@ -79,9 +95,19 @@ def _activity_message(item: dict) -> str:
     if amount is not None:
         amount_text = escape(str(amount))
         currency_text = escape(str(currency or ""))
-        lines.append(
-            f"{custom_emoji('money')} <b>{amount_text} {currency_text}</b>".rstrip()
-        )
+        event_type = payload.get("event_type")
+        reward_type = payload.get("reward_type")
+        if event_type == "discount_redeemed":
+            amount_label = "Discount applied"
+        elif event_type in {"personal_gift_assigned", "milestone_reward_awarded", "referral_reward_awarded"}:
+            amount_label = "Reward cost" if reward_type == "free_addon" else "Reward"
+        else:
+            amount_label = None
+        amount_value = f"{amount_text} {currency_text}".rstrip()
+        if amount_label:
+            lines.append(f"{custom_emoji('money')} <b>{amount_label}: {amount_value}</b>")
+        else:
+            lines.append(f"{custom_emoji('money')} <b>{amount_value}</b>")
 
     lines.extend([
         "\u2501" * 18,

@@ -4,10 +4,6 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from fastapi import HTTPException
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -17,6 +13,10 @@ from app.models.rewards import (
     RewardTransactionType,
     RewardType,
 )
+from app.services.public_activity import enqueue_public_activity
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 CENT = Decimal("0.01")
 
@@ -662,6 +662,14 @@ async def settle_order_discount(
         else RewardClaimStatus.REDEEMED
     )
     claim.redeemed_at = datetime.now(UTC)
+    await enqueue_public_activity(
+        db,
+        f"discount_redeemed:{claim.id}:{order.id}",
+        "discount_redeemed",
+        campaign_name=campaign.name,
+        amount=actual_cost,
+        currency=campaign.currency,
+    )
 
 async def release_order_discount(
     db: AsyncSession,

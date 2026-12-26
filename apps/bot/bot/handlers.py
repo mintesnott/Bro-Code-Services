@@ -2066,7 +2066,7 @@ async def show_available_products(
         return
 
     if not any(products for _, products in groups):
-        await _send(call, t(lang, "available_products_empty"), kb.back_menu_kb(lang))
+        await _send(call, t(lang, "available_products_empty"), kb.available_products_kb(lang))
         return
 
     if not isinstance(call.message, Message):
@@ -2079,7 +2079,7 @@ async def show_available_products(
             await _send(
                 call,
                 t(lang, "available_products_empty"),
-                kb.back_menu_kb(lang),
+                kb.available_products_kb(lang),
             )
             return
 
@@ -2088,7 +2088,7 @@ async def show_available_products(
                 image_pages[0],
                 filename="available-products-1.png",
             ),
-            reply_markup=kb.back_menu_kb(lang),
+            reply_markup=kb.available_products_kb(lang),
         )
 
         try:
@@ -2388,7 +2388,11 @@ async def purchase_back(
         await _send(call, t(lang, "session_expired"), kb.back_menu_kb(lang))
 
 
-@router.callback_query(F.data.startswith("purchase:me:") | F.data.startswith("purchase:gift:"))
+@router.callback_query(
+    F.data.startswith("purchase:me:")
+    | F.data.startswith("purchase:gift:")
+    | F.data.startswith("buy:")
+)
 async def purchase_start(
     call: CallbackQuery,
     state: FSMContext,
@@ -2396,7 +2400,10 @@ async def purchase_start(
     backend: Backend,
 ) -> None:
     lang = await _lang(store, call.from_user.id)
-    method, product_id = call.data.split(":", 2)[1:]
+    if call.data.startswith("buy:"):
+        method, product_id = "me", call.data.split(":", 1)[1]
+    else:
+        method, product_id = call.data.split(":", 2)[1:]
 
     try:
         product = await backend.product(product_id)

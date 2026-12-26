@@ -238,6 +238,13 @@ def back_menu_kb(lang: str) -> InlineKeyboardMarkup:
     ])
 
 
+def available_products_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "btn_go_to_shop"), "menu:shop", icon="store")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
 
 def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
     buttons = [

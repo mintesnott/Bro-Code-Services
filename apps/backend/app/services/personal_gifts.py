@@ -1,10 +1,6 @@
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.catalog import Product
 from app.models.customer import Customer
 from app.models.reward_notification import RewardCustomerNotificationOutbox
@@ -15,9 +11,13 @@ from app.models.rewards import (
     RewardType,
 )
 from app.models.wallet import WalletTransactionType
+from app.services.public_activity import enqueue_public_activity
 from app.services.reward_claims import create_reward_delivery
 from app.services.rewards import _lock_campaign, reserve_budget, spend_budget
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def assign_personal_gift(
@@ -181,6 +181,22 @@ async def assign_personal_gift(
                 },
             )
         )
+
+    await enqueue_public_activity(
+        db,
+        f"personal_gift_assigned:{claim.id}",
+        "personal_gift_assigned",
+        campaign_name=campaign.name,
+        customer_name=customer.full_name,
+        reward_type=campaign.reward_type.value,
+        product_name=product.name if product is not None else None,
+        amount=(
+            campaign.reward_value
+            if campaign.reward_type == RewardType.STORE_CREDIT
+            else claim.actual_cost
+        ),
+        currency=campaign.currency,
+    )
 
     await db.flush()
     return claim

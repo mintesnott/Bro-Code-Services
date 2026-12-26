@@ -21,6 +21,10 @@ ALLOWED_EVENT_TYPES = frozenset(
         "delivery_assigned",
         "delivery_completed",
         "customer_registered",
+        "personal_gift_assigned",
+        "milestone_reward_awarded",
+        "referral_reward_awarded",
+        "discount_redeemed",
     }
 )
 
@@ -47,6 +51,10 @@ EVENT_FIELDS = {
     "delivery_assigned": frozenset({"order_number"}),
     "delivery_completed": frozenset({"order_number"}),
     "customer_registered": frozenset(),
+    "personal_gift_assigned": frozenset({"campaign_name", "masked_customer_name", "reward_type", "product_name", "amount", "currency"}),
+    "milestone_reward_awarded": frozenset({"campaign_name", "reward_type", "product_name", "amount", "currency"}),
+    "referral_reward_awarded": frozenset({"campaign_name", "reward_type", "product_name", "amount", "currency"}),
+    "discount_redeemed": frozenset({"campaign_name", "amount", "currency"}),
 }
 
 
@@ -55,6 +63,13 @@ def _mask_order_number(value: str) -> str:
     if len(value) <= 5:
         return value
     return f"{value[:3]}***{value[-2:]}"
+
+
+def _mask_customer_name(value: str | None) -> str:
+    normalized = " ".join((value or "").split())
+    if not normalized:
+        return "Customer"
+    return f"{normalized[0]}***"
 
 
 def _amount_string(value: object) -> str:
@@ -107,6 +122,10 @@ async def enqueue_public_activity(
     amount: object | None = None,
     currency: str | None = None,
     occurred_at: datetime | None = None,
+    campaign_name: str | None = None,
+    customer_name: str | None = None,
+    reward_type: str | None = None,
+    product_name: str | None = None,
 ) -> None:
     """Queue a whitelisted public announcement in the caller's transaction."""
     if event_type not in ALLOWED_EVENT_TYPES:
@@ -139,6 +158,18 @@ async def enqueue_public_activity(
 
     if currency is not None and "currency" in allowed:
         payload["currency"] = currency.strip().upper()[:12]
+
+    if campaign_name is not None and "campaign_name" in allowed:
+        payload["campaign_name"] = campaign_name.strip()[:160]
+
+    if customer_name is not None and "masked_customer_name" in allowed:
+        payload["masked_customer_name"] = _mask_customer_name(customer_name)
+
+    if reward_type is not None and "reward_type" in allowed:
+        payload["reward_type"] = reward_type.strip()[:40]
+
+    if product_name is not None and "product_name" in allowed:
+        payload["product_name"] = product_name.strip()[:160]
 
     statement = (
         insert(PublicActivityOutbox)

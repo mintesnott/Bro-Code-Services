@@ -6,9 +6,10 @@ Amharic wording should be read once by a native speaker before launch.
 from __future__ import annotations
 
 import html
+import re
 from decimal import Decimal, InvalidOperation
 
-from bot.visual import button_text, custom_emoji
+from bot.visual import button_text, custom_emoji, visual_key_for_name
 
 HEADER = "━━━━━━━━━━━━━━"
 LANGS = ("en", "am")
@@ -72,14 +73,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "product_notification_new": (
             "{badge} <b>NEW PRODUCT</b>\n\n"
             "{icon} <b>{name}</b>\n{description}\n\n"
-            "💰 <b>{price} {currency}</b>\n"
-            "📦 {quantity} available"
+            + custom_emoji("money") + " <b>{price} {currency}</b>\n"
+            + custom_emoji("quantity") + " {quantity} available"
         ),
         "product_notification_back_in_stock": (
             "{badge} <b>BACK IN STOCK</b>\n\n"
             "{icon} <b>{name}</b>\n{description}\n\n"
-            "💰 <b>{price} {currency}</b>\n"
-            "📦 {quantity} available"
+            + custom_emoji("money") + " <b>{price} {currency}</b>\n"
+            + custom_emoji("quantity") + " {quantity} available"
         ),
         "btn_order_now": "🛒 Order now",
         "btn_confirm": "✅ Confirm order",
@@ -455,14 +456,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "product_notification_new": (
             "{badge} <b>አዲስ ምርት</b>\n\n"
             "{icon} <b>{name}</b>\n{description}\n\n"
-            "💰 <b>{price} {currency}</b>\n"
-            "📦 {quantity} በክምችት ውስጥ አለ"
+            + custom_emoji("money") + " <b>{price} {currency}</b>\n"
+            + custom_emoji("quantity") + " {quantity} በክምችት ውስጥ አለ"
         ),
         "product_notification_back_in_stock": (
             "{badge} <b>እንደገና በክምችት ገብቷል</b>\n\n"
             "{icon} <b>{name}</b>\n{description}\n\n"
-            "💰 <b>{price} {currency}</b>\n"
-            "📦 {quantity} በክምችት ውስጥ አለ"
+            + custom_emoji("money") + " <b>{price} {currency}</b>\n"
+            + custom_emoji("quantity") + " {quantity} በክምችት ውስጥ አለ"
         ),
         "btn_order_now": "🛒 አሁን እዘዝ",
         "btn_confirm": "✅ ትዕዛዙን አረጋግጥ",
@@ -800,69 +801,203 @@ METHODS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 
-# Convert selected customer-facing message icons to Telegram custom emojis.
+# Convert customer-facing message icons contextually to Telegram custom emojis.
 _MESSAGE_EMOJI_REPLACEMENTS = {
-    "en": {
-        "choose_language": {"🌐": "language"},
-        "help": {
-            "📘": "document", "🛍": "store", "💳": "payments",
-            "📦": "products", "⏳": "loading", "👤": "profile",
-            "💬": "support", "📜": "document", "🔒": "security",
-        },
-        "orders_title": {"📦": "products", "👇": "navigation"},
-        "order_detail": {
-            "🧾": "receipt", "🔖": "ticket", "📦": "products",
-            "💰": "money", "📍": "navigation",
-        },
-        "pending_title": {"⏳": "loading"},
-        "pending_empty": {"🎉": "celebration"},
-        "profile": {
-            "👤": "profile", "🪪": "contact", "📅": "calendar",
-            "📦": "products",
-        },
-        "support": {"💬": "support"},
-        "policies": {
-            "📜": "document",
-            "1️⃣": "digit_1", "2️⃣": "digit_2",
-            "3️⃣": "digit_3", "4️⃣": "digit_4",
-        },
-    },
-    "am": {
-        "choose_language": {"🌐": "language"},
-        "help": {
-            "📘": "document", "🛍": "store", "💳": "payments",
-            "📦": "products", "⏳": "loading", "👤": "profile",
-            "💬": "support", "📜": "document", "🔒": "security",
-        },
-        "orders_title": {"📦": "products", "👇": "navigation"},
-        "order_detail": {
-            "🧾": "receipt", "🔖": "ticket", "📦": "products",
-            "💰": "money", "📍": "navigation",
-        },
-        "pending_title": {"⏳": "loading"},
-        "pending_empty": {"🎉": "celebration"},
-        "profile": {
-            "👤": "profile", "🪪": "contact", "🔗": "contact",
-            "🆔": "information", "📅": "calendar",
-            "✅": "success", "📦": "products", "🌐": "language",
-        },
-        "support": {"💬": "support"},
-        "policies": {
-            "📜": "document",
-            "1️⃣": "digit_1", "2️⃣": "digit_2",
-            "3️⃣": "digit_3", "4️⃣": "digit_4",
-        },
+    'choose_language': {0x1F310: 'globe'},
+    'welcome': {0x26A1: 'brand', 0x1F381: 'welcome_gift', 0x1F447: 'navigation', 0x1F45B: 'welcome_wallet', 0x1F4B3: 'payments'},
+    'menu_title': {0x26A1: 'brand', 0x1F447: 'navigation'},
+    'btn_shop': {0x1F6CD: 'store'},
+    'btn_cart': {0x1F6D2: 'cart'},
+    'btn_orders': {0x1F4E6: 'orders'},
+    'btn_language': {0x1F310: 'language'},
+    'btn_help': {0x2753: 'help'},
+    'btn_back': {0x2B05: 'back'},
+    'btn_menu': {0x1F3E0: 'home'},
+    'btn_buy_now': {0x279C: 'buy_now_arrow'},
+    'btn_add_to_cart': {0x1F6D2: 'cart'},
+    'cart_item_added': {0x2705: 'success'},
+    'cart_title': {0x1F6D2: 'cart'},
+    'cart_empty': {0x1F6D2: 'cart'},
+    'btn_checkout': {0x2705: 'confirm'},
+    'btn_apply_reward': {0x1F39F: 'ticket'},
+    'btn_change_reward': {0x1F504: 'processing'},
+    'btn_remove_reward': {0x2716: 'close_x'},
+    'cart_reward_prompt': {0x1F39F: 'ticket'},
+    'cart_reward_invalid': {0x274C: 'warning'},
+    'cart_reward_preview': {0x1F39F: 'ticket'},
+    'btn_remove': {0x1F5D1: 'delete'},
+    'btn_continue_shopping': {0x1F6CD: 'store'},
+    'btn_view_cart': {0x1F6D2: 'cart'},
+    'btn_order_now': {0x1F6D2: 'cart'},
+    'btn_confirm': {0x2705: 'confirm'},
+    'btn_cancel': {0x274C: 'cancel'},
+    'btn_cancel_order': {0x274C: 'cancel'},
+    'btn_pay': {0x1F4B3: 'payments'},
+    'btn_change_method': {0x1F504: 'processing'},
+    'shop_title': {0x1F447: 'navigation', 0x1F6CD: 'store'},
+    'category_title': {0x1F447: 'navigation'},
+    'product_card': {0x1F4B0: 'money', 0x1F4E6: 'products'},
+    'ask_field': {0x270D: 'write'},
+    'ask_field_optional': {0x270D: 'write'},
+    'confirm_order': {0x1F4B0: 'money', 0x1F4E6: 'products', 0x1F9FE: 'receipt'},
+    'order_created': {0x2714: 'success', 0x1F447: 'navigation'},
+    'no_methods': {0x1F615: 'error_sad'},
+    'choose_method': {0x1F4B3: 'payments'},
+    'send_text': {0x1F4DD: 'note'},
+    'pay_title': {0x1F4B3: 'payments'},
+    'pay_order': {0x1F9FE: 'receipt'},
+    'pay_item': {0x1F4E6: 'products'},
+    'pay_amount': {0x1F4B0: 'money'},
+    'pay_send': {0x1F4E4: 'share'},
+    'pay_name': {0x1F464: 'contact'},
+    'pay_steps': {0x1F4CB: 'clipboard'},
+    'pay_important': {0x26A0: 'warning_triangle'},
+    'pay_tip': {0x26A1: 'information'},
+    'proof_verified': {0x2714: 'success'},
+    'proof_pending': {0x23F0: 'clock'},
+    'proof_review': {0x23F0: 'clock'},
+    'proof_not_found': {0x1F914: 'thinking'},
+    'bank_ask_account': {0x1F3E6: 'bank'},
+    'bank_ask_name': {0x1F464: 'contact'},
+    'claim_conflict': {0x26A0: 'warning_triangle'},
+    'order_cancel_conflict': {0x26A0: 'warning_triangle'},
+    'orders_title': {0x1F447: 'down', 0x1F4E6: 'orders'},
+    'order_detail': {0x1F516: 'receipt', 0x1F4B0: 'money', 0x1F4E6: 'products', 0x1F4CD: 'target', 0x1F9FE: 'receipt'},
+    'order_cancelled': {0x274C: 'status_cancelled'},
+    'error_generic': {0x1F615: 'error_sad'},
+    'wallet_insufficient_balance': {0x1F4B0: 'money'},
+    'error_unreachable': {0x1F50C: 'connection_error'},
+    'help': {0x2753: 'help', 0x2B50: 'stars', 0x1F45B: 'welcome_wallet', 0x1F464: 'profile', 0x1F4B3: 'payments', 0x1F6CD: 'store', 0x1F90D: 'support', 0x1F4D8: 'document', 0x23F3: 'loading', 0x1F4DC: 'document', 0x1F512: 'security'},
+    'n_paid': {0x2705: 'status_paid'},
+    'n_review': {0x23F0: 'pending'},
+    'n_rejected': {0x274C: 'warning'},
+    'n_processing': {0x1F504: 'processing'},
+    'n_completed': {0x1F389: 'campaign_complete'},
+    'n_cancelled': {0x274C: 'status_cancelled'},
+    'n_expired': {0x274C: 'status_expired'},
+    'n_refunded': {0x21A9: 'money'},
+    'status_paid': {0x2705: 'status_paid'},
+    'status_processing': {0x1F6E0: 'processing'},
+    'status_completed': {0x1F389: 'campaign_complete'},
+    'status_cancelled': {0x274C: 'status_cancelled'},
+    'status_expired': {0x274C: 'status_expired'},
+    'lang_set': {0x2705: 'success'},
+    'pick_option': {0x1F447: 'navigation'},
+    'btn_pending': {0x1F7E1: 'pending_yellow'},
+    'btn_profile': {0x1F464: 'profile'},
+    'btn_wallet': {0x1F45B: 'welcome_wallet'},
+    'wallet_coming_soon': {0x1F45B: 'welcome_wallet'},
+    'wallet_title': {0x1F45B: 'welcome_wallet'},
+    'wallet_btn_deposit': {0x2795: 'add'},
+    'wallet_btn_deposit_history': {0x1F9FE: 'receipt'},
+    'wallet_btn_transactions': {0x1F4CA: 'analytics'},
+    'wallet_btn_refresh': {0x1F504: 'loading'},
+    'wallet_deposit_title': {0x2795: 'add'},
+    'wallet_deposit_invalid_cbe_receipt_link': {0x26A0: 'warning_triangle'},
+    'wallet_deposit_submitted': {0x2705: 'success'},
+    'wallet_deposit_invalid_amount': {0x26A0: 'warning_triangle'},
+    'wallet_deposit_invalid_reference': {0x26A0: 'warning_triangle'},
+    'wallet_deposits_title': {0x1F9FE: 'receipt'},
+    'wallet_transactions_title': {0x1F4CA: 'analytics'},
+    'wallet_deposit_item': {0x1F4B3: 'payments'},
+    'personal_gift_assigned_notification': {0x1F381: 'welcome_gift'},
+    'reward_delivery_completed_notification': {0x2705: 'success'},
+    'milestone_reward_wallet_notification': {0x1F389: 'campaign_complete'},
+    'milestone_reward_delivery_notification': {0x1F389: 'campaign_complete'},
+    'referral_reward_wallet_notification': {0x1F389: 'campaign_complete'},
+    'referral_reward_delivery_notification': {0x1F389: 'campaign_complete'},
+    'wallet_deposit_verified_notification': {0x2705: 'success'},
+    'wallet_deposit_rejected_notification': {0x274C: 'warning'},
+    'wallet_transaction_debited_notification': {0x1F4B3: 'payments'},
+    'wallet_transaction_refunded_notification': {0x21A9: 'money'},
+    'wallet_deposit_admin_approved_notification': {0x2705: 'success'},
+    'wallet_payment_success': {0x2705: 'success'},
+    'wallet_payment_insufficient': {0x26A0: 'warning_triangle'},
+    'btn_support': {0x1F4AC: 'support'},
+    'btn_policies': {0x1F4DC: 'document'},
+    'btn_channel': {0x1F4E3: 'channel'},
+    'btn_campaigns': {0x1F3F7: 'campaign_tag'},
+    'campaigns_title': {0x2B50: 'stars'},
+    'campaign_announcement_title': {0x1F4E2: 'notification'},
+    'campaign_item': {0x1F3AF: 'target'},
+    'campaign_reward_percentage': {0x1F4B8: 'discount'},
+    'campaign_reward_fixed': {0x1F4B8: 'discount'},
+    'campaign_minimum_orders': {0x1F4E6: 'orders'},
+    'campaign_minimum_purchase': {0x1F6D2: 'cart'},
+    'campaign_remaining': {0x1F39F: 'ticket'},
+    'campaign_claim_button': {0x1F381: 'welcome_gift'},
+    'campaign_claim_success': {0x1F389: 'campaign_complete'},
+    'campaign_claim_failed': {0x26A0: 'warning_triangle'},
+    'btn_discount_campaigns': {0x1F3F7: 'campaign_tag'},
+    'campaigns_menu_title': {0x1F3F7: 'campaign_tag'},
+    'btn_referrals': {0x1F381: 'rewards'},
+    'btn_milestones': {0x1F3C6: 'trophy'},
+    'milestones_title': {0x1F3C6: 'trophy'},
+    'milestone_item': {0x1F3AF: 'target'},
+    'milestone_progress': {0x1F4E6: 'orders'},
+    'milestone_reward': {0x1F381: 'welcome_gift'},
+    'milestone_claim_status': {0x1F3C6: 'trophy'},
+    'referrals_title': {0x1F381: 'rewards'},
+    'referral_campaign': {0x1F3C6: 'trophy'},
+    'referral_progress': {0x1F4CA: 'analytics'},
+    'referral_pending': {0x23F3: 'pending_yellow'},
+    'referral_qualified': {0x2705: 'success'},
+    'referral_target': {0x1F3AF: 'target'},
+    'referral_reward': {0x1F381: 'welcome_gift'},
+    'referral_claim': {0x1F3C6: 'trophy'},
+    'referral_invite': {0x1F517: 'link'},
+    'referral_share': {0x1F4E4: 'share'},
+    'btn_reviews': {0x2B50: 'stars'},
+    'btn_logs': {0x1F9FE: 'logs'},
+    'btn_my_rewards': {0x1F381: 'rewards'},
+    'my_rewards_title': {0x1F381: 'rewards'},
+    'btn_my_recipients': {0x1F381: 'rewards'},
+    'recipients_title': {0x1F381: 'rewards'},
+    'recipients_empty': {0x1F381: 'rewards'},
+    'recipient_add': {0x2795: 'add'},
+    'recipient_saved': {0x2705: 'success'},
+    'recipient_detail': {0x1F381: 'rewards'},
+    'recipient_edit': {0x270F: 'edit'},
+    'recipient_delete': {0x1F5D1: 'delete'},
+    'recipient_deleted': {0x2705: 'success'},
+    'btn_change_language': {0x1F310: 'language'},
+    'pending_title': {0x23F3: 'pending_yellow', 0x1F447: 'navigation'},
+    'pending_empty': {0x1F389: 'campaign_complete'},
+    'profile': {0x1F464: 'profile', 0x1FAAA: 'contact', 0x1F194: 'contact', 0x1F517: 'link', 0x1F4C5: 'calendar', 0x1F310: 'globe', 0x2705: 'success', 0x2714: 'success', 0x1F4E6: 'orders'},
+    'support': {0x1F90D: 'support'},
+    'policies': {0x1F4C4: 'document'},
+}
+
+_MESSAGE_EMOJI_SEQUENCES = {
+    'policies': {
+        ''.join(chr(code) for code in (0x31, 0xFE0F, 0x20E3)): 'digit_1',
+        ''.join(chr(code) for code in (0x32, 0xFE0F, 0x20E3)): 'digit_2',
+        ''.join(chr(code) for code in (0x33, 0xFE0F, 0x20E3)): 'digit_3',
+        ''.join(chr(code) for code in (0x34, 0xFE0F, 0x20E3)): 'digit_4',
     },
 }
 
-for _language, _templates in _MESSAGE_EMOJI_REPLACEMENTS.items():
-    for _key, _replacements in _templates.items():
-        for _ordinary_emoji, _icon_name in _replacements.items():
-            TEXTS[_language][_key] = TEXTS[_language][_key].replace(
-                _ordinary_emoji, custom_emoji(_icon_name)
+for _messages in TEXTS.values():
+    for _key, _icons in _MESSAGE_EMOJI_REPLACEMENTS.items():
+        if _key not in _messages:
+            continue
+        for _codepoint, _icon_name in _icons.items():
+            _messages[_key] = _messages[_key].replace(
+                chr(_codepoint), custom_emoji(_icon_name)
+            )
+        for _sequence, _icon_name in _MESSAGE_EMOJI_SEQUENCES.get(_key, {}).items():
+            _messages[_key] = _messages[_key].replace(
+                _sequence, custom_emoji(_icon_name)
             )
 
-
+# Remove leftover text variation selectors without altering custom-emoji fallbacks.
+for _messages in TEXTS.values():
+    for _key, _template in _messages.items():
+        _parts = re.split(r"(<tg-emoji\b[^>]*>.*?</tg-emoji>)", _template, flags=re.DOTALL)
+        _messages[_key] = "".join(
+            _part if _index % 2 else _part.replace(chr(0xFE0F), "")
+            for _index, _part in enumerate(_parts)
+        )
 # ---------------------------------------------------------------- menu labels (persistent bottom bar)
 MENU_LABELS: dict[str, set[str]] = {
     action: {button_text(TEXTS[lang][f"btn_{action}"]) for lang in LANGS}
@@ -870,24 +1005,11 @@ MENU_LABELS: dict[str, set[str]] = {
 }
 
 # ---------------------------------------------------------------- icons picked from a name
-_ICON_RULES = [
-    (("premium",), "⭐"), (("stars",), "🌟"), (("telegram",), "✈️"), (("spotify",), "🎧"),
-    (("snap",), "👻"), (("gemini",), "✨"), (("chatgpt", "openai", "gpt"), "🤖"), (("tiktok", "tik tok"), "🎵"),
-    (("netflix",), "🎬"), (("youtube",), "▶️"), (("safaricom",), "🟢"), (("ethio", "telecom"), "📶"),
-    (("mega", "data", "gb", "mb"), "📶"), (("unlimited",), "♾️"), (("airtime", "recharge"), "📞"),
-    (("daily",), "📅"), (("weekly",), "🗓️"), (("monthly", "month"), "📆"),
-]
+def category_icon(name: str | None, default: str = "products") -> str:
+    return custom_emoji(visual_key_for_name(name, default=default))
 
 
-def category_icon(name: str | None, default: str = "📦") -> str:
-    lowered = (name or "").lower()
-    for keywords, icon in _ICON_RULES:
-        if any(word in lowered for word in keywords):
-            return icon
-    return default
 
-
-# ---------------------------------------------------------------- helpers
 def esc(value) -> str:
     """HTML-escape anything that came from a user or from the admin's catalog."""
     return html.escape("" if value is None else str(value))

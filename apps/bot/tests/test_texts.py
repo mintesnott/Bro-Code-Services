@@ -154,12 +154,21 @@ def test_progress_tracker_follows_the_order_status():
     assert progress_line("am", "expired") == ""
 
 
-def test_icons_are_picked_from_the_name_with_a_fallback():
-    assert category_icon("Telegram Premium") == "⭐"          # most specific word wins
-    assert category_icon("Spotify 1 Month") == "🎧"
-    assert category_icon("ChatGPT Plus") == "🤖"
-    assert category_icon("Mega Data 5GB") == "📶"
-    assert category_icon("Something unknown", "📦") == "📦" and category_icon(None, "📁") == "📁"
+def test_icons_are_picked_from_the_name_as_custom_emojis():
+    expected = {
+        "Telegram Premium": "telegram_premium",
+        "Spotify 1 Month": "spotify",
+        "ChatGPT Plus": "chatgpt",
+        "Mega Data 5GB": "data",
+        "Something unknown": "store",
+    }
+    for name, icon in expected.items():
+        assert f'emoji-id="{emoji_id(icon)}"' in category_icon(name)
+
+    assert f'emoji-id="{emoji_id("store")}"' in category_icon(None)
+    assert f'emoji-id="{emoji_id("categories")}"' in category_icon(
+        "Something unknown", "categories"
+    )
 
 
 def test_menu_labels_cover_both_languages_and_never_clash():

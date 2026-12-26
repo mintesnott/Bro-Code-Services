@@ -2120,6 +2120,14 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
     except BackendError as exc:
         await _error(call, lang, exc)
         return
+    main_category_name = detail["name"]
+    if detail.get("parent_id"):
+        try:
+            parent_detail = await backend.category(str(detail["parent_id"]))
+            main_category_name = parent_detail["name"]
+        except BackendError:
+            log.warning("Could not load parent category %s", detail["parent_id"])
+
     text = _tidy(t(
         lang, "category_title",
         icon=custom_emoji(visual_key_for_name(detail["name"], default="categories")),
@@ -2129,7 +2137,7 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
         text += "\n\n" + t(lang, "pick_option")
     else:
         text += "\n\n" + t(lang, "category_empty")
-    await _send(call, text, kb.category_kb(lang, detail))
+    await _send(call, text, kb.category_kb(lang, detail, main_category_name))
 
 
 async def _show_product_card(
@@ -2144,9 +2152,38 @@ async def _show_product_card(
         await _error(target, lang, exc)
         return
 
+    product_icon = visual_key_for_name(product["name"], default="products")
+    icon_markup = custom_emoji(product_icon)
+
+    if product_icon == "products" and product.get("category_id"):
+        try:
+            category_detail = await backend.category(str(product["category_id"]))
+            category_icon = visual_key_for_name(
+                category_detail["name"], default="categories"
+            )
+            icon_keys = [category_icon]
+            icon_markup = custom_emoji(category_icon)
+
+            if category_detail.get("parent_id"):
+                parent_detail = await backend.category(
+                    str(category_detail["parent_id"])
+                )
+                parent_icon = visual_key_for_name(
+                    parent_detail["name"], default="categories"
+                )
+                if parent_icon not in icon_keys:
+                    icon_keys.insert(0, parent_icon)
+
+                icon_markup = "".join(custom_emoji(key) for key in icon_keys)
+        except BackendError:
+            log.warning(
+                "Could not load category emoji for product %s",
+                product_id,
+            )
+
     text = _tidy(t(
         lang, "product_card",
-        icon=custom_emoji(visual_key_for_name(product["name"], default="products")),
+        icon=icon_markup,
         name=format_product_name(product["name"]),
         description=esc(product.get("description")), price=money(product["price"]),
         availability=(

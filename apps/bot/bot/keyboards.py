@@ -253,8 +253,8 @@ def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
         _btn(
             t(lang, "btn_available_products"),
             "shop:available",
-            icon="products",
-            style="success",
+            icon="available_products",
+            style="primary",
         )
     ])
     rows.append([_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")])
@@ -262,7 +262,11 @@ def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
 
 
 
-def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
+def category_kb(
+    lang: str,
+    detail: dict,
+    main_category_name: str | None = None,
+) -> InlineKeyboardMarkup:
     rows = _grid(
         [
             _btn(
@@ -285,7 +289,14 @@ def category_kb(lang: str, detail: dict) -> InlineKeyboardMarkup:
             _btn(
                 label,
                 f"prod:{product['id']}",
-                icon=visual_key_for_name(product["name"], default="products"),
+                icon=(
+                    visual_key_for_name(product["name"], default="products")
+                    if visual_key_for_name(product["name"], default="products") != "products"
+                    else visual_key_for_name(
+                        main_category_name or detail.get("name", ""),
+                        default="categories",
+                    )
+                ),
                 style="success" if available > 0 else "danger",
             )
         ])

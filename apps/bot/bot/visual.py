@@ -11,8 +11,9 @@ EMOJI = {
     "brand": ("6271459718896554468", "⚡️"),
     "welcome_wave": ("5834660359482380973", "\U0001F44B"),
     "campaign_complete": ("4969862428075491925", "🏁"),
-    "store": ("5373052667671093676", "🛍"),
-    "products": ("5278717082563780965", "📦"),
+    "store": ("5377660214096974712", "🛍"),
+    "products": ("5377660214096974712", "🛍"),
+    "available_products": ("5915576233373995623", "\U0001F7E2"),
     "categories": ("5332586662629227075", "🗂"),
     "orders": ("5395463407589672312", "🟧"),
     "profile": ("5346136537123801643", "👤"),
@@ -22,7 +23,7 @@ EMOJI = {
     "telebirr": ("5960632377339285724", "🏦"),
     "cbe_birr": ("5961050926197248588", "🏦"),
     "bank_transfer": ("5961054379350955385", "🏦"),
-    "usdt": ("5843867532414423545", "💵"),
+    "usdt": ("5242551409232069476", "💵"),
     "polygon_address": ("5841468522596667912", "🔗"),
     "bep20_address": ("5841357806929712097", "🔗"),
     "abyssinia_bank": ("5961015849199342153", "🏦"),
@@ -89,10 +90,15 @@ EMOJI = {
     "error_sad": ("5276034759523318969", "☹️"),
     "thinking": ("5350705145376156068", "🤔"),
     "data": ("5469680227716189235", "📶"),
+    "voice": ("5237988788164107500", "\U0001F4DE"),
+    "limited": ("5924867329967002214", "\U0001F4F6"),
+    "5g": ("5470064017403825560", "\U0001F4F6"),
+    "sim": ("5832611406679118749", "\U0001F4F2"),
+    "netflix": ("5418026554422750284", "\U0001F3AC"),
     "calendar_month": ("5431897022456145283", "📆"),
     "write": ("5458382591121964689", "✍️"),
     "note": ("5334882760735598374", "📝"),
-    "unlimited": ("5852574092548379345", "♾️"),
+    "unlimited": ("5364087614930431949", "♾️"),
     "connection_error": ("5463345378587849154", "🔌"),
     "globe": ("5447410659077661506", "🌐"),
     "clipboard": ("5345835159268641541", "📋"),
@@ -191,10 +197,18 @@ def button_icon(name: str) -> str:
 # Resolve catalog icons from names. Brand-specific icons are deliberately
 # not guessed: unknown products use the generic product icon.
 _NAME_ICON_RULES = (
+    (("usdt",), "usdt"),
+    (("unlimited",), "unlimited"),
+    (("limited",), "limited"),
+    (("5g", "5 g"), "5g"),
+    (("sim card", "sim activation", "sim"), "sim"),
+    (("voice",), "voice"),
+    (("netflix",), "netflix"),
+    (("mega data", "megadata", "data"), "data"),
     (("tiktok coin", "tiktok coins"), "tiktok_coin"),
     (("telegram premium", "premium telegram"), "telegram_premium"),
     (("chatgpt", "chat gpt"), "chatgpt"),
-    (("snapchat",), "snapchat"),
+    (("snapchat", "snap chat"), "snapchat"),
     (("tiktok",), "tiktok"),
     (("spotify",), "spotify"),
     (("gemini",), "gemini"),
@@ -215,7 +229,12 @@ def visual_key_for_name(name: str | None, default: str = "products") -> str:
     lowered = (name or "").strip().lower()
 
     for keywords, icon_key in _NAME_ICON_RULES:
-        if any(keyword in lowered for keyword in keywords):
+        if any(
+            bool(re.search(rf"\b{re.escape(keyword)}\b", lowered))
+            if keyword in {"sim", "usdt", "5g", "5 g"}
+            else keyword in lowered
+            for keyword in keywords
+        ):
             return icon_key
 
     return fallback

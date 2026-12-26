@@ -48,6 +48,7 @@ def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
         "brand",
         "store",
         "products",
+        "available_products",
         "usdt",
         "polygon_address",
         "bep20_address",
@@ -269,8 +270,16 @@ def test_admin_order_actions_use_correct_icons_and_styles():
         ("Gift Voucher", "products", "rewards"),
         ("Payment Service", "products", "payments"),
         ("Spotify Premium", "products", "spotify"),
-        ("Netflix Subscription", "products", "products"),
-        ("Internet Data 5GB", "products", "products"),
+        ("Netflix Subscription", "products", "netflix"),
+        ("Internet Data 5GB", "products", "data"),
+        ("Tele 5G Package", "products", "5g"),
+        ("Mega Data Package", "products", "data"),
+        ("Limited Data Package", "products", "limited"),
+        ("Unlimited Data Package", "products", "unlimited"),
+        ("Voice Package", "products", "voice"),
+        ("SIM", "products", "sim"),
+        ("SIM Activation", "products", "sim"),
+        ("Simulation Service", "products", "products"),
         ("Main Category", "categories", "categories"),
         (None, "categories", "categories"),
     ],
@@ -307,8 +316,8 @@ def test_category_buttons_use_custom_icons_without_unicode_duplicates(lang):
 
     available_button = by_callback["shop:available"]
     assert available_button.text == expected_label
-    assert available_button.style == "success"
-    assert available_button.icon_custom_emoji_id == emoji_id("products")
+    assert available_button.style == "primary"
+    assert available_button.icon_custom_emoji_id == emoji_id("available_products")
 
     assert by_callback["cat:1"].icon_custom_emoji_id == emoji_id("phone")
     assert by_callback["cat:1"].text == "Telecom"
@@ -321,6 +330,7 @@ def test_product_list_buttons_use_custom_icons_and_stock_styles(lang):
     markup = category_kb(
         lang,
         {
+            "name": "Airtime",
             "children": [{"id": 7, "name": "Airtime"}],
             "products": [
                 {
@@ -358,6 +368,31 @@ def test_product_list_buttons_use_custom_icons_and_stock_styles(lang):
     assert "Spotify Premium" in unavailable.text
 
 
+def test_generic_product_name_uses_parent_category_icon():
+    markup = category_kb(
+        "en",
+        {
+            "name": "Safaricom",
+            "children": [],
+            "products": [
+                {
+                    "id": 19,
+                    "name": "1GB Bundle",
+                    "price": "30.00",
+                    "available_quantity": 5,
+                },
+            ],
+            "parent_id": None,
+        },
+    )
+    button = next(
+        button for button in _buttons(markup)
+        if button.callback_data == "prod:19"
+    )
+
+    assert button.icon_custom_emoji_id == emoji_id("data")
+
+
 def test_usdt_product_name_uses_four_custom_letter_emojis():
     rendered = format_product_name("10 USDT bundle")
 
@@ -373,9 +408,22 @@ def test_usdt_product_name_uses_four_custom_letter_emojis():
 def test_product_name_formatter_escapes_other_text():
     assert format_product_name("<Premium>") == "&lt;Premium&gt;"
 
-def test_custom_emoji_registry_has_no_duplicate_ids():
-    ids = [custom_id for custom_id, _ in EMOJI.values()]
-    assert len(ids) == len(set(ids))
+def test_custom_emoji_registry_has_no_unexpected_duplicate_ids():
+    from collections import defaultdict
+
+    names_by_id = defaultdict(set)
+    for name, (custom_id, _) in EMOJI.items():
+        names_by_id[custom_id].add(name)
+
+    duplicates = {
+        custom_id: names
+        for custom_id, names in names_by_id.items()
+        if len(names) > 1
+    }
+
+    assert duplicates == {
+        "5377660214096974712": {"store", "products"}
+    }
 
 
 def test_unknown_emoji_name_raises_key_error():

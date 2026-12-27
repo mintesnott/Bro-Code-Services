@@ -175,6 +175,75 @@ async def test_saved_recipient_can_be_created_updated_listed_and_deleted(
     assert listed_again.json() == []
 
 
+async def test_saved_recipients_are_limited_to_five_per_customer(client, bot_h):
+    await register_customer(client, bot_h, 1001)
+    await register_customer(client, bot_h, 2002)
+
+    created_ids = []
+    for index in range(5):
+        response = await client.post(
+            f"{API}/bot/saved-recipients",
+            params={"telegram_id": 1001},
+            headers=bot_h,
+            json={
+                "label": f"Recipient {index + 1}",
+                "recipient_data": {"phone_number": f"091100000{index + 1}"},
+            },
+        )
+        assert response.status_code == 201, response.text
+        created_ids.append(response.json()["id"])
+
+    sixth = await client.post(
+        f"{API}/bot/saved-recipients",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "label": "Recipient 6",
+            "recipient_data": {"phone_number": "0911000006"},
+        },
+    )
+    assert sixth.status_code == 409
+    assert "up to 5 recipients" in sixth.json()["detail"]
+
+    updated = await client.patch(
+        f"{API}/bot/saved-recipients/{created_ids[0]}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"label": "Updated recipient"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["label"] == "Updated recipient"
+
+    other_customer = await client.post(
+        f"{API}/bot/saved-recipients",
+        params={"telegram_id": 2002},
+        headers=bot_h,
+        json={
+            "label": "Their recipient",
+            "recipient_data": {"phone_number": "0911222333"},
+        },
+    )
+    assert other_customer.status_code == 201, other_customer.text
+
+    deleted = await client.delete(
+        f"{API}/bot/saved-recipients/{created_ids[0]}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+    )
+    assert deleted.status_code == 204
+
+    replacement = await client.post(
+        f"{API}/bot/saved-recipients",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "label": "Replacement",
+            "recipient_data": {"phone_number": "0911000099"},
+        },
+    )
+    assert replacement.status_code == 201, replacement.text
+
+
 async def test_cart_checkout_creates_one_order_and_clears_cart(client, bot_h, catalog):
     await register_customer(client, bot_h)
 

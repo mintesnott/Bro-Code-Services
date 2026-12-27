@@ -157,6 +157,7 @@ LIVE_STATUSES = (
     OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.PAID, OrderStatus.PROCESSING,
 )
 DONE_STATUSES = (OrderStatus.COMPLETED, OrderStatus.CANCELLED, OrderStatus.EXPIRED, OrderStatus.REFUNDED)
+MAX_SAVED_RECIPIENTS = 5
 
 
 async def _customer(db, telegram_id: int) -> Customer:
@@ -1518,6 +1519,16 @@ async def create_saved_recipient(
     )
     if not recipient.recipient_data:
         raise HTTPException(422, "Recipient details cannot be empty")
+    recipient_count = await db.scalar(
+        select(func.count(SavedRecipient.id)).where(
+            SavedRecipient.customer_id == customer.id
+        )
+    )
+    if recipient_count >= MAX_SAVED_RECIPIENTS:
+        raise HTTPException(
+            409,
+            "You can save up to 5 recipients. Delete one before adding another.",
+        )
     db.add(recipient)
     await db.commit()
     await db.refresh(recipient)

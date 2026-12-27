@@ -119,6 +119,7 @@ class Backend:
         full_name: str,
         username: str | None,
         referral_code: str | None = None,
+        phone: str | None = None,
     ) -> dict:
         payload = {
             "telegram_id": telegram_id,
@@ -127,6 +128,8 @@ class Backend:
         }
         if referral_code:
             payload["referral_code"] = referral_code
+        if phone:
+            payload["phone"] = phone
 
         return await self._request(
             "PUT", "/bot/customers", json=payload

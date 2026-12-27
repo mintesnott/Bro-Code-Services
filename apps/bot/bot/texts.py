@@ -136,7 +136,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "order_not_payable": "This order can no longer accept a payment ({status}).",
         "orders_title": "📦 <b>YOUR ORDERS</b>\n━━━━━━━━━━━━━━━━━━\n<i>View an order to check its status and details.</i>\n\nSelect an order below 👇",
         "orders_empty": "You have no orders yet.",
-        "order_detail": "🧾 <b>ORDER DETAILS</b>\n━━━━━━━━━━━━━━━━━━\n🔖 Order: <code>{order}</code>\n\n📦 <b>ITEMS</b>\n{items}\n\n💰 <b>TOTAL: {total} ETB</b>\n\n📍 <b>ORDER PROGRESS</b>\n{progress}\n\nCurrent status: <b>{status}</b>",
+        "order_detail": "🧾 <b>ORDER DETAILS</b>\n━━━━━━━━━━━━━━━━━━\n🔖 Order: <code>{order}</code>\n\n📦 <b>ITEMS</b>\n{items}\n\n💰 <b>TOTAL: {total} ETB</b>\n\n📍 <b>ORDER PROGRESS</b>\n{progress}\n\nCurrent status: {status}",
         "order_cancelled": custom_emoji("status_cancelled") + " Order {order} was cancelled.",
         "error_generic": "😕 Something went wrong. Please try again in a moment.",
         "wallet_insufficient_balance": "💰 Your wallet balance is too low for this payment. Please top up your wallet or choose another payment method.",
@@ -341,6 +341,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "recipient_safaricom_prompt": "Enter the recipient's Safaricom phone number (optional), or send <code>-</code> to skip.",
         "recipient_invalid": "That input is not valid. Please check the format and try again.",
         "recipient_saved": "✅ Recipient saved successfully.",
+        "recipient_limit_reached": "You can save up to 5 recipients. Delete one before adding another.",
         "recipients_not_found": "That recipient could not be found. Please refresh the list.",
         "recipient_detail": "🎁 <b>{label}</b>\n━━━━━━━━━━━━━━\n{details}",
         "recipient_edit": "✏️ Edit",
@@ -352,10 +353,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "recipient_back": "Back to recipients",
         "btn_change_language": "🌐 Change language",
         "language_name": "English",
+        "customer_phone_prompt": "Add your phone number to your profile. Share your own Telegram contact or type your number manually. You can skip this and add it later from Profile.",
+        "profile_phone_prompt": "Share your own Telegram contact or type your phone number manually.",
+        "customer_phone_invalid": "Enter a valid Ethiopian mobile number: +2519XXXXXXXX, 2519XXXXXXXX, or 09XXXXXXXX.",
+        "customer_phone_contact_only": "Please share your own Telegram contact, or type your number manually.",
+        "customer_phone_saved": "Your phone number has been saved to your profile.",
+        "customer_phone_skipped": "No problem. You can add your phone number later from Profile.",
+        "btn_share_phone": "Share my phone number",
+        "btn_skip_phone": "Skip for now",
+        "btn_update_phone": "Add / update phone number",
         "profile_none": "not set",
         "pending_title": "⏳ <b>Pending payments</b>\n━━━━━━━━━━━━━━\nThese orders are waiting for payment 👇",
         "pending_empty": "🎉 You have no pending payments.",
-        "profile": "👤 <b>YOUR BRO CODE PROFILE</b>\n━━━━━━━━━━━━━━━━━━\n🪪 <b>Account</b>\nName: {name}\nUsername: {username}\nTelegram ID: <code>{tid}</code>\n\n📅 <b>Membership</b>\nMember since: {since}\nLanguage: {language}\n\n📦 <b>ORDER SUMMARY</b>\nDelivered: {delivered}\nTotal orders: {total}",
+        "profile": "👤 <b>YOUR BRO CODE PROFILE</b>\n━━━━━━━━━━━━━━━━━━\n🪪 <b>Account</b>\nName: {name}\nUsername: {username}\nTelegram ID: <code>{tid}</code>\n\n📅 <b>Membership</b>\nMember since: {since}\nLanguage: {language}\n\n📦 <b>ORDER SUMMARY</b>\nDelivered: {delivered}\nTotal orders: {total}\nPhone: {phone}",
         "support": (
             custom_emoji("support") + " <b>Customer Support</b>\n━━━━━━━━━━━━━━\n"
             + "We can help with products, cart and checkout problems, orders, payments, wallet deposits and transactions, campaigns, and rewards. Send only the details needed to investigate your issue.\n\n"
@@ -520,7 +530,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "order_not_payable": "ይህ ትዕዛዝ ክፍያ መቀበል አይችልም ({status})።",
         "orders_title": "📦 <b>ትዕዛዞቼ</b>\n━━━━━━━━━━━━━━\nዝርዝሩን ለማየት ትዕዛዝ ይጫኑ 👇",
         "orders_empty": "እስካሁን ምንም ትዕዛዝ የለዎትም።",
-        "order_detail": "🧾 <b>የትዕዛዝ ዝርዝር</b>\n━━━━━━━━━━━━━━━━━━\n🔖 ትዕዛዝ: <code>{order}</code>\n\n📦 <b>ምርቶች</b>\n{items}\n\n💰 <b>ጠቅላላ: {total} ብር</b>\n\n📍 <b>የትዕዛዝ ሂደት</b>\n{progress}\n\nየአሁኑ ሁኔታ: <b>{status}</b>",
+        "order_detail": "🧾 <b>የትዕዛዝ ዝርዝር</b>\n━━━━━━━━━━━━━━━━━━\n🔖 ትዕዛዝ: <code>{order}</code>\n\n📦 <b>ምርቶች</b>\n{items}\n\n💰 <b>ጠቅላላ: {total} ብር</b>\n\n📍 <b>የትዕዛዝ ሂደት</b>\n{progress}\n\nየአሁኑ ሁኔታ: {status}",
         "order_cancelled": custom_emoji("status_cancelled") + " ትዕዛዝ {order} ተሰርዟል።",
         "error_generic": "😕 የሆነ ችግር ተፈጥሯል። እባክዎ ከጥቂት ጊዜ በኋላ ይሞክሩ።",
         "wallet_insufficient_balance": "💰 የዋሌት ቀሪ ሂሳብዎ ለዚህ ክፍያ በቂ አይደለም። እባክዎ ዋሌትዎን ይሙሉ ወይም ሌላ የክፍያ ዘዴ ይምረጡ።",
@@ -726,6 +736,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "recipient_safaricom_prompt": "የተቀባዩን የSafaricom ስልክ ቁጥር ያስገቡ (አማራጭ)፤ ለመዝለል <code>-</code> ይላኩ።",
         "recipient_invalid": "ያስገቡት መረጃ ትክክል አይደለም። እባክዎ ቅርጹን ያረጋግጡና እንደገና ይሞክሩ።",
         "recipient_saved": "✅ ተቀባዩ በተሳካ ሁኔታ ተቀምጧል።",
+        "recipient_limit_reached": "\u12a5\u1235\u12a8 5 \u1270\u1240\u1263\u12ee\u127d\u1295 \u121b\u1235\u1240\u1218\u1325 \u12ed\u127d\u120b\u1209\u1362 \u1218\u1328\u1218\u122d \u12a8\u1348\u1208\u1309 \u1260\u134a\u1275 \u12a0\u12f5\u122d\u1308\u12cd\u1293 \u12a5\u1295\u12f0\u1308\u1293 \u12ed\u121e\u12ed\u1271\u1362",
         "recipients_not_found": "ይህ ተቀባይ አልተገኘም። እባክዎ ዝርዝሩን ያድሱ።",
         "recipient_detail": "🎁 <b>{label}</b>\n━━━━━━━━━━━━━━\n{details}",
         "recipient_edit": "✏️ አስተካክል",
@@ -737,10 +748,19 @@ TEXTS: dict[str, dict[str, str]] = {
         "recipient_back": "ወደ ተቀባዮች ተመለስ",
         "btn_change_language": "🌐 ቋንቋ ቀይር",
         "language_name": "አማርኛ",
+        "customer_phone_prompt": "ስልክ ቁጥርዎን ወደ መገለጫዎ ያክሉ። የራስዎን የቴሌግራም እውቂያ ያጋሩ ወይም ቁጥርዎን በእጅ ያስገቡ። ይህን እርምጃ መዝለልና በኋላ ከመገለጫዎ (Profile) ማከል ይችላሉ።",
+        "profile_phone_prompt": "የራስዎን የቴሌግራም እውቂያ ያጋሩ ወይም ስልክ ቁጥርዎን በእጅ ያስገቡ።",
+        "customer_phone_invalid": "እባክዎ ትክክለኛ የኢትዮጵያ ሞባይል ቁጥር ያስገቡ (+2519XXXXXXXX፣ 2519XXXXXXXX ወይም 09XXXXXXXX)።",
+        "customer_phone_contact_only": "እባክዎ የራስዎን የቴሌግራም እውቂያ ያጋሩ ወይም ቁጥርዎን በእጅ ያስገቡ።",
+        "customer_phone_saved": "ስልክ ቁጥርዎ በመገለጫዎ ላይ ተቀምጧል።",
+        "customer_phone_skipped": "ችግር የለም። ስልክ ቁጥርዎን በኋላ ከመገለጫ (Profile) ማከል ይችላሉ።",
+        "btn_share_phone": "📱 ስልክ ቁጥሬን አጋራ",
+        "btn_skip_phone": "ለአሁኑ ዝለል",
+        "btn_update_phone": "📱 ስልክ ቁጥር ያክሉ / ያዘምኑ",
         "profile_none": "አልተዘጋጀም",
         "pending_title": "⏳ <b>ያልተጠናቀቁ ክፍያዎች</b>\n━━━━━━━━━━━━━━\nክፍያ የሚጠብቁ ትዕዛዞች 👇",
         "pending_empty": "🎉 ምንም ያልተጠናቀቀ ክፍያ የለዎትም።",
-        "profile": "👤 <b>መገለጫዎ</b>\n━━━━━━━━━━━━━━\n🪪 ስም: {name}\n🔗 የተጠቃሚ ስም: {username}\n🆔 መለያ: <code>{tid}</code>\n📅 አባል ከ: {since}\n✅ የደረሱ ትዕዛዞች: {delivered}\n📦 ጠቅላላ ትዕዛዞች: {total}\n🌐 ቋንቋ: {language}",
+        "profile": "👤 <b>መገለጫዎ</b>\n━━━━━━━━━━━━━━\n🪪 ስም: {name}\n🔗 የተጠቃሚ ስም: {username}\n🆔 መለያ: <code>{tid}</code>\n📅 አባል ከ: {since}\n✅ የደረሱ ትዕዛዞች: {delivered}\n📦 ጠቅላላ ትዕዛዞች: {total}\n🌐 ቋንቋ: {language}\n\u1235\u120d\u12ad: {phone}",
         "support": (
             custom_emoji("support") + " <b>የደንበኞች ድጋፍ</b>\n━━━━━━━━━━━━━━\n"
             + "ስለ ምርቶች፣ ጋሪና ክፍያ ማጠናቀቅ፣ ትዕዛዞች፣ ክፍያዎች፣ የኪስ ቦርሳ ገንዘብ ማስገባትና ግብይቶች፣ ዘመቻዎችና ሽልማቶች እገዛ እንሰጣለን። ችግርዎን ለመመርመር የሚያስፈልገውን መረጃ ብቻ ይላኩ።\n\n"
@@ -984,12 +1004,26 @@ for _messages in TEXTS.values():
         if _key not in _messages:
             continue
         for _codepoint, _icon_name in _icons.items():
-            _messages[_key] = _messages[_key].replace(
-                chr(_codepoint), custom_emoji(_icon_name)
+            _parts = re.split(
+                r"(<tg-emoji\b[^>]*>.*?</tg-emoji>)",
+                _messages[_key],
+                flags=re.DOTALL,
+            )
+            _messages[_key] = "".join(
+                _part.replace(chr(_codepoint), custom_emoji(_icon_name))
+                if _index % 2 == 0 else _part
+                for _index, _part in enumerate(_parts)
             )
         for _sequence, _icon_name in _MESSAGE_EMOJI_SEQUENCES.get(_key, {}).items():
-            _messages[_key] = _messages[_key].replace(
-                _sequence, custom_emoji(_icon_name)
+            _parts = re.split(
+                r"(<tg-emoji\b[^>]*>.*?</tg-emoji>)",
+                _messages[_key],
+                flags=re.DOTALL,
+            )
+            _messages[_key] = "".join(
+                _part.replace(_sequence, custom_emoji(_icon_name))
+                if _index % 2 == 0 else _part
+                for _index, _part in enumerate(_parts)
             )
 
 # Remove leftover text variation selectors without altering custom-emoji fallbacks.
@@ -1042,6 +1076,20 @@ def method_label(lang: str, method: str) -> str:
 def status_label(lang: str, status: str) -> str:
     table = TEXTS.get(lang) or TEXTS["en"]
     return table.get(f"status_{status}", status)
+
+
+def order_status_label(lang: str, status: str) -> str:
+    """Keep custom emoji outside bold markup in Telegram order details."""
+    label = status_label(lang, status)
+    match = re.match(
+        r'(<tg-emoji\b[^>]*>.*?</tg-emoji>)\s*(.*)',
+        label,
+        flags=re.DOTALL,
+    )
+    if match:
+        emoji, text = match.groups()
+        return f"{emoji} <b>{text}</b>"
+    return f"<b>{label}</b>"
 
 
 def progress_line(lang: str, status: str) -> str:

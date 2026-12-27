@@ -4,6 +4,7 @@ from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendPhoto
 
 from bot import catalogue_notify
+from bot.visual import custom_emoji
 
 
 class FakeBackend:
@@ -46,7 +47,7 @@ def test_broadcast_sends_all_pages_and_reuses_rendered_images_per_language(
 ):
     async def scenario():
         async def available_groups(backend):
-            return ["available-products"]
+            return [("Telecom", [{"id": index} for index in range(1, 10)])]
 
         monkeypatch.setattr(
             catalogue_notify, "_available_product_groups", available_groups
@@ -70,9 +71,27 @@ def test_broadcast_sends_all_pages_and_reuses_rendered_images_per_language(
 
         assert backend.recipient_requests == 1
         assert store.language_requests == [101, 102, 103]
+        expected_groups = [
+            ("Telecom", [{"id": index} for index in range(1, 10)])
+        ]
         assert render_calls == [
-            (["available-products"], "en"),
-            (["available-products"], "am"),
+            (expected_groups, "en"),
+            (expected_groups, "am"),
+        ]
+        expected_caption = (
+            f"<b>{custom_emoji('available_products')} Available Products "
+            "(<u>9</u>)</b>\n\n"
+            "Prices may change. Browse the shop for the latest prices and availability."
+        )
+        assert all(item["caption"] == expected_caption for item in bot.sent_photos)
+        buttons = [
+            button
+            for row in bot.sent_photos[0]["reply_markup"].inline_keyboard
+            for button in row
+        ]
+        assert [button.text for button in buttons] == ["Browse Shop", "Menu"]
+        assert [button.callback_data for button in buttons] == [
+            "menu:shop", "menu:home"
         ]
         assert [
             (item["chat_id"], item["photo"].filename)
@@ -92,7 +111,7 @@ def test_broadcast_sends_all_pages_and_reuses_rendered_images_per_language(
 def test_broadcast_defaults_to_english_without_saved_language(monkeypatch):
     async def scenario():
         async def available_groups(backend):
-            return ["available-products"]
+            return [("Telecom", [{"id": index} for index in range(1, 10)])]
 
         monkeypatch.setattr(
             catalogue_notify, "_available_product_groups", available_groups
@@ -122,7 +141,7 @@ def test_blocked_customer_does_not_stop_broadcast_to_later_customers(
 ):
     async def scenario():
         async def available_groups(backend):
-            return ["available-products"]
+            return [("Telecom", [{"id": index} for index in range(1, 10)])]
 
         monkeypatch.setattr(
             catalogue_notify, "_available_product_groups", available_groups

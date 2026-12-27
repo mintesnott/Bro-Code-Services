@@ -172,22 +172,27 @@ def render_catalog_images(
     lang: str = "en",
 ) -> list[bytes]:
     """Return one PNG image per catalogue page."""
+    total_count = sum(len(products) for _, products in groups)
     return [
-        render_catalog_image(page, lang)
+        render_catalog_image(page, lang, total_count=total_count)
         for page in _paginate_catalog_groups(groups)
     ]
 
-def render_catalog_image(groups: list[tuple[str, list[dict]]], lang: str = "en") -> bytes:
+def render_catalog_image(
+    groups: list[tuple[str, list[dict]]],
+    lang: str = "en",
+    total_count: int | None = None,
+) -> bytes:
     """Return a PNG image containing a bordered, three-column product catalogue."""
     products = [
         product
         for _, category_products in groups
         for product in category_products
     ]
-    count = len(products)
+    count = len(products) if total_count is None else total_count
 
     title = (
-        f"Currently Available Products ({count})"
+        f"Available Products ({count})"
         if lang == "en"
         else f"\u12a0\u1201\u1295 \u1260\u12ad\u121d\u127d\u1275 \u12eb\u1209 \u121d\u122d\u1276\u127d ({count})"
     )

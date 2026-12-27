@@ -1,3 +1,4 @@
+import re
 import string
 
 from bot.texts import (
@@ -10,6 +11,7 @@ from bot.texts import (
     money,
     order_items_text,
     progress_line,
+    order_status_label,
     status_label,
     t,
 )
@@ -265,3 +267,46 @@ def test_help_support_and_policies_explain_campaign_and_referral_rules():
     assert "Please do not send passwords, PINs" in en["support"]
     assert "የግብይት ቁጥሩን" in am["support"]
     assert "PIN" in am["support"]
+
+
+def test_order_detail_preserves_bold_status_and_non_nested_custom_emojis():
+    for lang in LANGS:
+        for status in (
+            "pending_payment", "payment_submitted", "paid",
+            "processing", "completed", "cancelled", "expired", "refunded",
+        ):
+            expected_status = status_label(lang, status)
+            formatted_status = order_status_label(lang, status)
+
+            if expected_status.startswith("<tg-emoji"):
+                assert formatted_status.startswith("<tg-emoji")
+                assert "</tg-emoji> <b>" in formatted_status
+                assert formatted_status.endswith("</b>")
+                assert not formatted_status.startswith("<b>")
+            else:
+                assert formatted_status == f"<b>{expected_status}</b>"
+
+            rendered = t(
+                lang,
+                "order_detail",
+                order="BC-TEST1234",
+                items="Test product",
+                total="100.00",
+                status=formatted_status,
+                progress=progress_line(lang, status),
+            )
+
+            assert formatted_status in rendered
+            assert f"Current status: {formatted_status}" in rendered or (
+                lang != "en" and formatted_status in rendered
+            )
+
+            opening_tags = formatted_status.count("<tg-emoji")
+            closing_tags = formatted_status.count("</tg-emoji>")
+            assert opening_tags == closing_tags
+            assert "<b><tg-emoji" not in formatted_status
+            assert not __import__("re").search(
+                r"<tg-emoji\b[^>]*>(?:(?!</tg-emoji>).)*<tg-emoji\b",
+                formatted_status,
+                flags=__import__("re").DOTALL,
+            )

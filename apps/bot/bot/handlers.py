@@ -19,6 +19,7 @@ from aiogram.types import (
     FSInputFile,
     Message,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     User,
 )
 
@@ -41,6 +42,7 @@ from bot.texts import (
     method_label,
     money,
     order_items_text,
+    order_status_label,
     progress_line,
     status_label,
     t,
@@ -65,6 +67,7 @@ class Flow(StatesGroup):
     gift_phone = State()
     gift_telegram = State()
     gift_safaricom = State()
+    customer_phone = State()  # collecting the customer's own profile phone
     reward_code = State()  # waiting for an optional cart reward code
     buy_now_reward_code = State()  # waiting for a Buy Now reward code
 
@@ -126,6 +129,15 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
         await _send(target, t(lang, "referral_reward_already_received"))
         return
 
+    if (
+        isinstance(exc, BackendError)
+        and exc.status == 409
+        and exc.message
+        == "You can save up to 5 recipients. Delete one before adding another."
+    ):
+        await _send(target, t(lang, "recipient_limit_reached"))
+        return
+
     unreachable = isinstance(exc, BackendError) and exc.status == 0
     if not unreachable:
         status = getattr(exc, "status", "?")
@@ -134,13 +146,17 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
 
 
 async def _ensure_customer(
-    backend: Backend, user: User, referral_code: str | None = None
+    backend: Backend,
+    user: User,
+    referral_code: str | None = None,
+    phone: str | None = None,
 ) -> None:
     await backend.upsert_customer(
         user.id,
         user.full_name or str(user.id),
         user.username,
         referral_code=referral_code,
+        phone=phone,
     )
 
 
@@ -205,6 +221,133 @@ async def _welcome(message: Message, lang: str) -> None:
         await message.answer(caption, reply_markup=keyboard)
 
 
+
+
+async def _prompt_customer_phone(
+    message: Message,
+    lang: str,
+    state: FSMContext,
+    *,
+    return_to_profile: bool = False,
+) -> None:
+    await state.update_data(
+        customer_phone_return="profile" if return_to_profile else "welcome"
+    )
+    await state.set_state(Flow.customer_phone)
+    await message.answer(
+        t(
+            lang,
+            "profile_phone_prompt" if return_to_profile else "customer_phone_prompt",
+        ),
+        reply_markup=kb.customer_phone_kb(lang),
+    )
+
+
+async def _continue_customer_onboarding(
+    message: Message,
+    lang: str,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+    user: User,
+) -> None:
+    try:
+        profile = await backend.profile(user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    if profile.get("phone") or await store.seen(f"customer_phone_prompted:{user.id}"):
+        await _welcome(message, lang)
+        return
+
+    await store.mark(f"customer_phone_prompted:{user.id}")
+    await _prompt_customer_phone(message, lang, state)
+
+
+async def _finish_customer_phone(
+    message: Message,
+    state: FSMContext,
+    backend: Backend,
+    phone: str,
+    lang: str,
+) -> None:
+    data = await state.get_data()
+    try:
+        await _ensure_customer(backend, message.from_user, phone=phone)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    await state.clear()
+    await message.answer(
+        t(lang, "customer_phone_saved"),
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    if data.get("customer_phone_return") == "profile":
+        await show_profile(message, lang, backend, message.from_user)
+    else:
+        await _welcome(message, lang)
+
+
+@router.message(Flow.customer_phone, F.contact)
+async def customer_phone_contact(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    contact = message.contact
+    if contact is None or contact.user_id != message.from_user.id:
+        await message.answer(t(lang, "customer_phone_contact_only"))
+        return
+
+    phone = re.sub(r"[\s()-]", "", contact.phone_number or "")
+    if not _valid_ethiopian_phone(phone, "customer_phone"):
+        await message.answer(t(lang, "customer_phone_invalid"))
+        return
+
+    await _finish_customer_phone(message, state, backend, phone, lang)
+
+
+@router.message(Flow.customer_phone, F.text)
+async def customer_phone_text(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    value = (message.text or "").strip()
+
+    if value == t(lang, "btn_skip_phone"):
+        data = await state.get_data()
+        await state.clear()
+        await message.answer(
+            t(lang, "customer_phone_skipped"),
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        if data.get("customer_phone_return") == "profile":
+            await show_profile(message, lang, backend, message.from_user)
+        else:
+            await _welcome(message, lang)
+        return
+
+    phone = re.sub(r"[\s()-]", "", value)
+    if not _valid_ethiopian_phone(phone, "customer_phone"):
+        await message.answer(t(lang, "customer_phone_invalid"))
+        return
+
+    await _finish_customer_phone(message, state, backend, phone, lang)
+
+
+@router.message(Flow.customer_phone)
+async def customer_phone_other(message: Message, store: Store) -> None:
+    lang = await _lang(store, message.from_user.id)
+    await message.answer(t(lang, "customer_phone_prompt"))
+
+
 # ------------------------------------------------------------------ start, language, menu
 @router.message(CommandStart())
 async def cmd_start(
@@ -263,12 +406,13 @@ async def cmd_start(
         await _error(message, lang, exc)
         return
 
-    await _welcome(message, lang)
+    await _continue_customer_onboarding(message, lang, state, store, backend, message.from_user)
 
 
 @router.callback_query(F.data.startswith("lang:"))
 async def choose_language(
     call: CallbackQuery,
+    state: FSMContext,
     store: Store,
     backend: Backend,
     settings: Settings,
@@ -313,12 +457,13 @@ async def choose_language(
         return
     await _send(call, t(lang, "lang_set"))
     if isinstance(call.message, Message):
-        await _welcome(call.message, lang)
+        await _continue_customer_onboarding(call.message, lang, state, store, backend, call.from_user)
 
 
 @router.callback_query(F.data == "membership:verify")
 async def verify_membership(
     call: CallbackQuery,
+    state: FSMContext,
     store: Store,
     backend: Backend,
     settings: Settings,
@@ -364,7 +509,7 @@ async def verify_membership(
 
     await _send(call, t(lang, "lang_set"))
     if isinstance(call.message, Message):
-        await _welcome(call.message, lang)
+        await _continue_customer_onboarding(call.message, lang, state, store, backend, call.from_user)
 
 
 @router.message(Command("menu"))
@@ -633,6 +778,22 @@ async def menu_callback(call: CallbackQuery, state: FSMContext, store: Store, ba
         await show_help(call, lang, settings)
     else:
         await call.answer()
+
+
+
+@router.callback_query(F.data == "profile:phone")
+async def profile_phone_update(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    await state.clear()
+    lang = await _lang(store, call.from_user.id)
+    if isinstance(call.message, Message):
+        await _prompt_customer_phone(
+            call.message, lang, state, return_to_profile=True
+        )
+    await call.answer()
 
 
 @router.callback_query(F.data == "cartview")
@@ -1551,6 +1712,7 @@ async def show_profile(target: Message | CallbackQuery, lang: str, backend: Back
         name=esc(profile["full_name"]), username=username, tid=profile["telegram_id"],
         since=_date(profile.get("member_since")), delivered=profile["orders_completed"],
         total=profile["orders_total"], language=t(lang, "language_name"),
+        phone=esc(profile.get("phone") or t(lang, "profile_none")),
     )
     await _send(target, text, kb.profile_kb(lang))
 
@@ -2448,14 +2610,25 @@ async def purchase_start(
         await _error(call, lang, exc)
         return
 
+    profile_phone = profile.get("phone")
+    profile_phone_kind = (
+        "phone_number"
+        if profile_phone
+        and _valid_ethiopian_phone(str(profile_phone), "customer_phone")
+        else None
+    )
     profile_data = {
-        "phone_number": profile.get("phone"),
+        **({profile_phone_kind: str(profile_phone)} if profile_phone_kind else {}),
         "telegram_username": call.from_user.username,
     }
-    answers = _autofill_product_answers(fields, {}, profile_data)
+    answers = _autofill_product_answers(
+        fields, {}, profile_data, source="profile"
+    )
     await state.update_data(
         answers=answers,
-        autofilled_keys=_autofilled_product_keys(fields, profile_data),
+        autofilled_keys=_autofilled_product_keys(
+            fields, profile_data, source="profile"
+        ),
     )
     await _start_product_fields(call, state, lang)
 
@@ -2627,7 +2800,8 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
 # ------------------------------------------------------------------ ordering
 def _valid_ethiopian_phone(value: str, kind: str) -> bool:
     patterns = {
-        "phone_number": r"(?:\+2519|2519|09)\d{8}",
+        "phone_number": r"(?:(?:\+2519|2519|09)|(?:\+2517|2517|07))\d{8}",
+        "customer_phone": r"(?:(?:\+2519|2519|09)|(?:\+2517|2517|07))\d{8}",
         "safaricom_phone_number": r"(?:\+2517|2517|07)\d{8}",
     }
     pattern = patterns.get(kind)
@@ -2639,6 +2813,8 @@ def _input_kind(key: str) -> str | None:
     aliases = {
         "phone_number": {
             "phone", "phonenumber", "mobile", "mobilenumber",
+        },
+        "recipient_phone": {
             "recipientphone", "recipientphonenumber",
         },
         "telegram_username": {
@@ -2655,36 +2831,56 @@ def _input_kind(key: str) -> str | None:
     )
 
 
-def _autofilled_product_keys(fields: list[dict], source_data: dict | None) -> list[str]:
+def _autofilled_product_keys(
+    fields: list[dict],
+    source_data: dict | None,
+    *,
+    source: str = "recipient",
+) -> list[str]:
     available_kinds = {
-        kind
+        "phone_number" if kind == "recipient_phone" else kind
         for key, value in (source_data or {}).items()
         if value not in (None, "")
         if (kind := _input_kind(str(key))) is not None
     }
-    return [
-        str(field["key"])
-        for field in fields
-        if _input_kind(str(field.get("key", ""))) in available_kinds
-    ]
+    result = []
+    for field in fields:
+        key = str(field.get("key", ""))
+        kind = _input_kind(key)
+        if source == "profile" and kind in {"recipient_phone", "safaricom_phone_number"}:
+            continue
+        if kind == "recipient_phone":
+            kind = "phone_number"
+        if kind in available_kinds:
+            result.append(key)
+    return result
 
 
 def _autofill_product_answers(
     fields: list[dict],
     answers: dict,
     source_data: dict | None,
+    *,
+    source: str = "recipient",
 ) -> dict:
     values = {}
     for key, value in (source_data or {}).items():
         kind = _input_kind(str(key))
+        if kind == "recipient_phone":
+            kind = "phone_number"
         if kind and value not in (None, ""):
             values[kind] = str(value)
 
     result = dict(answers)
     for field in fields:
-        kind = _input_kind(str(field.get("key", "")))
-        if kind and kind in values and field["key"] not in result:
-            result[field["key"]] = values[kind]
+        key = str(field.get("key", ""))
+        kind = _input_kind(key)
+        if source == "profile" and kind in {"recipient_phone", "safaricom_phone_number"}:
+            continue
+        if kind == "recipient_phone":
+            kind = "phone_number"
+        if kind and kind in values and key not in result:
+            result[key] = values[kind]
     return result
 
 
@@ -2972,7 +3168,7 @@ async def open_order(call: CallbackQuery, store: Store, backend: Backend) -> Non
     text = _tidy(t(
         lang, "order_detail",
         order=esc(order["order_number"]), items=esc(order_items_text(order)),
-        total=money(order["total_amount"]), status=status_label(lang, order["status"]),
+        total=money(order["total_amount"]), status=order_status_label(lang, order["status"]),
         progress=progress_line(lang, order["status"]),
     ))
     await _send(call, text, kb.order_actions_kb(lang, order, pending_view=pending_view))

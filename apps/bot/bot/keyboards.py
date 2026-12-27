@@ -246,6 +246,14 @@ def available_products_kb(lang: str) -> InlineKeyboardMarkup:
 
 
 
+def catalogue_broadcast_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn("Browse Shop", "menu:shop", icon="store")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
+
 def categories_kb(lang: str, categories: list[dict]) -> InlineKeyboardMarkup:
     buttons = [
         _btn(
@@ -420,7 +428,7 @@ def wallet_kb(lang: str) -> InlineKeyboardMarkup:
             _btn(t(lang, "wallet_btn_deposit_history"), "wallet:deposits", icon="receipt"),
             _btn(t(lang, "wallet_btn_transactions"), "wallet:transactions", icon="receipt"),
         ],
-        [_btn(t(lang, "wallet_btn_refresh"), "wallet:refresh")],
+        [_btn(t(lang, "wallet_btn_refresh"), "wallet:refresh", icon="processing")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
     ])
 
@@ -574,11 +582,24 @@ def policies_kb(lang: str) -> InlineKeyboardMarkup:
 
 
 
+
+def customer_phone_kb(lang: str) -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text=t(lang, "btn_share_phone"), request_contact=True)],
+            [KeyboardButton(text=t(lang, "btn_skip_phone"))],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
 def profile_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
-        [_btn(t(lang, "btn_my_rewards"), "menu:rewards", icon="featured", style="success")],
+        [_btn(t(lang, "btn_update_phone"), "profile:phone", icon="phone")],
         [_btn(t(lang, "btn_my_recipients"), "menu:recipients", icon="profile")],
         [_btn(t(lang, "btn_change_language"), "menu:language", icon="language")],
+        [_btn(t(lang, "btn_my_rewards"), "menu:rewards", icon="featured", style="success")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
     ])
 

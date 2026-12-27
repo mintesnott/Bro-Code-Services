@@ -8,9 +8,11 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 
 from bot.api import Backend
+from bot import keyboards as kb
 from bot.catalog_image import render_catalog_images
 from bot.handlers import _available_product_groups
 from bot.store import Store
+from bot.visual import custom_emoji
 
 log = logging.getLogger("bot.catalogue_notify")
 
@@ -22,6 +24,13 @@ async def run_once(bot: Bot, backend: Backend, store: Store) -> None:
     if not groups:
         log.info("No available products; catalogue broadcast skipped")
         return
+
+    product_count = sum(len(products) for _, products in groups)
+    caption = (
+        f"<b>{custom_emoji('available_products')} Available Products "
+        f"(<u>{product_count}</u>)</b>\n\n"
+        "Prices may change. Browse the shop for the latest prices and availability."
+    )
 
     recipients = await backend.notification_recipients()
     rendered: dict[str, list[bytes]] = {}
@@ -40,6 +49,8 @@ async def run_once(bot: Bot, backend: Backend, store: Store) -> None:
                         image_bytes,
                         filename=f"available-products-{index}.png",
                     ),
+                    caption=caption,
+                    reply_markup=kb.catalogue_broadcast_kb(lang),
                 )
             except TelegramAPIError as exc:
                 log.warning(
@@ -57,10 +68,11 @@ async def catalogue_notify_loop(
     interval: int = INTERVAL_SECONDS,
 ) -> None:
     while True:
-        await asyncio.sleep(interval)
         try:
             await run_once(bot, backend, store)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Available-products catalogue broadcast failed")
+
+        await asyncio.sleep(interval)

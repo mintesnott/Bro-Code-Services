@@ -448,6 +448,28 @@ def test_catalogue_image_height_is_bounded_for_very_long_product_names():
     assert image.height <= 6000
 
 
+def test_catalogue_image_pages_receive_total_product_count(monkeypatch):
+    import bot.catalog_image as catalog_image
+
+    calls = []
+
+    def fake_render(page, lang, total_count=None):
+        calls.append((sum(len(items) for _, items in page), total_count))
+        return b"png"
+
+    monkeypatch.setattr(catalog_image, "render_catalog_image", fake_render)
+
+    products = [
+        {"id": index, "name": f"Product {index}"}
+        for index in range(1, 18)
+    ]
+
+    pages = catalog_image.render_catalog_images([("Telecom", products)], "en")
+
+    assert len(pages) == 2
+    assert calls == [(15, 17), (2, 17)]
+
+
 def test_catalogue_pagination_limits_products_and_repeats_category():
     from bot.catalog_image import _paginate_catalog_groups
 

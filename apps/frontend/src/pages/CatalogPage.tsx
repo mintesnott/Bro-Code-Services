@@ -39,6 +39,10 @@ interface Product {
 
 type Tab = 'products' | 'categories'
 
+type PendingDelete =
+  | { kind: 'category'; item: Category }
+  | { kind: 'product'; item: Product }
+
 const inputTypes = ['text', 'number', 'email', 'phone']
 
 const inputClass =
@@ -100,6 +104,9 @@ export default function CatalogPage() {
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [reloadKey, setReloadKey] = useState(0)
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   const [categoryModal, setCategoryModal] = useState(false)
   const [editingCategory, setEditingCategory] = useState<Category | null>(null)
@@ -415,47 +422,37 @@ export default function CatalogPage() {
     }
   }
 
-  async function deleteCategory(category: Category) {
-    if (!token) return
-
-    const confirmed = window.confirm(
-      `Delete category "${category.name}"? This cannot be undone.`,
-    )
-    if (!confirmed) return
-
-    setError('')
-
-    try {
-      await apiRequest<void>(
-        `/admin/categories/${category.id}`,
-        { method: 'DELETE' },
-        token,
-      )
-      setReloadKey((value) => value + 1)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete category.')
-    }
+  function deleteCategory(category: Category) {
+    setDeleteError('')
+    setPendingDelete({ kind: 'category', item: category })
   }
 
-  async function deleteProduct(product: Product) {
-    if (!token) return
+  function deleteProduct(product: Product) {
+    setDeleteError('')
+    setPendingDelete({ kind: 'product', item: product })
+  }
 
-    const confirmed = window.confirm(
-      `Delete product "${product.name}"? This cannot be undone.`,
-    )
-    if (!confirmed) return
+  async function confirmDelete() {
+    if (!token || !pendingDelete || deleting) return
 
-    setError('')
+    const { kind, item } = pendingDelete
+    const endpoint = kind === 'category'
+      ? `/admin/categories/${item.id}`
+      : `/admin/products/${item.id}`
+
+    setDeleting(true)
+    setDeleteError('')
 
     try {
-      await apiRequest<void>(
-        `/admin/products/${product.id}`,
-        { method: 'DELETE' },
-        token,
-      )
+      await apiRequest<void>(endpoint, { method: 'DELETE' }, token)
+      setPendingDelete(null)
       setReloadKey((value) => value + 1)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to delete product.')
+      setDeleteError(
+        err instanceof Error ? err.message : `Unable to delete ${kind}.`,
+      )
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -1043,6 +1040,51 @@ export default function CatalogPage() {
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {pendingDelete && (
+        <Modal
+          title={`Delete ${pendingDelete.kind}`}
+          onClose={() => {
+            if (!deleting) {
+              setPendingDelete(null)
+              setDeleteError('')
+            }
+          }}
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-slate-700">
+              Are you sure you want to delete "{pendingDelete.item.name}"?
+              This action cannot be undone.
+            </p>
+            {deleteError && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                {deleteError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setPendingDelete(null)
+                  setDeleteError('')
+                }}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void confirmDelete()}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {deleting ? 'Deleting...' : 'Confirm delete'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
     </div>

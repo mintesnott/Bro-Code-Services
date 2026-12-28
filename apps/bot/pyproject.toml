@@ -5,6 +5,7 @@ description = "Telegram storefront for Bro Code 5G"
 requires-python = ">=3.12"
 dependencies = [
     "aiogram>=3.13,<4",
+    "bro-code-shared",
     "httpx>=0.27",
     "pillow>=13.0.0",
     "pydantic-settings>=2.4",
@@ -16,3 +17,6 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+bro-code-shared = { path = "../shared", editable = true }

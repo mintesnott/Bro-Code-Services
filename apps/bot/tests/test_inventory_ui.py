@@ -611,6 +611,76 @@ def test_recipient_autofill_only_fills_available_matching_fields():
     assert _autofilled_product_keys(fields, recipient_data) == ["phone_number"]
 
 
+def test_ethio_telecom_field_autofills_only_matching_saved_number():
+    from bot.handlers import _autofill_product_answers, _autofilled_product_keys
+
+    fields = [{"key": "recipient", "type": "ethio_telecom_phone_number"}]
+
+    valid_data = {"phone_number": "+251911111111"}
+    answers = _autofill_product_answers(fields, {}, valid_data)
+    assert answers == {"recipient": "+251911111111"}
+    assert _autofilled_product_keys(fields, valid_data) == ["recipient"]
+
+    safaricom_data = {"phone_number": "+251711111111"}
+    answers = _autofill_product_answers(fields, {}, safaricom_data)
+    assert answers == {}
+    assert _autofilled_product_keys(fields, safaricom_data) == []
+
+
+def test_safaricom_field_autofills_only_matching_saved_number():
+    from bot.handlers import _autofill_product_answers, _autofilled_product_keys
+
+    fields = [{"key": "recipient", "type": "safaricom_phone_number"}]
+
+    valid_data = {"phone_number": "+251711111111"}
+    assert _autofill_product_answers(fields, {}, valid_data) == {
+        "recipient": "+251711111111"
+    }
+    assert _autofilled_product_keys(fields, valid_data) == ["recipient"]
+
+    ethio_data = {"phone_number": "+251911111111"}
+    assert _autofill_product_answers(fields, {}, ethio_data) == {}
+    assert _autofilled_product_keys(fields, ethio_data) == []
+
+
+def test_ethio_and_safaricom_fields_autofill_from_matching_generic_number():
+    from bot.handlers import _autofill_product_answers, _autofilled_product_keys
+
+    fields = [
+        {"key": "ethio", "type": "ethio_telecom_phone_number"},
+        {"key": "safaricom", "type": "safaricom_phone_number"},
+    ]
+
+    ethio_data = {"phone_number": "+251911111111"}
+    assert _autofill_product_answers(fields, {}, ethio_data) == {
+        "ethio": "+251911111111"
+    }
+    assert _autofilled_product_keys(fields, ethio_data) == ["ethio"]
+
+    safaricom_data = {"phone_number": "+251711111111"}
+    assert _autofill_product_answers(fields, {}, safaricom_data) == {
+        "safaricom": "+251711111111"
+    }
+    assert _autofilled_product_keys(fields, safaricom_data) == ["safaricom"]
+
+
+def test_profile_phone_does_not_autofill_carrier_specific_recipient_fields():
+    from bot.handlers import _autofill_product_answers, _autofilled_product_keys
+
+    fields = [
+        {"key": "ethio", "type": "ethio_telecom_phone_number"},
+        {"key": "safaricom", "type": "safaricom_phone_number"},
+    ]
+    profile_data = {"phone_number": "+251911111111"}
+
+    assert _autofill_product_answers(
+        fields, {}, profile_data, source="profile"
+    ) == {}
+    assert _autofilled_product_keys(
+        fields, profile_data, source="profile"
+    ) == []
+
+
 def test_gift_enter_recipient_starts_manual_phone_entry(monkeypatch):
     from bot import handlers
 

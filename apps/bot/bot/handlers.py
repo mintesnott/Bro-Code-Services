@@ -8,6 +8,12 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import quote
 
+from bro_code_shared.phone_validation import (
+    ethiopian_phone_network,
+    phone_input_kind,
+    valid_ethiopian_phone,
+)
+
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
@@ -63,10 +69,8 @@ class Flow(StatesGroup):
     recipient_label = State()
     recipient_phone = State()
     recipient_telegram = State()
-    recipient_safaricom = State()
     gift_phone = State()
     gift_telegram = State()
-    gift_safaricom = State()
     customer_phone = State()  # collecting the customer's own profile phone
     reward_code = State()  # waiting for an optional cart reward code
     buy_now_reward_code = State()  # waiting for a Buy Now reward code
@@ -2006,6 +2010,8 @@ async def recipient_got_phone(
         return
 
     await state.update_data(phone_number=value)
+    network = ethiopian_phone_network(value)
+    await message.answer(t(lang, "recipient_network_detected", network=network))
     await state.set_state(Flow.recipient_telegram)
     await message.answer(t(lang, "recipient_telegram_prompt"), reply_markup=kb.purchase_back_kb(lang))
 
@@ -2015,6 +2021,7 @@ async def recipient_got_telegram(
     message: Message,
     state: FSMContext,
     store: Store,
+    backend: Backend,
 ) -> None:
     lang = await _lang(store, message.from_user.id)
     value = (message.text or "").strip()
@@ -2024,34 +2031,10 @@ async def recipient_got_telegram(
         await message.answer(t(lang, "recipient_telegram_invalid"))
         return
 
-    await state.update_data(telegram_username=username)
-    await state.set_state(Flow.recipient_safaricom)
-    await message.answer(t(lang, "recipient_safaricom_prompt"), reply_markup=kb.purchase_back_kb(lang))
-
-
-@router.message(Flow.recipient_safaricom, F.text)
-async def recipient_got_safaricom(
-    message: Message,
-    state: FSMContext,
-    store: Store,
-    backend: Backend,
-) -> None:
-    lang = await _lang(store, message.from_user.id)
-    value = (message.text or "").strip()
-    if value != "-" and not _valid_ethiopian_phone(
-        value, "safaricom_phone_number"
-    ):
-        await message.answer(t(lang, "recipient_phone_invalid"))
-        return
-
     data = await state.get_data()
     details = {"phone_number": data["phone_number"]}
-
-    if data.get("telegram_username"):
-        details["telegram_username"] = data["telegram_username"]
-
-    if value != "-":
-        details["safaricom_phone_number"] = value
+    if username:
+        details["telegram_username"] = username
 
     try:
         if data.get("recipient_mode") == "edit":
@@ -2079,7 +2062,6 @@ async def recipient_got_safaricom(
 @router.message(Flow.recipient_label)
 @router.message(Flow.recipient_phone)
 @router.message(Flow.recipient_telegram)
-@router.message(Flow.recipient_safaricom)
 async def recipient_form_non_text(message: Message, store: Store) -> None:
     lang = await _lang(store, message.from_user.id)
     await message.answer(t(lang, "recipient_invalid"))
@@ -2430,9 +2412,9 @@ async def _start_product_fields(
     answers = dict(data.get("answers", {}))
     for field in fields:
         key = str(field.get("key", ""))
-        kind = _input_kind(key)
+        kind = _input_kind(key, str(field.get("type", "")))
         if (
-            kind in {"phone_number", "safaricom_phone_number"}
+            kind in {"phone_number", "ethio_telecom_phone_number", "safaricom_phone_number"}
             and key in answers
             and not _valid_ethiopian_phone(str(answers[key]), kind)
         ):
@@ -2484,10 +2466,6 @@ async def purchase_back(
         Flow.gift_telegram.state: (
             Flow.gift_phone,
             "recipient_phone_prompt",
-        ),
-        Flow.gift_safaricom.state: (
-            Flow.gift_telegram,
-            "recipient_telegram_prompt",
         ),
     }
     if data.get("purchase_stage") == "recipient_selection":
@@ -2700,6 +2678,8 @@ async def gift_got_phone(
         return
 
     await state.update_data(gift_phone_number=value)
+    network = ethiopian_phone_network(value)
+    await message.answer(t(lang, "recipient_network_detected", network=network))
     await state.set_state(Flow.gift_telegram)
     await message.answer(
         t(lang, "recipient_telegram_prompt"),
@@ -2721,38 +2701,11 @@ async def gift_got_telegram(
         await message.answer(t(lang, "recipient_telegram_invalid"))
         return
 
-    await state.update_data(gift_telegram_username=username)
-    await state.set_state(Flow.gift_safaricom)
-    await message.answer(
-        t(lang, "recipient_safaricom_prompt"),
-        reply_markup=kb.purchase_back_kb(lang),
-    )
-
-
-@router.message(Flow.gift_safaricom, F.text)
-async def gift_got_safaricom(
-    message: Message,
-    state: FSMContext,
-    store: Store,
-) -> None:
-    lang = await _lang(store, message.from_user.id)
-    value = (message.text or "").strip()
-    if value != "-" and not _valid_ethiopian_phone(
-        value, "safaricom_phone_number"
-    ):
-        await message.answer(t(lang, "recipient_phone_invalid"))
-        return
-
     data = await state.get_data()
     recipient_data = {"phone_number": data["gift_phone_number"]}
+    if username:
+        recipient_data["telegram_username"] = username
 
-    if data.get("gift_telegram_username"):
-        recipient_data["telegram_username"] = data["gift_telegram_username"]
-
-    if value != "-":
-        recipient_data["safaricom_phone_number"] = value
-
-    data = await state.get_data()
     fields = data.get("fields", [])
     answers = dict(data.get("answers", {}))
     for key in data.get("autofilled_keys", []):
@@ -2778,13 +2731,15 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
     value = (message.text or "").strip()
 
     answers = dict(data["answers"])
-    input_kind = _input_kind(str(field.get("key", "")))
+    input_kind = _input_kind(
+        str(field.get("key", "")), str(field.get("type", ""))
+    )
     if value == "-" and not field.get("required", True):
         pass  # skipped optional field
     elif not value or len(value) > 100:
         await message.answer(t(lang, "field_invalid"))
         return
-    elif input_kind in {"phone_number", "safaricom_phone_number"} and not (
+    elif input_kind in {"phone_number", "ethio_telecom_phone_number", "safaricom_phone_number"} and not (
         _valid_ethiopian_phone(value, input_kind)
     ):
         await message.answer(t(lang, "recipient_phone_invalid"))
@@ -2799,16 +2754,14 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
 
 # ------------------------------------------------------------------ ordering
 def _valid_ethiopian_phone(value: str, kind: str) -> bool:
-    patterns = {
-        "phone_number": r"(?:(?:\+2519|2519|09)|(?:\+2517|2517|07))\d{8}",
-        "customer_phone": r"(?:(?:\+2519|2519|09)|(?:\+2517|2517|07))\d{8}",
-        "safaricom_phone_number": r"(?:\+2517|2517|07)\d{8}",
-    }
-    pattern = patterns.get(kind)
-    return bool(pattern and re.fullmatch(pattern, value))
+    return valid_ethiopian_phone(value, kind)
 
 
-def _input_kind(key: str) -> str | None:
+def _input_kind(key: str, field_type: str | None = None) -> str | None:
+    phone_kind = phone_input_kind(key, field_type)
+    if phone_kind:
+        return phone_kind
+
     normalized = re.sub(r"[^a-z0-9]", "", key.lower())
     aliases = {
         "phone_number": {
@@ -2846,12 +2799,18 @@ def _autofilled_product_keys(
     result = []
     for field in fields:
         key = str(field.get("key", ""))
-        kind = _input_kind(key)
-        if source == "profile" and kind in {"recipient_phone", "safaricom_phone_number"}:
+        kind = _input_kind(key, str(field.get("type", "")))
+        if source == "profile" and kind in {"recipient_phone", "ethio_telecom_phone_number", "safaricom_phone_number"}:
             continue
         if kind == "recipient_phone":
             kind = "phone_number"
-        if kind in available_kinds:
+        has_valid_carrier_phone = any(
+            _input_kind(str(source_key)) == "phone_number"
+            and _valid_ethiopian_phone(str(source_value), kind)
+            for source_key, source_value in (source_data or {}).items()
+            if source_value not in (None, "")
+        ) if kind in {"ethio_telecom_phone_number", "safaricom_phone_number"} else False
+        if kind in available_kinds or has_valid_carrier_phone:
             result.append(key)
     return result
 
@@ -2874,13 +2833,27 @@ def _autofill_product_answers(
     result = dict(answers)
     for field in fields:
         key = str(field.get("key", ""))
-        kind = _input_kind(key)
-        if source == "profile" and kind in {"recipient_phone", "safaricom_phone_number"}:
+        kind = _input_kind(key, str(field.get("type", "")))
+        if source == "profile" and kind in {"recipient_phone", "ethio_telecom_phone_number", "safaricom_phone_number"}:
             continue
         if kind == "recipient_phone":
             kind = "phone_number"
-        if kind and kind in values and key not in result:
-            result[key] = values[kind]
+        source_kind = kind
+        if (
+            kind in {"ethio_telecom_phone_number", "safaricom_phone_number"}
+            and kind not in values
+        ):
+            source_kind = "phone_number"
+        if (
+            kind
+            and source_kind in values
+            and key not in result
+            and (
+                kind not in {"ethio_telecom_phone_number", "safaricom_phone_number"}
+                or _valid_ethiopian_phone(values[source_kind], kind)
+            )
+        ):
+            result[key] = values[source_kind]
     return result
 
 

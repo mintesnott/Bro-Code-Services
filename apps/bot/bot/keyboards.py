@@ -631,8 +631,8 @@ def recipients_kb(lang: str, recipients: list[dict]) -> InlineKeyboardMarkup:
 
 def recipient_detail_kb(lang: str, recipient_id: str) -> InlineKeyboardMarkup:
     return _markup([
-        [_btn(t(lang, "recipient_edit"), f"recipient:edit:{recipient_id}", style="primary")],
-        [_btn(t(lang, "recipient_delete"), f"recipient:delete:{recipient_id}", style="danger")],
+        [_btn(t(lang, "recipient_edit"), f"recipient:edit:{recipient_id}", icon="edit", style="primary")],
+        [_btn(t(lang, "recipient_delete"), f"recipient:delete:{recipient_id}", icon="delete", style="danger")],
         [_btn(t(lang, "recipient_back"), "menu:recipients", icon="back")],
     ])
 

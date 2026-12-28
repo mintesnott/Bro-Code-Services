@@ -458,11 +458,11 @@ async def test_delivery_completed_is_announced_only_after_all_items_are_delivere
             "items": [
                 {
                     "product_id": str(catalog.p5.id),
-                    "customer_input": {"phone_number": "0911"},
+                    "customer_input": {"phone_number": "0911234567"},
                 },
                 {
                     "product_id": str(catalog.p10.id),
-                    "customer_input": {"phone_number": "0922"},
+                    "customer_input": {"phone_number": "0922234567"},
                 },
             ],
         },

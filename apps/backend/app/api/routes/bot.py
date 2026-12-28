@@ -99,6 +99,7 @@ from app.schemas.wallet import (
     WalletTransactionOut,
 )
 from app.services.admin_assignments import assign_paid_order, configured_admin_ids
+from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
 from app.services.catalog import category_chain_active
 from app.services.cbe_receipts import (
     CBEReceipt,
@@ -1207,12 +1208,19 @@ def _validated_product_input(product: Product, supplied: dict[str, str]) -> dict
     for field in product.input_fields or []:
         key = field["key"]
         value = (supplied.get(key) or "").strip()
+        label = field.get("label", key)
         if field.get("required", True) and not value:
             raise HTTPException(
                 422,
-                f"'{field.get('label', key)}' is required for {product.name}",
+                f"'{label}' is required for {product.name}",
             )
         if value:
+            kind = phone_input_kind(key, field.get("type"))
+            if kind and not valid_ethiopian_phone(value, kind):
+                raise HTTPException(
+                    422,
+                    f"'{label}' must be a valid Ethiopian phone number",
+                )
             allowed[key] = value
     return allowed
 

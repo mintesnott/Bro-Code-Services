@@ -1,7 +1,9 @@
 from tests.helpers import API, register_customer
 
 
-async def _add_item(client, bot_h, product_id, phone, quantity=1, telegram_id=1001):
+async def _add_item(
+    client, bot_h, product_id, phone, quantity=1, telegram_id=1001, customer_input=None
+):
     return await client.post(
         f"{API}/bot/cart/items",
         params={"telegram_id": telegram_id},
@@ -9,7 +11,7 @@ async def _add_item(client, bot_h, product_id, phone, quantity=1, telegram_id=10
         json={
             "product_id": str(product_id),
             "quantity": quantity,
-            "customer_input": {"phone_number": phone},
+            "customer_input": customer_input or {"phone_number": phone},
         },
     )
 
@@ -32,6 +34,66 @@ async def test_cart_supports_multiple_products_and_recipients(client, bot_h, cat
     assert {item["customer_input"]["phone_number"] for item in cart["items"]} == {
         "0911000001", "0911000002", "0911000003"
     }
+
+
+async def test_cart_rejects_invalid_ethiopian_phone_number(client, bot_h, catalog, db):
+    await register_customer(client, bot_h)
+
+    response = await _add_item(client, bot_h, catalog.p5.id, "0911")
+
+    assert response.status_code == 422
+    assert "valid Ethiopian phone number" in response.text
+
+    catalog.p5.input_fields = [
+        {"key": "recipient", "label": "Recipient", "type": "phone", "required": True}
+    ]
+    await db.commit()
+    response = await _add_item(
+        client, bot_h, catalog.p5.id, "0911", customer_input={"recipient": "0911"}
+    )
+
+    assert response.status_code == 422
+    assert "valid Ethiopian phone number" in response.text
+
+
+async def test_cart_enforces_safaricom_phone_type(client, bot_h, catalog, db):
+    await register_customer(client, bot_h)
+    catalog.p5.input_fields = [
+        {
+            "key": "phone_number",
+            "label": "Safaricom number",
+            "type": "safaricom_phone_number",
+            "required": True,
+        }
+    ]
+    await db.commit()
+
+    rejected = await _add_item(client, bot_h, catalog.p5.id, "0911234567")
+    assert rejected.status_code == 422
+    assert "valid Ethiopian phone number" in rejected.text
+
+    accepted = await _add_item(client, bot_h, catalog.p5.id, "0712345678")
+    assert accepted.status_code == 201, accepted.text
+
+
+async def test_cart_enforces_ethio_telecom_phone_type(client, bot_h, catalog, db):
+    await register_customer(client, bot_h)
+    catalog.p5.input_fields = [
+        {
+            "key": "phone_number",
+            "label": "Ethio Telecom number",
+            "type": "ethio_telecom_phone_number",
+            "required": True,
+        }
+    ]
+    await db.commit()
+
+    rejected = await _add_item(client, bot_h, catalog.p5.id, "0712345678")
+    assert rejected.status_code == 422
+    assert "valid Ethiopian phone number" in rejected.text
+
+    accepted = await _add_item(client, bot_h, catalog.p5.id, "0911234567")
+    assert accepted.status_code == 201, accepted.text
 
 
 async def test_cart_merges_same_product_and_recipient(client, bot_h, catalog):

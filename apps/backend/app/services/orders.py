@@ -22,6 +22,7 @@ from app.models.rewards import (
     RewardType,
 )
 from app.schemas.order import OrderCreate
+from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
 from app.services.catalog import category_chain_active
 from app.services.public_activity import enqueue_public_activity
 from fastapi import HTTPException
@@ -347,11 +348,19 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
         # Keep only the fields the admin declared, and enforce the required ones.
         customer_input: dict[str, str] = {}
         for field in product.input_fields or []:
-            value = (line.customer_input.get(field["key"]) or "").strip()
+            key = field["key"]
+            value = (line.customer_input.get(key) or "").strip()
+            label = field.get("label", key)
             if field.get("required", True) and not value:
-                raise HTTPException(422, f"'{field.get('label', field['key'])}' is required for {product.name}")
+                raise HTTPException(422, f"'{label}' is required for {product.name}")
             if value:
-                customer_input[field["key"]] = value
+                kind = phone_input_kind(key, field.get("type"))
+                if kind and not valid_ethiopian_phone(value, kind):
+                    raise HTTPException(
+                        422,
+                        f"'{label}' must be a valid Ethiopian phone number",
+                    )
+                customer_input[key] = value
 
         if line.is_gift:
             recipient = line.recipient_data or {}

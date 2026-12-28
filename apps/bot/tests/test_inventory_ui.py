@@ -664,21 +664,29 @@ def test_ethio_and_safaricom_fields_autofill_from_matching_generic_number():
     assert _autofilled_product_keys(fields, safaricom_data) == ["safaricom"]
 
 
-def test_profile_phone_does_not_autofill_carrier_specific_recipient_fields():
+def test_profile_phone_autofills_only_matching_carrier_field():
     from bot.handlers import _autofill_product_answers, _autofilled_product_keys
 
     fields = [
         {"key": "ethio", "type": "ethio_telecom_phone_number"},
         {"key": "safaricom", "type": "safaricom_phone_number"},
     ]
-    profile_data = {"phone_number": "+251911111111"}
 
+    ethio_profile = {"phone_number": "+251911111111"}
     assert _autofill_product_answers(
-        fields, {}, profile_data, source="profile"
-    ) == {}
+        fields, {}, ethio_profile, source="profile"
+    ) == {"ethio": "+251911111111"}
     assert _autofilled_product_keys(
-        fields, profile_data, source="profile"
-    ) == []
+        fields, ethio_profile, source="profile"
+    ) == ["ethio"]
+
+    safaricom_profile = {"phone_number": "+251711111111"}
+    assert _autofill_product_answers(
+        fields, {}, safaricom_profile, source="profile"
+    ) == {"safaricom": "+251711111111"}
+    assert _autofilled_product_keys(
+        fields, safaricom_profile, source="profile"
+    ) == ["safaricom"]
 
 
 def test_gift_enter_recipient_starts_manual_phone_entry(monkeypatch):

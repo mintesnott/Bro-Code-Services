@@ -2800,8 +2800,6 @@ def _autofilled_product_keys(
     for field in fields:
         key = str(field.get("key", ""))
         kind = _input_kind(key, str(field.get("type", "")))
-        if source == "profile" and kind in {"recipient_phone", "ethio_telecom_phone_number", "safaricom_phone_number"}:
-            continue
         if kind == "recipient_phone":
             kind = "phone_number"
         has_valid_carrier_phone = any(
@@ -2834,8 +2832,6 @@ def _autofill_product_answers(
     for field in fields:
         key = str(field.get("key", ""))
         kind = _input_kind(key, str(field.get("type", "")))
-        if source == "profile" and kind in {"recipient_phone", "ethio_telecom_phone_number", "safaricom_phone_number"}:
-            continue
         if kind == "recipient_phone":
             kind = "phone_number"
         source_kind = kind

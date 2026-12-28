@@ -36,6 +36,7 @@ const order = {
       product_name: 'Test Product',
       unit_price: '100.00',
       quantity: 1,
+      fulfillment_status: 'pending',
       customer_input: null,
       is_gift: false,
       recipient_snapshot: null,
@@ -94,6 +95,14 @@ function mockOrdersApi(status = 'pending_payment') {
       return orderDetail as never
     }
 
+    if (path === `/admin/orders/${order.order_number}/items/item-1/fulfillment`) {
+      const nextStatus = JSON.parse(options?.body as string).status
+      return {
+        ...orderDetail.items[0],
+        fulfillment_status: nextStatus,
+      } as never
+    }
+
     if (path === `/admin/orders/${order.order_number}/status`) {
       return { ...orderDetail, status: JSON.parse(options?.body as string).status } as never
     }
@@ -122,6 +131,38 @@ describe('OrdersPage', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.clearAllMocks()
+  })
+
+  it('updates item fulfillment without changing the order status', async () => {
+    setAdmin()
+    mockOrdersApi('processing')
+
+    renderOrdersPage()
+    await openOrderDetails()
+
+    expect(screen.getByText('Item fulfillment: Pending')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start processing' }))
+
+    await waitFor(() => {
+      expect(apiRequest).toHaveBeenCalledWith(
+        `/admin/orders/${order.order_number}/items/item-1/fulfillment`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ status: 'processing' }),
+        }),
+        'test-token',
+      )
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark delivered' }))
+
+    expect(await screen.findByText('Item fulfillment: Delivered')).toBeTruthy()
+    expect(apiRequest).not.toHaveBeenCalledWith(
+      `/admin/orders/${order.order_number}/status`,
+      expect.anything(),
+      'test-token',
+    )
   })
 
   it('shows order pricing and applied discount details', async () => {

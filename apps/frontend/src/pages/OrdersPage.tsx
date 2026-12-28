@@ -12,6 +12,8 @@ type OrderStatus =
   | 'expired'
   | 'refunded'
 
+type FulfillmentStatus = 'pending' | 'processing' | 'delivered' | 'failed'
+
 interface Customer {
   id: string
   telegram_id: number | null
@@ -27,6 +29,7 @@ interface OrderItem {
   product_name: string
   unit_price: string
   quantity: number
+  fulfillment_status: FulfillmentStatus
   customer_input: Record<string, unknown> | null
   is_gift: boolean
   recipient_snapshot: Record<string, unknown> | null
@@ -202,6 +205,7 @@ export default function OrdersPage() {
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [updatingStatus, setUpdatingStatus] = useState(false)
+  const [updatingItemId, setUpdatingItemId] = useState<string | null>(null)
   const [refundDialogOpen, setRefundDialogOpen] = useState(false)
 
   useEffect(() => {
@@ -278,6 +282,42 @@ export default function OrdersPage() {
     const last = Math.min(orders.offset + orders.items.length, orders.total)
     return `Showing ${first}–${last} of ${orders.total} orders`
   }, [orders])
+
+  async function updateItemFulfillment(
+    itemId: string,
+    nextStatus: FulfillmentStatus,
+  ) {
+    if (!token || !selected || updatingItemId || !canManageOrders) return
+
+    setUpdatingItemId(itemId)
+    setDetailError('')
+
+    try {
+      const updatedItem = await apiRequest<OrderItem>(
+        `/admin/orders/${encodeURIComponent(selected.order_number)}/items/${encodeURIComponent(itemId)}/fulfillment`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ status: nextStatus }),
+        },
+        token,
+      )
+
+      setSelected((current) => current
+        ? {
+            ...current,
+            items: current.items.map((item) =>
+              item.id === updatedItem.id ? { ...item, ...updatedItem } : item,
+            ),
+          }
+        : current)
+    } catch (err) {
+      setDetailError(
+        err instanceof Error ? err.message : 'Unable to update item fulfillment.',
+      )
+    } finally {
+      setUpdatingItemId(null)
+    }
+  }
 
   async function openDetails(orderNumber: string) {
     if (!token) return
@@ -623,6 +663,49 @@ export default function OrdersPage() {
                               <pre className="mt-1 max-w-full overflow-x-auto rounded-lg bg-slate-50 p-2 text-[11px] text-slate-600">{JSON.stringify(item.customer_input, null, 2)}</pre>
                             </div>
                           )}
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                              Item fulfillment: {label(item.fulfillment_status)}
+                            </span>
+                            {canManageOrders && (
+                              <>
+                                {(item.fulfillment_status === 'pending' || item.fulfillment_status === 'failed') && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingItemId !== null}
+                                    onClick={() => void updateItemFulfillment(item.id, 'processing')}
+                                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-wait disabled:opacity-50"
+                                  >
+                                    {updatingItemId === item.id
+                                      ? 'Updating...'
+                                      : item.fulfillment_status === 'failed'
+                                        ? 'Retry processing'
+                                        : 'Start processing'}
+                                  </button>
+                                )}
+                                {item.fulfillment_status === 'processing' && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingItemId !== null}
+                                    onClick={() => void updateItemFulfillment(item.id, 'delivered')}
+                                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-wait disabled:opacity-50"
+                                  >
+                                    Mark delivered
+                                  </button>
+                                )}
+                                {(item.fulfillment_status === 'pending' || item.fulfillment_status === 'processing') && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingItemId !== null}
+                                    onClick={() => void updateItemFulfillment(item.id, 'failed')}
+                                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:cursor-wait disabled:opacity-50"
+                                  >
+                                    Mark failed
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </div>
                         <p className="whitespace-nowrap text-sm font-semibold text-slate-700">
                           {money(String(Number(item.unit_price) * item.quantity), selected.currency)}

@@ -299,7 +299,17 @@ def category_kb(
             t(lang, "stock_available", quantity=available)
             if available > 0 else t(lang, "stock_unavailable")
         )
-        label = f"{product['name']} \u00b7 {money(product['price'])} ETB \u00b7 {stock_label}"
+        if product.get("pricing_mode") == "mobile_card":
+            stock_label = (
+                t(lang, "mobile_card_stock_available", amount=available)
+                if available > 0 else t(lang, "stock_unavailable")
+            )
+            label = (
+                f"{product['name']} \u00b7 "
+                f"{t(lang, 'mobile_card_from_price')} \u00b7 {stock_label}"
+            )
+        else:
+            label = f"{product['name']} \u00b7 {money(product['price'])} ETB \u00b7 {stock_label}"
         rows.append([
             _btn(
                 label,
@@ -331,10 +341,11 @@ def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
             _btn(t(lang, "btn_buy_myself"), f"purchase:me:{product['id']}",
                  icon="buy_myself", style="primary")
         ])
-        rows.append([
-            _btn(t(lang, "btn_gift_product"), f"purchase:gift:{product['id']}",
-                 icon="gift_product", style="success")
-        ])
+        if product.get("pricing_mode") != "mobile_card":
+            rows.append([
+                _btn(t(lang, "btn_gift_product"), f"purchase:gift:{product['id']}",
+                     icon="gift_product", style="success")
+            ])
     rows.extend([
         [_btn(t(lang, "btn_back"), f"cat:{product['category_id']}", icon="back")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
@@ -503,11 +514,20 @@ def cart_kb(
         item_id = str(item["id"])
         quantity = int(item["quantity"])
         controls = []
-        if quantity > 1:
-            controls.append(_btn("\u2212", f"cartdec:{item_id}", style="primary"))
-        available = item.get("available_quantity")
-        if quantity < 20 and (available is None or quantity < int(available)):
-            controls.append(_btn("+", f"cartinc:{item_id}", style="primary"))
+        if item.get("pricing_mode") == "mobile_card":
+            controls.append(
+                _btn(
+                    t(lang, "mobile_card_edit_amount"),
+                    f"carteditamount:{item_id}",
+                    style="primary",
+                )
+            )
+        else:
+            if quantity > 1:
+                controls.append(_btn("\u2212", f"cartdec:{item_id}", style="primary"))
+            available = item.get("available_quantity")
+            if quantity < 20 and (available is None or quantity < int(available)):
+                controls.append(_btn("+", f"cartinc:{item_id}", style="primary"))
         controls.append(
             _btn(t(lang, "btn_remove"), f"cartdel:{item_id}", icon="warning", style="danger")
         )
@@ -515,12 +535,12 @@ def cart_kb(
     if items:
         if reward_applied:
             rows.append([
-                _btn(t(lang, "btn_change_reward"), "cartreward", style="primary"),
-                _btn(t(lang, "btn_remove_reward"), "cartreward:remove", style="danger"),
+                _btn(t(lang, "btn_change_reward"), "cartreward", icon="processing", style="primary"),
+                _btn(t(lang, "btn_remove_reward"), "cartreward:remove", icon="close_x", style="danger"),
             ])
         else:
             rows.append([
-                _btn(t(lang, "btn_apply_reward"), "cartreward", style="primary")
+                _btn(t(lang, "btn_apply_reward"), "cartreward", icon="ticket", style="primary")
             ])
         rows.append([
             _btn(t(lang, "btn_checkout"), "cartcheckout", icon="success", style="success")

@@ -11,16 +11,36 @@ from app.services.product_notifications import (
 
 
 async def _order_quantities(db: AsyncSession, order: Order) -> dict:
-    """Read and aggregate persisted order quantities without lazy-loading relationships."""
+    """Aggregate stock units: item quantity normally, face value for Mobile Cards."""
     result = await db.execute(
-        select(OrderItem.product_id, func.sum(OrderItem.quantity))
+        select(
+            OrderItem.product_id,
+            Product.pricing_mode,
+            OrderItem.quantity,
+            OrderItem.face_value,
+        )
+        .join(Product, Product.id == OrderItem.product_id)
         .where(
             OrderItem.order_id == order.id,
             OrderItem.product_id.is_not(None),
         )
-        .group_by(OrderItem.product_id)
     )
-    return {product_id: int(quantity) for product_id, quantity in result.all()}
+
+    quantities: dict = {}
+    for product_id, pricing_mode, item_quantity, face_value in result.all():
+        if pricing_mode == "mobile_card":
+            if face_value is None or face_value < 50:
+                raise HTTPException(
+                    409,
+                    "Mobile Card order is missing a valid face value for inventory.",
+                )
+            stock_units = face_value
+        else:
+            stock_units = item_quantity
+
+        quantities[product_id] = quantities.get(product_id, 0) + int(stock_units)
+
+    return quantities
 
 
 async def _lock_products(db: AsyncSession, quantities: dict) -> dict:

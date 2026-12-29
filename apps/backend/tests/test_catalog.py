@@ -79,3 +79,84 @@ async def test_admin_cannot_set_stock_quantity_to_null(client, super_h, catalog)
 
     assert response.status_code == 422
     assert response.json()["detail"] == "stock_quantity cannot be null"
+
+
+async def test_product_pricing_mode_cannot_change_with_cart_items(
+    client, super_h, bot_h, catalog
+):
+    await register_customer(client, bot_h)
+    added = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 1,
+            "customer_input": {"phone_number": "0911000000"},
+        },
+    )
+    assert added.status_code == 201, added.text
+
+    response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"pricing_mode": "mobile_card"},
+    )
+    assert response.status_code == 409
+    assert "cart items or order history" in response.text
+
+
+async def test_product_pricing_mode_cannot_change_with_order_history(
+    client, super_h, bot_h, catalog
+):
+    await register_customer(client, bot_h)
+    await place_order(client, bot_h, catalog.p5.id)
+
+    response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"pricing_mode": "mobile_card"},
+    )
+    assert response.status_code == 409
+    assert "cart items or order history" in response.text
+
+
+async def test_mobile_card_update_rejects_invalid_currency_or_cost(
+    client, super_h, catalog
+):
+    wrong_currency = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"pricing_mode": "mobile_card", "currency": "USD"},
+    )
+    assert wrong_currency.status_code == 422
+    assert wrong_currency.json()["detail"] == "Mobile Cards must use ETB"
+
+    fixed_cost = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"pricing_mode": "mobile_card", "cost_price": "10.00"},
+    )
+    assert fixed_cost.status_code == 422
+    assert fixed_cost.json()["detail"] == (
+        "Mobile Cards do not use a fixed cost price"
+    )
+
+
+async def test_mobile_card_discount_and_stock_can_be_updated(
+    client, super_h, catalog, db
+):
+
+    catalog.p5.pricing_mode = "mobile_card"
+    catalog.p5.currency = "ETB"
+    catalog.p5.cost_price = None
+    await db.commit()
+
+    response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"discount_percent": "15.00", "stock_quantity": 1200},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["discount_percent"] == "15.00"
+    assert response.json()["stock_quantity"] == 1200

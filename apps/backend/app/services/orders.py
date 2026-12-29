@@ -381,16 +381,56 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
                 )
             normalized_recipient = None
 
+        if product.pricing_mode == "mobile_card":
+            if product.currency != "ETB":
+                raise HTTPException(422, "Mobile Cards must use ETB")
+            if line.face_value is None:
+                raise HTTPException(422, "Enter a Mobile Card face value of at least 50 ETB")
+            if line.quantity != 1:
+                raise HTTPException(422, "Mobile Cards must have a quantity of one")
+            if line.is_gift:
+                raise HTTPException(422, "Mobile Cards cannot be ordered as gifts")
+
+            face_value = Decimal(line.face_value)
+            discount_percent = Decimal(product.discount_percent)
+            selling_price = (
+                face_value * (Decimal("1") - discount_percent / Decimal("100"))
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            buying_cost = (
+                selling_price * Decimal("0.80")
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+            if selling_price <= 0:
+                raise HTTPException(422, "The Mobile Card selling price must be positive")
+
+            unit_price = selling_price
+            quantity = 1
+            discount_snapshot = discount_percent
+            buying_cost_snapshot = buying_cost
+            item_face_value = line.face_value
+        else:
+            if line.face_value is not None:
+                raise HTTPException(422, "Face value is only supported for Mobile Cards")
+
+            unit_price = product.price
+            quantity = line.quantity
+            discount_snapshot = None
+            buying_cost_snapshot = None
+            item_face_value = None
+
         items.append(OrderItem(
             product_id=product.id,
             product_name=product.name,   # snapshots: later catalog edits can't change this order
-            unit_price=product.price,
-            quantity=line.quantity,
+            unit_price=unit_price,
+            quantity=quantity,
+            face_value=item_face_value,
+            discount_percent_snapshot=discount_snapshot,
+            buying_cost_snapshot=buying_cost_snapshot,
             customer_input=customer_input or None,
             is_gift=line.is_gift,
             recipient_snapshot=normalized_recipient,
         ))
-        total += product.price * line.quantity
+        total += unit_price * quantity
 
     subtotal = total
     discount = Decimal("0.00")

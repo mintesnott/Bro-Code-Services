@@ -12,7 +12,7 @@ from app.models import (
     VerificationMethod,
 )
 from app.models.rewards import CampaignType, RewardClaimStatus, RewardType
-from app.schemas.order import CustomerOut, OrderOut, ReceivingAccountPublic
+from app.schemas.order import CustomerOut, OrderItemOut, OrderOut, ReceivingAccountPublic
 
 
 # ----- receiving accounts -----
@@ -216,7 +216,18 @@ class LatestPaymentOut(BaseModel):
     created_at: datetime
 
 
+class OrderItemAdminOut(OrderItemOut):
+    buying_cost_snapshot: Decimal | None = None
+
+    @property
+    def gross_profit(self) -> Decimal | None:
+        if self.buying_cost_snapshot is None:
+            return None
+        return self.unit_price * self.quantity - self.buying_cost_snapshot
+
+
 class OrderAdminListOut(OrderOut):
+    items: list[OrderItemAdminOut]
     customer: CustomerOut
     latest_payment: LatestPaymentOut | None = None
     assigned_admin: AdminIdentityOut | None = None
@@ -244,6 +255,7 @@ class AppliedRewardOut(BaseModel):
 
 
 class OrderAdminDetail(OrderOut):
+    items: list[OrderItemAdminOut]
     customer: CustomerOut
     payments: list[PaymentAdminOut]
     latest_payment: LatestPaymentOut | None = None

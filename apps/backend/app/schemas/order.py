@@ -30,6 +30,7 @@ class CustomerOut(BaseModel):
 class OrderItemIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
+    face_value: int | None = Field(default=None, ge=50)
     customer_input: dict[str, str] = Field(default_factory=dict)
     is_gift: bool = False
     recipient_data: dict[str, str] | None = None
@@ -65,6 +66,8 @@ class OrderItemOut(BaseModel):
     product_name: str
     unit_price: Decimal
     quantity: int
+    face_value: int | None = None
+    discount_percent_snapshot: Decimal | None = None
     customer_input: dict | None
     is_gift: bool
     recipient_snapshot: dict | None
@@ -133,6 +136,7 @@ class RewardPreviewOut(BaseModel):
 class CartItemAddIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
+    face_value: int | None = Field(default=None, ge=50)
     customer_input: dict[str, str] = Field(default_factory=dict)
     is_gift: bool = False
     recipient_data: dict[str, str] | None = None
@@ -155,6 +159,7 @@ class CartItemAddIn(BaseModel):
 
 class CartItemUpdateIn(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=20)
+    face_value: int | None = Field(default=None, ge=50)
     customer_input: dict[str, str] | None = None
     is_gift: bool | None = None
     recipient_data: dict[str, str] | None = None
@@ -164,6 +169,7 @@ class CartItemUpdateIn(BaseModel):
     def _requires_an_update(self):
         if all(value is None for value in (
             self.quantity,
+            self.face_value,
             self.customer_input,
             self.is_gift,
             self.recipient_data,
@@ -181,7 +187,10 @@ class CartItemOut(BaseModel):
     id: uuid.UUID
     product_id: uuid.UUID
     product_name: str
+    pricing_mode: str = "fixed"
     unit_price: Decimal
+    face_value: int | None = None
+    discount_percent: Decimal | None = None
     currency: str
     quantity: int
     customer_input: dict[str, str]

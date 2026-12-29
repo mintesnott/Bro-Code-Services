@@ -27,6 +27,8 @@ interface Product {
   description: string | null
   price: string
   cost_price: string | null
+  pricing_mode: 'fixed' | 'mobile_card'
+  discount_percent: string
   currency: string
   stock_quantity: number
   reserved_quantity: number
@@ -130,6 +132,8 @@ export default function CatalogPage() {
     description: '',
     price: '',
     cost_price: '',
+    pricing_mode: 'fixed' as 'fixed' | 'mobile_card',
+    discount_percent: '20',
     currency: 'ETB',
     stock_quantity: '0',
     details: '{}',
@@ -243,6 +247,8 @@ export default function CatalogPage() {
       description: '',
       price: '',
       cost_price: '',
+      pricing_mode: 'fixed',
+      discount_percent: '20',
       currency: 'ETB',
       stock_quantity: '0',
       details: '{}',
@@ -262,6 +268,8 @@ export default function CatalogPage() {
       description: product.description ?? '',
       price: product.price,
       cost_price: product.cost_price ?? '',
+      pricing_mode: product.pricing_mode ?? 'fixed',
+      discount_percent: String(product.discount_percent ?? '20'),
       currency: product.currency,
       stock_quantity: String(product.stock_quantity),
       details: JSON.stringify(product.details ?? {}, null, 2),
@@ -342,6 +350,23 @@ export default function CatalogPage() {
       return
     }
 
+    if (productForm.pricing_mode === 'fixed') {
+      if (!productForm.price || Number(productForm.price) <= 0) {
+        setProductModalError('Enter a valid selling price for this fixed-price product.')
+        return
+      }
+      if (!productForm.cost_price.trim() || Number(productForm.cost_price) < 0) {
+        setProductModalError('Enter the acquisition cost for this fixed-price product.')
+        return
+      }
+    } else {
+      const discount = Number(productForm.discount_percent)
+      if (!Number.isFinite(discount) || discount < 0 || discount >= 100) {
+        setProductModalError('Mobile Card discount must be at least 0% and less than 100%.')
+        return
+      }
+    }
+
     setSaving(true)
     setProductModalError('')
 
@@ -349,9 +374,11 @@ export default function CatalogPage() {
       category_id: productForm.category_id,
       name: productForm.name.trim(),
       description: productForm.description.trim() || null,
-      price: productForm.price,
-      cost_price: productForm.cost_price.trim() || null,
-      currency: productForm.currency.toUpperCase(),
+      price: productForm.pricing_mode === 'mobile_card' ? '1.00' : productForm.price,
+      cost_price: productForm.pricing_mode === 'mobile_card' ? null : productForm.cost_price.trim(),
+      pricing_mode: productForm.pricing_mode,
+      discount_percent: productForm.discount_percent,
+      currency: productForm.pricing_mode === 'mobile_card' ? 'ETB' : productForm.currency.toUpperCase(),
       stock_quantity: Number(productForm.stock_quantity),
       details,
       input_fields: inputFields,
@@ -602,13 +629,15 @@ export default function CatalogPage() {
                         {categoryName(product.category_id)}
                       </td>
                       <td className="px-5 py-4 font-semibold text-slate-700">
-                        {Number(product.price).toLocaleString('en')} {product.currency}
+                        {product.pricing_mode === 'mobile_card'
+                          ? <span>Face-value pricing <span className="block text-xs font-normal text-slate-500">{product.discount_percent}% customer discount</span></span>
+                          : `${Number(product.price).toLocaleString('en')} ${product.currency}`}
                       </td>
                       <td className="px-5 py-4 text-xs text-slate-600">
-                        <p>Physical: <strong>{product.stock_quantity}</strong></p>
-                        <p>Reserved: <strong>{product.reserved_quantity}</strong></p>
+                        <p>{product.pricing_mode === 'mobile_card' ? 'Face value' : 'Physical'}: <strong>{product.stock_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong></p>
+                        <p>Reserved: <strong>{product.reserved_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong></p>
                         <p className={product.available_quantity > 0 ? 'text-green-700' : 'text-red-600'}>
-                          Available: <strong>{product.available_quantity}</strong>
+                          Available: <strong>{product.available_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong>
                         </p>
                       </td>
                       <td className="px-5 py-4 text-slate-600">
@@ -854,6 +883,28 @@ export default function CatalogPage() {
               />
             </div>
 
+            <div>
+              <label className={labelClass}>Pricing mode *</label>
+              <select
+                required
+                value={productForm.pricing_mode}
+                onChange={(event) => {
+                  const nextMode = event.target.value as 'fixed' | 'mobile_card'
+                  setProductForm({
+                    ...productForm,
+                    pricing_mode: nextMode,
+                    price: nextMode === 'fixed' && productForm.pricing_mode === 'mobile_card' ? '' : productForm.price,
+                    currency: nextMode === 'mobile_card' ? 'ETB' : productForm.currency,
+                  })
+                }}
+                className={inputClass}
+              >
+                <option value="fixed">Fixed price</option>
+                <option value="mobile_card">Mobile Card (customer enters face value)</option>
+              </select>
+            </div>
+
+            {productForm.pricing_mode === 'fixed' ? (
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className={labelClass}>Price *</label>
@@ -879,7 +930,28 @@ export default function CatalogPage() {
                 />
               </div>
             </div>
+            ) : (
+              <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+                <div>
+                  <label className={labelClass}>Customer discount (%) *</label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    max="99.99"
+                    step="0.01"
+                    value={productForm.discount_percent}
+                    onChange={(event) => setProductForm({ ...productForm, discount_percent: event.target.value })}
+                    className={inputClass}
+                  />
+                </div>
+                <p className="text-xs text-slate-500">
+                  Customers pay the entered face value minus this discount. Buying cost is calculated automatically at 20% below the selling price. Currency is ETB.
+                </p>
+              </div>
+            )}
 
+            {productForm.pricing_mode === 'fixed' && (
             <div>
               <label className={labelClass}>Acquisition cost (ETB) *</label>
               <input
@@ -895,10 +967,11 @@ export default function CatalogPage() {
                 Your cost to acquire or provide this product, not its selling price.
               </p>
             </div>
+            )}
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>Physical stock quantity *</label>
+                <label className={labelClass}>{productForm.pricing_mode === 'mobile_card' ? 'Face-value stock (ETB) *' : 'Physical stock quantity *'}</label>
                 <input
                   required
                   type="number"

@@ -1,19 +1,45 @@
+from sqlalchemy import select
+from decimal import Decimal
+from app.models.order import OrderItem
+
 from tests.helpers import API, register_customer
 
 
 async def _add_item(
-    client, bot_h, product_id, phone, quantity=1, telegram_id=1001, customer_input=None
+    client,
+    bot_h,
+    product_id,
+    phone,
+    quantity=1,
+    telegram_id=1001,
+    customer_input=None,
+    face_value=None,
 ):
+    payload = {
+        "product_id": str(product_id),
+        "quantity": quantity,
+        "customer_input": customer_input or {"phone_number": phone},
+    }
+    if face_value is not None:
+        payload["face_value"] = face_value
+
     return await client.post(
         f"{API}/bot/cart/items",
         params={"telegram_id": telegram_id},
         headers=bot_h,
-        json={
-            "product_id": str(product_id),
-            "quantity": quantity,
-            "customer_input": customer_input or {"phone_number": phone},
-        },
+        json=payload,
     )
+
+
+async def _configure_mobile_card(db, catalog, stock=500, discount="20.00"):
+    from decimal import Decimal
+
+    catalog.p5.pricing_mode = "mobile_card"
+    catalog.p5.discount_percent = Decimal(discount)
+    catalog.p5.currency = "ETB"
+    catalog.p5.stock_quantity = stock
+    catalog.p5.reserved_quantity = 0
+    await db.commit()
 
 
 async def test_cart_supports_multiple_products_and_recipients(client, bot_h, catalog):
@@ -638,3 +664,127 @@ async def test_cart_cannot_increase_quantity_beyond_exact_stock(
     assert updated.status_code == 409
     assert "available" in updated.json()["detail"].lower()
 
+
+
+async def test_mobile_card_cart_prices_face_value_and_ignores_duplicate_add(
+    client, bot_h, catalog, db
+):
+    await register_customer(client, bot_h)
+    await _configure_mobile_card(db, catalog)
+
+    first = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=200
+    )
+    assert first.status_code == 201, first.text
+
+    item = first.json()["items"][0]
+    assert item["face_value"] == 200
+    assert item["quantity"] == 1
+    assert item["unit_price"] == "160.00"
+    assert item["discount_percent"] == "20.00"
+    assert first.json()["subtotal_amount"] == "160.00"
+
+    duplicate = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=200
+    )
+    assert duplicate.status_code == 201, duplicate.text
+    assert len(duplicate.json()["items"]) == 1
+    assert duplicate.json()["items"][0]["quantity"] == 1
+    assert duplicate.json()["subtotal_amount"] == "160.00"
+
+
+async def test_mobile_card_cart_tracks_different_face_values_against_stock(
+    client, bot_h, catalog, db
+):
+    await register_customer(client, bot_h)
+    await _configure_mobile_card(db, catalog, stock=500)
+
+    first = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=200
+    )
+    assert first.status_code == 201, first.text
+
+    second = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=300
+    )
+    assert second.status_code == 201, second.text
+    assert len(second.json()["items"]) == 2
+    assert second.json()["subtotal_amount"] == "400.00"
+
+    excess = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=51
+    )
+    assert excess.status_code == 409
+    assert "face value" in excess.text.lower()
+
+
+async def test_mobile_card_cart_can_update_face_value(
+    client, bot_h, catalog, db
+):
+    await register_customer(client, bot_h)
+    await _configure_mobile_card(db, catalog, stock=500)
+
+    added = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=200
+    )
+    assert added.status_code == 201, added.text
+    item_id = added.json()["items"][0]["id"]
+
+    updated = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"face_value": 350},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["items"][0]["face_value"] == 350
+    assert updated.json()["items"][0]["unit_price"] == "280.00"
+    assert updated.json()["subtotal_amount"] == "280.00"
+
+    invalid = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"quantity": 2},
+    )
+    assert invalid.status_code == 422
+
+
+async def test_mobile_card_cart_checkout_preserves_pricing_snapshots(
+    client, bot_h, catalog, db
+):
+    await register_customer(client, bot_h)
+    await _configure_mobile_card(db, catalog)
+
+    added = await _add_item(
+        client, bot_h, catalog.p5.id, "0911000001", face_value=200
+    )
+    assert added.status_code == 201, added.text
+
+    checkout = await client.post(
+        f"{API}/bot/cart/checkout",
+        headers=bot_h,
+        json={"telegram_id": 1001},
+    )
+    assert checkout.status_code == 201, checkout.text
+
+    order = checkout.json()
+    assert order["total_amount"] == "160.00"
+    assert len(order["items"]) == 1
+
+    item = order["items"][0]
+    assert item["face_value"] == 200
+    assert item["quantity"] == 1
+    assert item["unit_price"] == "160.00"
+    assert item["discount_percent_snapshot"] == "20.00"
+    assert "buying_cost_snapshot" not in item
+
+    saved_item = await db.scalar(
+        select(OrderItem).where(
+            OrderItem.face_value == 200,
+            OrderItem.product_id == catalog.p5.id,
+        )
+    )
+    assert saved_item is not None
+    assert saved_item.discount_percent_snapshot == Decimal("20.00")
+    assert saved_item.buying_cost_snapshot == Decimal("128.00")

@@ -766,3 +766,128 @@ async def test_direct_order_preserves_gift_recipient_snapshot(client, bot_h, cat
         "full_name": "Gift Recipient",
     }
     assert item["customer_input"] == {"phone_number": "0911000001"}
+
+
+async def _place_mobile_card_order(client, bot_h, db, catalog, face_value=200):
+    catalog.p5.pricing_mode = "mobile_card"
+    catalog.p5.discount_percent = Decimal("20.00")
+    catalog.p5.currency = "ETB"
+    catalog.p5.stock_quantity = 500
+    catalog.p5.reserved_quantity = 0
+    await db.commit()
+
+    await register_customer(client, bot_h)
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(catalog.p5.id),
+                "quantity": 1,
+                "face_value": face_value,
+                "customer_input": {"phone_number": "0911000000"},
+            }],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def test_mobile_card_face_value_is_reserved_and_released(
+    client, bot_h, db, catalog
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import release_order_inventory
+
+    created = await _place_mobile_card_order(client, bot_h, db, catalog, 200)
+
+    assert Decimal(created["total_amount"]) == Decimal("160.00")
+    assert created["items"][0]["face_value"] == 200
+    assert created["items"][0]["quantity"] == 1
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 500
+    assert catalog.p5.reserved_quantity == 200
+    assert catalog.p5.available_quantity == 300
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+    await release_order_inventory(db, order)
+    await db.flush()
+
+    await db.refresh(catalog.p5)
+    assert order.inventory_status == InventoryStatus.RELEASED
+    assert catalog.p5.stock_quantity == 500
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 500
+
+
+async def test_mobile_card_commit_deducts_face_value_from_stock(
+    client, bot_h, db, catalog
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import commit_order_inventory
+
+    created = await _place_mobile_card_order(client, bot_h, db, catalog, 200)
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+
+    await commit_order_inventory(db, order)
+    await db.flush()
+
+    await db.refresh(catalog.p5)
+    assert order.inventory_status == InventoryStatus.COMMITTED
+    assert catalog.p5.stock_quantity == 300
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 300
+
+
+async def test_mobile_card_late_commit_reacquires_face_value(
+    client, bot_h, db, catalog
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import (
+        commit_late_order_inventory,
+        release_order_inventory,
+    )
+
+    created = await _place_mobile_card_order(client, bot_h, db, catalog, 200)
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+
+    await release_order_inventory(db, order)
+    await db.flush()
+    await db.refresh(catalog.p5)
+    assert catalog.p5.reserved_quantity == 0
+
+    await commit_late_order_inventory(db, order)
+    await db.flush()
+
+    await db.refresh(catalog.p5)
+    assert order.inventory_status == InventoryStatus.COMMITTED
+    assert catalog.p5.stock_quantity == 300
+    assert catalog.p5.reserved_quantity == 0
+    assert catalog.p5.available_quantity == 300
+
+
+async def test_admin_cannot_reduce_mobile_card_stock_below_reserved_face_value(
+    client, bot_h, super_h, db, catalog
+):
+    await _place_mobile_card_order(client, bot_h, db, catalog, face_value=200)
+
+    response = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"stock_quantity": 199},
+    )
+    assert response.status_code == 409
+    assert "200" in response.text
+
+    await db.refresh(catalog.p5)
+    assert catalog.p5.stock_quantity == 500
+    assert catalog.p5.reserved_quantity == 200
+    assert catalog.p5.available_quantity == 300

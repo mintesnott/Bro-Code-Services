@@ -486,3 +486,73 @@ def test_cart_translations_use_real_line_breaks(lang, key):
 def test_welcome_brand_uses_the_new_custom_emoji_id():
     assert emoji_id("brand") == "6271459718896554468"
     assert "bro_code_tag" not in EMOJI
+
+def test_mobile_card_category_shows_starting_price_and_face_value_stock():
+    markup = category_kb(
+        "en",
+        {
+            "name": "Others",
+            "children": [],
+            "products": [
+                {
+                    "id": 90,
+                    "name": "Mobile Cards",
+                    "price": "0.00",
+                    "pricing_mode": "mobile_card",
+                    "available_quantity": 2500,
+                }
+            ],
+        },
+    )
+    button = _buttons(markup)[0]
+
+    assert "From 50 ETB" in button.text
+    assert "2500 ETB face value available" in button.text
+    assert "0.00" not in button.text
+
+
+def test_mobile_card_product_keyboard_does_not_offer_gifting():
+    markup = product_kb(
+        "en",
+        {
+            "id": 90,
+            "category_id": 8,
+            "available_quantity": 2500,
+            "pricing_mode": "mobile_card",
+        },
+    )
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "purchase:me:90" in callbacks
+    assert "purchase:gift:90" not in callbacks
+
+
+def test_mobile_card_cart_keyboard_offers_amount_edit_not_quantity_controls():
+    markup = cart_kb(
+        "en",
+        [
+            {
+                "id": 91,
+                "quantity": 1,
+                "available_quantity": 2300,
+                "pricing_mode": "mobile_card",
+            }
+        ],
+    )
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "carteditamount:91" in callbacks
+    assert "cartinc:91" not in callbacks
+    assert "cartdec:91" not in callbacks
+    assert "cartdel:91" in callbacks
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_mobile_card_translations_are_available(lang):
+    assert t(lang, "mobile_card_from_price")
+    assert t(lang, "mobile_card_stock_available", amount=2500)
+    assert t(lang, "mobile_card_edit_amount")
+    assert t(lang, "mobile_card_amount_prompt")
+    assert t(lang, "mobile_card_amount_invalid")
+    assert t(lang, "mobile_card_face_value")
+    assert t(lang, "mobile_card_selling_price")

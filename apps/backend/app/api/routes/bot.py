@@ -2,7 +2,7 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from types import SimpleNamespace
 
 from app.api.deps import DbSession, require_bot
@@ -1160,6 +1160,33 @@ async def _resolve_gift_recipient(
     return normalized
 
 
+def _cart_line_unit_price(
+    product: Product,
+    face_value: int | None,
+    quantity: int,
+    is_gift: bool = False,
+) -> Decimal:
+    if product.pricing_mode == "mobile_card":
+        if product.currency != "ETB":
+            raise HTTPException(422, "Mobile Cards must use ETB.")
+        if face_value is None or face_value < 50:
+            raise HTTPException(422, "Mobile Card face value must be at least 50 ETB.")
+        if quantity != 1:
+            raise HTTPException(422, "Mobile Cards must have quantity 1.")
+        if is_gift:
+            raise HTTPException(422, "Mobile Cards cannot be ordered as gifts.")
+
+        discount = Decimal(product.discount_percent)
+        return (
+            Decimal(face_value)
+            * (Decimal("1") - discount / Decimal("100"))
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    if face_value is not None:
+        raise HTTPException(422, "Face value is only valid for Mobile Cards.")
+    return product.price
+
+
 def _cart_response(cart: Cart) -> CartOut:
     items = []
     subtotal = 0
@@ -1170,14 +1197,24 @@ def _cart_response(cart: Cart) -> CartOut:
         if product is None:
             continue
         currency = currency or product.currency
-        subtotal += product.price * line.quantity
+        unit_price = _cart_line_unit_price(
+            product, line.face_value, line.quantity, line.is_gift
+        )
+        subtotal += unit_price * line.quantity
         items.append(CartItemOut(
             id=line.id,
             product_id=product.id,
             product_name=product.name,
-            unit_price=product.price,
+            pricing_mode=product.pricing_mode,
+            unit_price=unit_price,
             currency=product.currency,
             quantity=line.quantity,
+            face_value=line.face_value,
+            discount_percent=(
+                product.discount_percent
+                if product.pricing_mode == "mobile_card"
+                else None
+            ),
             customer_input=line.customer_input or {},
             is_gift=line.is_gift,
             recipient_data=line.recipient_data,
@@ -1261,14 +1298,24 @@ async def preview_cart_reward(payload: CartRewardPreviewIn, db: DbSession):
             422, "All items in one cart must use the same currency"
         )
     currency = currencies.pop()
-    subtotal = sum(
-        (line.product.price * line.quantity for line in cart.items),
-        Decimal("0.00"),
-    )
+    preview_items = []
+    subtotal = Decimal("0.00")
+    for line in cart.items:
+        unit_price = _cart_line_unit_price(
+            line.product, line.face_value, line.quantity, line.is_gift
+        )
+        subtotal += unit_price * line.quantity
+        preview_items.append(
+            SimpleNamespace(
+                product_id=line.product_id,
+                quantity=line.quantity,
+                unit_price=unit_price,
+            )
+        )
 
     try:
         _claim, eligible_subtotal, discount = await calculate_reward_discount(
-            db, customer, payload.reward_code, currency, cart.items
+            db, customer, payload.reward_code, currency, preview_items
         )
     except HTTPException as exc:
         return RewardPreviewOut(
@@ -1320,12 +1367,15 @@ async def preview_order_reward(payload: OrderRewardPreviewIn, db: DbSession):
 
         _validated_product_input(product, line.customer_input)
         currencies.add(product.currency)
-        subtotal += product.price * line.quantity
+        unit_price = _cart_line_unit_price(
+            product, line.face_value, line.quantity, line.is_gift
+        )
+        subtotal += unit_price * line.quantity
         preview_items.append(
             SimpleNamespace(
                 product_id=line.product_id,
                 quantity=line.quantity,
-                unit_price=product.price,
+                unit_price=unit_price,
             )
         )
 
@@ -1369,6 +1419,9 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
         raise HTTPException(404, "Product not found or unavailable")
 
     customer_input = _validated_product_input(product, payload.customer_input)
+    _cart_line_unit_price(
+        product, payload.face_value, payload.quantity, payload.is_gift
+    )
     recipient_data = await _resolve_gift_recipient(
         db,
         customer,
@@ -1388,24 +1441,38 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
             and (line.customer_input or {}) == customer_input
             and line.is_gift == payload.is_gift
             and (line.recipient_data or {}) == (recipient_data or {})
+            and line.face_value == payload.face_value
         ),
         None,
     )
-    total_product_quantity = sum(
-        line.quantity for line in cart.items if line.product_id == product.id
-    ) + payload.quantity
+    if product.pricing_mode == "mobile_card":
+        total_product_quantity = sum(
+            (line.face_value or 0)
+            for line in cart.items
+            if line.product_id == product.id
+        ) + (0 if existing else payload.face_value)
+        stock_label = "ETB of Mobile Card face value"
+    else:
+        total_product_quantity = sum(
+            line.quantity for line in cart.items if line.product_id == product.id
+        ) + payload.quantity
+        stock_label = "units"
 
     if product.stock_quantity is not None:
         available = max(product.stock_quantity - (product.reserved_quantity or 0), 0)
         if total_product_quantity > available:
-            raise HTTPException(409, f"Only {available} units are currently available")
+            raise HTTPException(
+                409, f"Only {available} {stock_label} are currently available"
+            )
 
     if existing:
-        existing.quantity += payload.quantity
+        if product.pricing_mode != "mobile_card":
+            existing.quantity += payload.quantity
     else:
         cart.items.append(CartItem(
             product_id=product.id,
             quantity=payload.quantity,
+            face_value=payload.face_value,
             customer_input=customer_input,
             is_gift=payload.is_gift,
             recipient_data=recipient_data,
@@ -1429,19 +1496,46 @@ async def update_cart_item(
     if line is None or line.product is None:
         raise HTTPException(404, "Cart item not found")
 
-    if payload.quantity is not None:
-        if line.product.stock_quantity is not None:
+    if line.product.pricing_mode == "mobile_card":
+        if payload.quantity is not None and payload.quantity != 1:
+            raise HTTPException(422, "Mobile Cards must have quantity 1.")
+        if payload.is_gift is True or line.is_gift:
+            raise HTTPException(422, "Mobile Cards cannot be ordered as gifts.")
+        new_face_value = (
+            payload.face_value if payload.face_value is not None else line.face_value
+        )
+        _cart_line_unit_price(line.product, new_face_value, 1, False)
+        if line.product.stock_quantity is not None and new_face_value != line.face_value:
             available = max(
                 line.product.stock_quantity - (line.product.reserved_quantity or 0), 0
             )
-            other_product_quantity = sum(
-                item.quantity
+            other_face_value = sum(
+                (item.face_value or 0)
                 for item in cart.items
                 if item.product_id == line.product_id and item.id != line.id
             )
-            if other_product_quantity + payload.quantity > available:
-                raise HTTPException(409, f"Only {available} units are currently available")
-        line.quantity = payload.quantity
+            if other_face_value + new_face_value > available:
+                raise HTTPException(
+                    409,
+                    f"Only {available} ETB of Mobile Card face value are currently available",
+                )
+        line.face_value = new_face_value
+    else:
+        if payload.face_value is not None:
+            raise HTTPException(422, "Face value is only valid for Mobile Cards.")
+        if payload.quantity is not None:
+            if line.product.stock_quantity is not None:
+                available = max(
+                    line.product.stock_quantity - (line.product.reserved_quantity or 0), 0
+                )
+                other_product_quantity = sum(
+                    item.quantity
+                    for item in cart.items
+                    if item.product_id == line.product_id and item.id != line.id
+                )
+                if other_product_quantity + payload.quantity > available:
+                    raise HTTPException(409, f"Only {available} units are currently available")
+            line.quantity = payload.quantity
 
     if payload.customer_input is not None:
         line.customer_input = _validated_product_input(
@@ -1652,6 +1746,7 @@ async def checkout_cart(payload: CartCheckoutIn, db: DbSession):
             OrderItemIn(
                 product_id=line.product_id,
                 quantity=line.quantity,
+                face_value=line.face_value,
                 customer_input=line.customer_input or {},
                 is_gift=line.is_gift,
                 recipient_data=line.recipient_data if line.is_gift else None,

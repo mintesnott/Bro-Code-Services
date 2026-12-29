@@ -4,7 +4,7 @@ import logging
 import math
 import re
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import quote
 
@@ -61,6 +61,7 @@ router = Router()
 
 class Flow(StatesGroup):
     field = State()          # collecting the details a product needs (phone number, username...)
+    mobile_card_amount = State()
     proof = State()          # waiting for the customer's SMS / transaction number
     wallet_deposit_amount = State()
     wallet_deposit_reference = State()
@@ -815,6 +816,44 @@ async def cart_view_callback(
         await _error(call, lang, exc)
 
 
+@router.callback_query(F.data.startswith("carteditamount:"))
+async def cart_edit_amount_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+    item_id = call.data.split(":", 1)[1]
+
+    try:
+        await _ensure_customer(backend, call.from_user)
+        cart = await backend.cart(call.from_user.id)
+        item = next(
+            (entry for entry in cart.get("items", []) if str(entry["id"]) == item_id),
+            None,
+        )
+        if item is None or item.get("pricing_mode") != "mobile_card":
+            await _send(call, t(lang, "cart_item_missing"))
+            await show_cart(call, lang, backend, call.from_user.id, state=state)
+            return
+
+        await state.clear()
+        await state.update_data(
+            mobile_card_action="cart_edit",
+            cart_item_id=item_id,
+            product_id=str(item["product_id"]),
+        )
+        await state.set_state(Flow.mobile_card_amount)
+        await _send(
+            call,
+            t(lang, "mobile_card_amount_prompt"),
+            kb.purchase_back_kb(lang),
+        )
+    except BackendError as exc:
+        await _error(call, lang, exc)
+
+
 @router.callback_query(F.data.startswith("cartinc:") | F.data.startswith("cartdec:"))
 async def cart_quantity_callback(
     call: CallbackQuery,
@@ -834,6 +873,10 @@ async def cart_quantity_callback(
         )
         if item is None:
             await _send(call, t(lang, "cart_item_missing"))
+            await show_cart(call, lang, backend, call.from_user.id, state=state)
+            return
+
+        if item.get("pricing_mode") == "mobile_card":
             await show_cart(call, lang, backend, call.from_user.id, state=state)
             return
 
@@ -2106,11 +2149,20 @@ async def show_cart(
         unit_price = Decimal(str(item["unit_price"]))
         currency = esc(item.get("currency") or cart.get("currency") or "")
         line_total = unit_price * quantity
-        details = (
-            f"• <b>{esc(item['product_name'])}</b>\n"
-            f"  {quantity} × {money(unit_price)} {currency} "
-            f"= <b>{money(line_total)} {currency}</b>"
-        )
+        if item.get("pricing_mode") == "mobile_card":
+            details = (
+                f"• <b>{esc(item['product_name'])}</b>\n"
+                f"  {esc(t(lang, 'mobile_card_face_value'))}: "
+                f"<b>{money(item.get('face_value') or 0)} {currency}</b>\n"
+                f"  {esc(t(lang, 'mobile_card_selling_price'))}: "
+                f"<b>{money(line_total)} {currency}</b>"
+            )
+        else:
+            details = (
+                f"• <b>{esc(item['product_name'])}</b>\n"
+                f"  {quantity} × {money(unit_price)} {currency} "
+                f"= <b>{money(line_total)} {currency}</b>"
+            )
 
         if item.get("is_gift"):
             details += f"\n  {custom_emoji('rewards')} <b>{esc(t(lang, 'btn_gift_product'))}</b>"
@@ -2329,7 +2381,12 @@ async def _show_product_card(
         lang, "product_card",
         icon=icon_markup,
         name=format_product_name(product["name"]),
-        description=esc(product.get("description")), price=money(product["price"]),
+        description=esc(product.get("description")),
+        price=(
+            "50+"
+            if product.get("pricing_mode") == "mobile_card"
+            else money(product["price"])
+        ),
         availability=(
             t(lang, "stock_available", quantity=product["available_quantity"])
             if int(product.get("available_quantity", 0)) > 0
@@ -2365,19 +2422,99 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
         if data.get("gift_recipient_label"):
             details += f"\n{custom_emoji('profile')} {esc(data['gift_recipient_label'])}"
         for key, value in data.get("gift_display_data", {}).items():
-            details += f"\n• {esc(key)}: {esc(value)}"
+            if _input_kind(str(key)) not in {
+                "phone_number",
+                "recipient_phone",
+                "ethio_telecom_phone_number",
+                "safaricom_phone_number",
+            }:
+                details += f"\n{chr(0x2022)} {esc(key)}: {esc(value)}"
+
+    answers = data.get("answers", {})
+    fields = data.get("fields") or []
+    phone_kinds = {
+        "phone_number",
+        "recipient_phone",
+        "ethio_telecom_phone_number",
+        "safaricom_phone_number",
+    }
+
+    phone_value = None
+    if data.get("is_gift"):
+        recipient_data = (
+            data.get("recipient_data")
+            or data.get("gift_display_data")
+            or {}
+        )
+        for key, value in recipient_data.items():
+            if (
+                _input_kind(str(key)) in phone_kinds
+                and str(value or "").strip()
+            ):
+                phone_value = str(value).strip()
+                break
+    else:
+        for field in fields:
+            key = str(field.get("key", ""))
+            kind = _input_kind(key, str(field.get("type", "")))
+            value = str(answers.get(key) or "").strip()
+            if kind in phone_kinds and value:
+                phone_value = value
+                break
+
+        if not phone_value:
+            phone_value = str(data.get("profile_phone") or "").strip() or None
+
+    if phone_value:
+        details += (
+            f"\n{custom_emoji('profile')} "
+            f"{esc(t(lang, 'review_phone'))}: "
+            f"<code>{esc(phone_value)}</code>"
+        )
+
+    confirm_price = Decimal(str(data["price"]))
+    value_price = confirm_price
+    if data.get("pricing_mode") == "mobile_card":
+        face_value = Decimal(str(data["face_value"]))
+        discount = Decimal(str(data["discount_percent"]))
+        confirm_price = (
+            face_value * (Decimal("1") - discount / Decimal("100"))
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        value_price = face_value
+        discount_amount = face_value - confirm_price
+        details += (
+            f"\n{custom_emoji('money')} "
+            f"{esc(t(lang, 'review_value'))}: "
+            f"{money(value_price)} ETB"
+            f"\n{custom_emoji('money')} "
+            f"{esc(t(lang, 'review_discount'))}: "
+            f"-{money(discount_amount)} ETB"
+        )
+    else:
+        details += (
+            f"\n{custom_emoji('money')} "
+            f"{esc(t(lang, 'review_value'))}: "
+            f"{money(value_price)} ETB"
+        )
 
     details += "".join(
-        f"\n{custom_emoji('note')} {esc(f.get('label') or f['key'])}: {esc(data['answers'][f['key']])}"
-        for f in data["fields"]
-        if f["key"] in data["answers"]
+        f"\n{custom_emoji('note')} "
+        f"{esc(field.get('label') or field['key'])}: "
+        f"{esc(answers[field['key']])}"
+        for field in fields
+        if field["key"] in answers
+        and _input_kind(
+            str(field.get("key", "")),
+            str(field.get("type", "")),
+        ) not in phone_kinds
+        and str(answers[field["key"]] or "").strip()
     )
 
     text = t(
         lang, "confirm_order",
         icon=custom_emoji(visual_key_for_name(data["product_name"], default="products")),
         name=format_product_name(data["product_name"]),
-        price=money(data["price"]), details=details,
+        price=money(confirm_price), details=details,
     )
 
     preview = data.get("buy_now_reward_preview")
@@ -2446,6 +2583,16 @@ async def purchase_back(
     lang = await _lang(store, call.from_user.id)
     data = await state.get_data()
     current = await state.get_state()
+
+    if current == Flow.mobile_card_amount.state:
+        if data.get("mobile_card_action") == "cart_edit":
+            await state.clear()
+            await show_cart(call, lang, backend, call.from_user.id, state=state)
+        else:
+            await state.update_data(face_value=None)
+            await state.set_state(None)
+            await _show_product_card(call, lang, backend, str(data["product_id"]))
+        return
 
     async def show_recipient_choices() -> None:
         try:
@@ -2562,12 +2709,30 @@ async def purchase_start(
         product_name=product["name"],
         category_id=product.get("category_id"),
         price=str(product["price"]),
+        pricing_mode=product.get("pricing_mode", "fixed"),
+        discount_percent=str(product.get("discount_percent", "20.00")),
         fields=fields,
         answers={},
         index=0,
         is_gift=method == "gift",
         purchase_mode=None,
     )
+
+    if product.get("pricing_mode") == "mobile_card":
+        if method == "gift":
+            await _send(
+                call,
+                t(lang, "mobile_card_gift_unavailable"),
+                kb.product_kb(lang, product),
+            )
+            return
+        await state.set_state(Flow.mobile_card_amount)
+        await _send(
+            call,
+            t(lang, "mobile_card_amount_prompt"),
+            kb.purchase_back_kb(lang),
+        )
+        return
 
     if method == "gift":
         try:
@@ -2603,6 +2768,7 @@ async def purchase_start(
         fields, {}, profile_data, source="profile"
     )
     await state.update_data(
+        profile_phone=(str(profile_phone) if profile_phone_kind else None),
         answers=answers,
         autofilled_keys=_autofilled_product_keys(
             fields, profile_data, source="profile"
@@ -2718,6 +2884,117 @@ async def gift_got_telegram(
         saved_recipient_id=None,
         answers=answers,
         autofilled_keys=_autofilled_product_keys(fields, recipient_data),
+    )
+    await _start_product_fields(message, state, lang)
+
+
+@router.message(Flow.mobile_card_amount, F.text)
+async def mobile_card_amount_message(
+    message: Message,
+    state: FSMContext,
+    store: Store,
+    backend: Backend,
+) -> None:
+    lang = await _lang(store, message.from_user.id)
+    data = await state.get_data()
+    raw = (message.text or "").strip()
+
+    if not raw.isascii() or not raw.isdigit():
+        await _send(
+            message,
+            t(lang, "mobile_card_amount_invalid"),
+            kb.purchase_back_kb(lang),
+        )
+        return
+
+    face_value = int(raw)
+    if face_value < 50 or face_value > 2_147_483_647:
+        await _send(
+            message,
+            t(lang, "mobile_card_amount_invalid"),
+            kb.purchase_back_kb(lang),
+        )
+        return
+
+    if data.get("mobile_card_action") == "cart_edit":
+        try:
+            await backend.update_cart_item(
+                message.from_user.id,
+                str(data["cart_item_id"]),
+                quantity=1,
+                face_value=face_value,
+            )
+            await state.clear()
+            await show_cart(
+                message, lang, backend, message.from_user.id, state=state
+            )
+        except BackendError as exc:
+            if exc.status == 409:
+                await _send(
+                    message,
+                    t(lang, "cart_stock_changed"),
+                    kb.purchase_back_kb(lang),
+                )
+            else:
+                await _error(message, lang, exc)
+        return
+
+    try:
+        product = await backend.product(str(data["product_id"]))
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    if product.get("pricing_mode") != "mobile_card" or product.get("currency") != "ETB":
+        await state.clear()
+        await _send(message, t(lang, "session_expired"), kb.back_menu_kb(lang))
+        return
+
+    if face_value > int(product.get("available_quantity", 0)):
+        await _send(
+            message,
+            t(lang, "stock_unavailable"),
+            kb.purchase_back_kb(lang),
+        )
+        return
+
+    await state.update_data(
+        face_value=face_value,
+        price=str(product["price"]),
+        discount_percent=str(product.get("discount_percent", "20.00")),
+        pricing_mode="mobile_card",
+    )
+
+    try:
+        await _ensure_customer(backend, message.from_user)
+        profile = await backend.profile(message.from_user.id)
+    except BackendError as exc:
+        await _error(message, lang, exc)
+        return
+
+    profile_phone = profile.get("phone")
+    profile_phone_kind = (
+        "phone_number"
+        if profile_phone
+        and _valid_ethiopian_phone(str(profile_phone), "customer_phone")
+        else None
+    )
+    profile_data = {
+        **({profile_phone_kind: str(profile_phone)} if profile_phone_kind else {}),
+        "telegram_username": message.from_user.username,
+    }
+    fields = data.get("fields") or product.get("input_fields") or []
+    answers = _autofill_product_answers(
+        fields, {}, profile_data, source="profile"
+    )
+    await state.update_data(
+        fields=fields,
+        profile_phone=(str(profile_phone) if profile_phone_kind else None),
+        answers=answers,
+        index=0,
+        autofilled_keys=_autofilled_product_keys(
+            fields, profile_data, source="profile"
+        ),
     )
     await _start_product_fields(message, state, lang)
 
@@ -2889,6 +3166,7 @@ async def confirm(
                 is_gift=is_gift,
                 recipient_data=recipient_data,
                 saved_recipient_id=saved_recipient_id,
+                face_value=data.get("face_value"),
             )
             await state.clear()
             await _send(
@@ -2906,6 +3184,7 @@ async def confirm(
             recipient_data=recipient_data,
             saved_recipient_id=saved_recipient_id,
             reward_code=data.get("buy_now_reward_code"),
+            face_value=data.get("face_value"),
         )
     except BackendError as exc:
         if exc.code == "reward_unavailable":

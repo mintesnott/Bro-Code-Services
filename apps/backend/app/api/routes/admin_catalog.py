@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 
 from app.api.deps import DbSession, require_permission
 from app.core.permissions import Permission
-from app.models import Category, OrderItem, Product
+from app.models import CartItem, Category, OrderItem, Product
 from app.schemas.catalog import (
     CategoryCreate,
     CategoryOut,
@@ -245,6 +245,41 @@ async def update_product(
 
     previous_available_quantity = product.available_quantity
     data = payload.model_dump(exclude_unset=True)
+
+    pricing_fields = {"pricing_mode", "currency", "cost_price"}
+    if pricing_fields.intersection(data):
+        effective_mode = data.get("pricing_mode", product.pricing_mode)
+        effective_currency = data.get("currency", product.currency)
+        effective_cost_price = data.get("cost_price", product.cost_price)
+
+        if effective_mode == "mobile_card":
+            if effective_currency != "ETB":
+                raise HTTPException(422, "Mobile Cards must use ETB")
+            if effective_cost_price is not None:
+                raise HTTPException(
+                    422, "Mobile Cards do not use a fixed cost price"
+                )
+        elif effective_cost_price is None:
+            raise HTTPException(
+                422, "Fixed-price products require a cost price"
+            )
+
+    if data.get("pricing_mode", product.pricing_mode) != product.pricing_mode:
+        carted = await db.scalar(
+            select(func.count())
+            .select_from(CartItem)
+            .where(CartItem.product_id == product_id)
+        )
+        ordered = await db.scalar(
+            select(func.count())
+            .select_from(OrderItem)
+            .where(OrderItem.product_id == product_id)
+        )
+        if carted or ordered:
+            raise HTTPException(
+                409,
+                "Pricing mode cannot be changed while the product has cart items or order history.",
+            )
 
     if "stock_quantity" in data and data["stock_quantity"] is None:
         raise HTTPException(422, "stock_quantity cannot be null")

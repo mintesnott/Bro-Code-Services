@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -91,6 +92,12 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
 
 class OrderItem(UUIDPKMixin, Base):
     __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint(
+            "face_value IS NULL OR face_value >= 50",
+            name="ck_order_items_face_value_minimum",
+        ),
+    )
 
     order_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("orders.id", ondelete="CASCADE"), index=True
@@ -102,6 +109,13 @@ class OrderItem(UUIDPKMixin, Base):
     product_name: Mapped[str] = mapped_column(String(150))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     quantity: Mapped[int] = mapped_column(Integer, default=1)
+    face_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discount_percent_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2), nullable=True
+    )
+    buying_cost_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 2), nullable=True
+    )
     customer_input: Mapped[dict | None] = mapped_column(JSONB)
     is_gift: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")

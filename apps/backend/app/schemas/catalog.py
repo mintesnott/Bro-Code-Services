@@ -1,7 +1,7 @@
 import uuid
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class InputField(BaseModel):
@@ -52,13 +52,27 @@ class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=150)
     description: str | None = None
     price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
-    cost_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    cost_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    pricing_mode: str = Field(default="fixed", pattern="^(fixed|mobile_card)$")
+    discount_percent: Decimal = Field(default=Decimal("20.00"), ge=0, lt=100, max_digits=5, decimal_places=2)
     currency: str = Field(default="ETB", min_length=3, max_length=3)
+
     details: dict | None = None
     input_fields: list[InputField] | None = None
     sort_order: int = 0
     is_active: bool = True
     stock_quantity: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _validate_mobile_card_pricing(self):
+        if self.pricing_mode == "mobile_card":
+            if self.currency != "ETB":
+                raise ValueError("Mobile Cards must use ETB")
+            if self.cost_price is not None:
+                raise ValueError("Mobile Cards do not use a fixed cost price")
+        elif self.cost_price is None:
+            raise ValueError("Fixed-price products require a cost price")
+        return self
 
 
 class ProductUpdate(BaseModel):
@@ -67,6 +81,8 @@ class ProductUpdate(BaseModel):
     description: str | None = None
     price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
     cost_price: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    pricing_mode: str | None = Field(default=None, pattern="^(fixed|mobile_card)$")
+    discount_percent: Decimal | None = Field(default=None, ge=0, lt=100, max_digits=5, decimal_places=2)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     details: dict | None = None
     input_fields: list[InputField] | None = None
@@ -89,6 +105,8 @@ class ProductOut(BaseModel):
     input_fields: list[dict] | None
     sort_order: int
     is_active: bool
+    pricing_mode: str
+    discount_percent: Decimal
     stock_quantity: int
     reserved_quantity: int
     available_quantity: int
@@ -102,6 +120,8 @@ class ProductPublicOut(BaseModel):
     name: str
     description: str | None
     price: Decimal
+    pricing_mode: str
+    discount_percent: Decimal
     currency: str
     details: dict | None
     input_fields: list[dict] | None

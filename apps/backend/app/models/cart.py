@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Uuid, text
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +30,12 @@ class Cart(UUIDPKMixin, TimestampMixin, Base):
 
 class CartItem(UUIDPKMixin, TimestampMixin, Base):
     __tablename__ = "cart_items"
+    __table_args__ = (
+        CheckConstraint(
+            "face_value IS NULL OR face_value >= 50",
+            name="ck_cart_items_face_value_minimum",
+        ),
+    )
 
     cart_id: Mapped[uuid.UUID] = mapped_column(
         Uuid,
@@ -44,6 +50,7 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
         nullable=False,
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    face_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
     customer_input: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False,

@@ -2,6 +2,10 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.models import (
     BankTransaction,
@@ -29,9 +33,6 @@ from app.services.wallet import (
     post_wallet_transaction,
 )
 from app.services.wallet_notifications import enqueue_wallet_deposit_notifications
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def create_wallet_deposit(

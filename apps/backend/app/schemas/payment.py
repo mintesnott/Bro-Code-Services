@@ -12,7 +12,12 @@ from app.models import (
     VerificationMethod,
 )
 from app.models.rewards import CampaignType, RewardClaimStatus, RewardType
-from app.schemas.order import CustomerOut, OrderItemOut, OrderOut, ReceivingAccountPublic
+from app.schemas.order import (
+    CustomerOut,
+    OrderItemOut,
+    OrderOut,
+    ReceivingAccountPublic,
+)
 
 
 # ----- receiving accounts -----

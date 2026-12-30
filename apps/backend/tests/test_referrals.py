@@ -2,6 +2,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
 from app.models import AdminUser, Customer, Service
 from app.models.catalog import Category, Product
 from app.models.order import InventoryStatus, Order, OrderItem, OrderStatus
@@ -17,10 +21,6 @@ from app.models.rewards import (
 )
 from app.schemas.service_transaction import ServiceTransactionCreate
 from app.services.referrals import record_service_transaction
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
 from tests.helpers import API
 
 
@@ -215,8 +215,9 @@ async def test_qualifying_transaction_qualifies_referral_and_issues_reward(db):
 
 @pytest.mark.asyncio
 async def test_budget_blocked_reward_is_retried_on_later_transaction(db):
-    from app.models.reward_notification import RewardCustomerNotificationOutbox
     from sqlalchemy import func, select
+
+    from app.models.reward_notification import RewardCustomerNotificationOutbox
     case = await _setup_referral_case(db, budget=Decimal("5.00"))
 
     _, qualified, issued = await _record_order(
@@ -501,10 +502,11 @@ async def test_unrelated_customer_order_can_trigger_existing_reward_retry(db):
 
 @pytest.mark.asyncio
 async def test_automatic_referral_reward_is_idempotent(db):
+    from sqlalchemy import func, select
+
     from app.models.reward_notification import RewardCustomerNotificationOutbox
     from app.models.wallet import WalletAccount, WalletTransaction
     from app.services.referrals import qualify_referrals_for_completed_order
-    from sqlalchemy import func, select
 
     case = await _setup_referral_case(db)
 
@@ -850,8 +852,9 @@ async def test_ineligible_product_does_not_qualify_referral(db):
 
 @pytest.mark.asyncio
 async def test_final_referral_reward_deactivates_campaign_and_enqueues_one_event(db):
-    from app.models.rewards import RewardCampaignEventOutbox
     from sqlalchemy import func, select
+
+    from app.models.rewards import RewardCampaignEventOutbox
 
     case = await _setup_referral_case(db, max_winners=1)
     second_referrer = Customer(full_name="Second Referrer")
@@ -936,8 +939,9 @@ async def test_final_referral_reward_deactivates_campaign_and_enqueues_one_event
 
 @pytest.mark.asyncio
 async def test_referral_reward_slots_follow_first_qualification_time(db):
-    from app.models.rewards import RewardCampaignEventOutbox
     from sqlalchemy import select
+
+    from app.models.rewards import RewardCampaignEventOutbox
 
     case = await _setup_referral_case(db, max_winners=1)
     now = datetime.now(UTC)
@@ -1000,9 +1004,10 @@ async def test_concurrent_referral_allocations_respect_max_winners(
     import asyncio
     import uuid
 
+    from sqlalchemy import func, select
+
     from app.models.rewards import RewardCampaignEventOutbox
     from app.services.referrals import qualify_referrals_for_completed_order
-    from sqlalchemy import func, select
 
     case = await _setup_referral_case(db, max_winners=1)
 

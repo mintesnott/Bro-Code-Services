@@ -25,14 +25,15 @@ interface Product {
   category_id: string
   name: string
   description: string | null
-  price: string
+  price: string | null
   cost_price: string | null
-  pricing_mode: 'fixed' | 'mobile_card'
+  pricing_mode: 'fixed' | 'mobile_card' | 'usdt'
+  usdt_rate: string | null
   discount_percent: string
   currency: string
-  stock_quantity: number
-  reserved_quantity: number
-  available_quantity: number
+  stock_quantity: number | string
+  reserved_quantity: number | string
+  available_quantity: number | string
   details: Record<string, unknown> | null
   input_fields: InputField[] | null
   sort_order: number
@@ -45,7 +46,7 @@ type PendingDelete =
   | { kind: 'category'; item: Category }
   | { kind: 'product'; item: Product }
 
-const inputTypes = ['text', 'number', 'email', 'phone', 'ethio_telecom_phone_number', 'safaricom_phone_number']
+const inputTypes = ['text', 'number', 'email', 'phone', 'ethio_telecom_phone_number', 'safaricom_phone_number', 'bep20_address', 'polygon_address']
 
 const inputClass =
   'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100'
@@ -81,9 +82,9 @@ function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-3 py-1 text-lg text-slate-500 hover:bg-slate-100"
+            className="rounded-lg bg-red-600 px-3 py-1 text-lg text-white hover:bg-red-700"
           >
-            ×
+            {'\u00D7'}
           </button>
         </div>
         <div className="p-5">{children}</div>
@@ -132,7 +133,8 @@ export default function CatalogPage() {
     description: '',
     price: '',
     cost_price: '',
-    pricing_mode: 'fixed' as 'fixed' | 'mobile_card',
+    pricing_mode: 'fixed' as 'fixed' | 'mobile_card' | 'usdt',
+    usdt_rate: '',
     discount_percent: '20',
     currency: 'ETB',
     stock_quantity: '0',
@@ -248,6 +250,7 @@ export default function CatalogPage() {
       price: '',
       cost_price: '',
       pricing_mode: 'fixed',
+      usdt_rate: '',
       discount_percent: '20',
       currency: 'ETB',
       stock_quantity: '0',
@@ -266,9 +269,10 @@ export default function CatalogPage() {
       category_id: product.category_id,
       name: product.name,
       description: product.description ?? '',
-      price: product.price,
+      price: product.price ?? '',
       cost_price: product.cost_price ?? '',
       pricing_mode: product.pricing_mode ?? 'fixed',
+      usdt_rate: product.usdt_rate ?? '',
       discount_percent: String(product.discount_percent ?? '20'),
       currency: product.currency,
       stock_quantity: String(product.stock_quantity),
@@ -359,12 +363,33 @@ export default function CatalogPage() {
         setProductModalError('Enter the acquisition cost for this fixed-price product.')
         return
       }
-    } else {
+    } else if (productForm.pricing_mode === 'mobile_card') {
       const discount = Number(productForm.discount_percent)
       if (!Number.isFinite(discount) || discount < 0 || discount >= 100) {
         setProductModalError('Mobile Card discount must be at least 0% and less than 100%.')
         return
       }
+    } else {
+      const selectedCategory = categories.find((category) => category.id === productForm.category_id)
+      const rate = Number(productForm.usdt_rate)
+      if (selectedCategory?.slug !== 'usdt') {
+        setProductModalError('USDT pricing is only available in the category whose slug is usdt. Update the existing USDT category slug first.')
+        return
+      }
+      if (!productForm.usdt_rate.trim() || !Number.isFinite(rate) || rate <= 0) {
+        setProductModalError('Enter a valid ETB-per-USDT rate.')
+        return
+      }
+    }
+
+    const stock = Number(productForm.stock_quantity)
+    if (!Number.isFinite(stock) || stock < 0) {
+      setProductModalError('Enter a valid non-negative inventory balance.')
+      return
+    }
+    if (productForm.pricing_mode === 'usdt' && Number(stock.toFixed(6)) !== stock) {
+      setProductModalError('USDT inventory supports up to 6 decimal places.')
+      return
     }
 
     setSaving(true)
@@ -374,11 +399,16 @@ export default function CatalogPage() {
       category_id: productForm.category_id,
       name: productForm.name.trim(),
       description: productForm.description.trim() || null,
-      price: productForm.pricing_mode === 'mobile_card' ? '1.00' : productForm.price,
-      cost_price: productForm.pricing_mode === 'mobile_card' ? null : productForm.cost_price.trim(),
+      price: productForm.pricing_mode === 'usdt'
+        ? null
+        : productForm.pricing_mode === 'mobile_card'
+          ? '1.00'
+          : productForm.price,
+      cost_price: productForm.pricing_mode === 'fixed' ? productForm.cost_price.trim() : null,
       pricing_mode: productForm.pricing_mode,
-      discount_percent: productForm.discount_percent,
-      currency: productForm.pricing_mode === 'mobile_card' ? 'ETB' : productForm.currency.toUpperCase(),
+      usdt_rate: productForm.pricing_mode === 'usdt' ? productForm.usdt_rate : null,
+      discount_percent: productForm.pricing_mode === 'usdt' ? '0' : productForm.discount_percent,
+      currency: productForm.pricing_mode === 'fixed' ? productForm.currency.toUpperCase() : 'ETB',
       stock_quantity: Number(productForm.stock_quantity),
       details,
       input_fields: inputFields,
@@ -563,7 +593,7 @@ export default function CatalogPage() {
         <div className="flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           <span>{error}</span>
           <button type="button" onClick={() => setError('')} className="font-bold">
-            ×
+            {'\u00D7'}
           </button>
         </div>
       )}
@@ -629,15 +659,24 @@ export default function CatalogPage() {
                         {categoryName(product.category_id)}
                       </td>
                       <td className="px-5 py-4 font-semibold text-slate-700">
-                        {product.pricing_mode === 'mobile_card'
-                          ? <span>Face-value pricing <span className="block text-xs font-normal text-slate-500">{product.discount_percent}% customer discount</span></span>
-                          : `${Number(product.price).toLocaleString('en')} ${product.currency}`}
+                        {product.pricing_mode === 'mobile_card' ? (
+                          <span>Face-value pricing <span className="block text-xs font-normal text-slate-500">{product.discount_percent}% customer discount</span></span>
+                        ) : product.pricing_mode === 'usdt' ? (
+                          <span>{Number(product.usdt_rate).toLocaleString('en', { maximumFractionDigits: 6 })} ETB <span className="block text-xs font-normal text-slate-500">per USDT</span></span>
+                        ) : (
+                          `${Number(product.price).toLocaleString('en')} ${product.currency}`
+                        )}
                       </td>
                       <td className="px-5 py-4 text-xs text-slate-600">
-                        <p>{product.pricing_mode === 'mobile_card' ? 'Face value' : 'Physical'}: <strong>{product.stock_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong></p>
-                        <p>Reserved: <strong>{product.reserved_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong></p>
-                        <p className={product.available_quantity > 0 ? 'text-green-700' : 'text-red-600'}>
-                          Available: <strong>{product.available_quantity.toLocaleString('en')}{product.pricing_mode === 'mobile_card' ? ' ETB' : ''}</strong>
+                        <p>
+                          {product.pricing_mode === 'mobile_card' ? 'Face value' : product.pricing_mode === 'usdt' ? 'USDT balance' : 'Physical'}:{' '}
+                          <strong>{Number(product.stock_quantity).toLocaleString('en', { maximumFractionDigits: 6 })}{product.pricing_mode === 'mobile_card' ? ' ETB' : product.pricing_mode === 'usdt' ? ' USDT' : ''}</strong>
+                        </p>
+                        <p>
+                          Reserved: <strong>{Number(product.reserved_quantity).toLocaleString('en', { maximumFractionDigits: 6 })}{product.pricing_mode === 'mobile_card' ? ' ETB' : product.pricing_mode === 'usdt' ? ' USDT' : ''}</strong>
+                        </p>
+                        <p className={Number(product.available_quantity) > 0 ? 'text-green-700' : 'text-red-600'}>
+                          Available: <strong>{Number(product.available_quantity).toLocaleString('en', { maximumFractionDigits: 6 })}{product.pricing_mode === 'mobile_card' ? ' ETB' : product.pricing_mode === 'usdt' ? ' USDT' : ''}</strong>
                         </p>
                       </td>
                       <td className="px-5 py-4 text-slate-600">
@@ -889,19 +928,32 @@ export default function CatalogPage() {
                 required
                 value={productForm.pricing_mode}
                 onChange={(event) => {
-                  const nextMode = event.target.value as 'fixed' | 'mobile_card'
+                  const nextMode = event.target.value as 'fixed' | 'mobile_card' | 'usdt'
                   setProductForm({
                     ...productForm,
                     pricing_mode: nextMode,
-                    price: nextMode === 'fixed' && productForm.pricing_mode === 'mobile_card' ? '' : productForm.price,
-                    currency: nextMode === 'mobile_card' ? 'ETB' : productForm.currency,
+                    price: nextMode === 'fixed' && productForm.pricing_mode !== 'fixed' ? '' : productForm.price,
+                    usdt_rate: productForm.usdt_rate,
+                    currency: nextMode === 'fixed' ? productForm.currency : 'ETB',
+                    discount_percent: nextMode === 'usdt' ? '0' : productForm.discount_percent,
                   })
                 }}
                 className={inputClass}
               >
                 <option value="fixed">Fixed price</option>
                 <option value="mobile_card">Mobile Card (customer enters face value)</option>
+                <option
+                  value="usdt"
+                  disabled={categories.find((category) => category.id === productForm.category_id)?.slug !== 'usdt'}
+                >
+                  USDT (customer enters USDT amount or ETB budget)
+                </option>
               </select>
+              {categories.find((category) => category.id === productForm.category_id)?.slug !== 'usdt' && (
+                <p className="mt-1 text-xs text-slate-500">
+                  To enable USDT pricing, first set the existing USDT category slug to <strong>usdt</strong>.
+                </p>
+              )}
             </div>
 
             {productForm.pricing_mode === 'fixed' ? (
@@ -930,7 +982,7 @@ export default function CatalogPage() {
                 />
               </div>
             </div>
-            ) : (
+            ) : productForm.pricing_mode === 'mobile_card' ? (
               <div className="space-y-3 rounded-lg border border-slate-200 p-3">
                 <div>
                   <label className={labelClass}>Customer discount (%) *</label>
@@ -947,6 +999,24 @@ export default function CatalogPage() {
                 </div>
                 <p className="text-xs text-slate-500">
                   Customers pay the entered face value minus this discount. Buying cost is calculated automatically at 20% below the selling price. Currency is ETB.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+                <div>
+                  <label className={labelClass}>Exchange rate (ETB per 1 USDT) *</label>
+                  <input
+                    required
+                    type="number"
+                    min="0.000001"
+                    step="0.000001"
+                    value={productForm.usdt_rate}
+                    onChange={(event) => setProductForm({ ...productForm, usdt_rate: event.target.value })}
+                    className={inputClass}
+                  />
+                </div>
+                <p className="text-xs text-slate-500">
+                  Customers can enter a USDT amount or an ETB budget. The payable ETB total is rounded up to a whole birr. USDT products do not support discounts or acquisition-cost entries.
                 </p>
               </div>
             )}
@@ -971,19 +1041,25 @@ export default function CatalogPage() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className={labelClass}>{productForm.pricing_mode === 'mobile_card' ? 'Face-value stock (ETB) *' : 'Physical stock quantity *'}</label>
+                <label className={labelClass}>
+                  {productForm.pricing_mode === 'mobile_card'
+                    ? 'Face-value stock (ETB) *'
+                    : productForm.pricing_mode === 'usdt'
+                      ? 'Total USDT balance *'
+                      : 'Physical stock quantity *'}
+                </label>
                 <input
                   required
                   type="number"
                   min="0"
-                  step="1"
+                  step={productForm.pricing_mode === 'usdt' ? '0.000001' : '1'}
                   value={productForm.stock_quantity}
                   onChange={(event) => setProductForm({ ...productForm, stock_quantity: event.target.value })}
                   className={inputClass}
                 />
                 {editingProduct && (
                   <p className="mt-1 text-xs text-slate-500">
-                    Reserved: {editingProduct.reserved_quantity}. Stock cannot be reduced below this amount.
+                    Reserved: {Number(editingProduct.reserved_quantity).toLocaleString('en', { maximumFractionDigits: 6 })}{editingProduct.pricing_mode === 'usdt' ? ' USDT' : editingProduct.pricing_mode === 'mobile_card' ? ' ETB' : ''}. Stock cannot be reduced below this amount.
                   </p>
                 )}
               </div>

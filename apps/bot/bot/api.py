@@ -194,6 +194,7 @@ class Backend:
         saved_recipient_id: str | None = None,
         reward_code: str | None = None,
         face_value: int | None = None,
+        usdt_amount: str | None = None,
     ) -> dict:
         item = {
             "product_id": product_id,
@@ -207,6 +208,8 @@ class Backend:
             item["saved_recipient_id"] = saved_recipient_id
         if face_value is not None:
             item["face_value"] = face_value
+        if usdt_amount is not None:
+            item["usdt_amount"] = usdt_amount
 
         payload = {"telegram_id": telegram_id, "items": [item]}
         if reward_code is not None:
@@ -245,6 +248,7 @@ class Backend:
         recipient_data: dict[str, str] | None = None,
         saved_recipient_id: str | None = None,
         face_value: int | None = None,
+        usdt_amount: str | None = None,
     ) -> dict:
         payload = {
             "product_id": product_id,
@@ -258,6 +262,8 @@ class Backend:
             payload["saved_recipient_id"] = saved_recipient_id
         if face_value is not None:
             payload["face_value"] = face_value
+        if usdt_amount is not None:
+            payload["usdt_amount"] = usdt_amount
         return await self._request(
             "POST",
             "/bot/cart/items",
@@ -275,6 +281,7 @@ class Backend:
         recipient_data: dict[str, str] | None = None,
         saved_recipient_id: str | None = None,
         face_value: int | None = None,
+        usdt_amount: str | None = None,
     ) -> dict:
         payload = {}
         if quantity is not None:
@@ -289,6 +296,8 @@ class Backend:
             payload["saved_recipient_id"] = saved_recipient_id
         if face_value is not None:
             payload["face_value"] = face_value
+        if usdt_amount is not None:
+            payload["usdt_amount"] = usdt_amount
         return await self._request(
             "PATCH",
             f"/bot/cart/items/{item_id}",
@@ -399,6 +408,12 @@ class Backend:
     # ---- profile and admin actions
     async def profile(self, telegram_id: int) -> dict:
         return await self._request("GET", "/bot/profile", params={"telegram_id": telegram_id})
+
+    async def update_crypto_addresses(self, telegram_id: int, **addresses) -> dict:
+        return await self._request(
+            "PUT", "/bot/profile/crypto-addresses",
+            json={"telegram_id": telegram_id, **addresses},
+        )
 
     async def admin_link(self, code: str, telegram_id: int) -> dict:
         return await self._request(

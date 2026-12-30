@@ -346,3 +346,33 @@ def test_product_description_does_not_double_wrap_existing_approved_emoji():
 
     assert rendered.count('<tg-emoji emoji-id="5188481279963715781">') == 1
     assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in rendered
+
+def test_usdt_notification_preserves_fractional_balance_and_disables_gift():
+    item = {
+        **PRODUCT_ITEM,
+        "product": {
+            **PRODUCT_ITEM["product"],
+            "pricing_mode": "usdt",
+            "price": None,
+            "usdt_rate": "150.000000",
+            "currency": "ETB",
+            "available_quantity": "1.234567",
+        },
+    }
+
+    message, keyboard = _notification_message(item, "en")
+
+    assert "1 USDT = 150.00 ETB" in message
+    assert "1.234567 USDT available" in message
+
+    assert len(keyboard.inline_keyboard) == 2
+    [buy_button] = keyboard.inline_keyboard[0]
+    [menu_button] = keyboard.inline_keyboard[1]
+
+    assert buy_button.callback_data == "buy:product-uuid-123"
+    assert menu_button.callback_data == "menu:home"
+    assert all(
+        button.callback_data != "purchase:gift:product-uuid-123"
+        for row in keyboard.inline_keyboard
+        for button in row
+    )

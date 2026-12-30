@@ -44,8 +44,16 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
         CheckConstraint("reserved_quantity >= 0", name="ck_products_reserved_quantity_nonnegative"),
         CheckConstraint("reserved_quantity <= stock_quantity", name="ck_products_reserved_not_above_stock"),
         CheckConstraint("cost_price IS NULL OR cost_price >= 0", name="ck_products_cost_price_nonnegative"),
-        CheckConstraint("pricing_mode IN ('fixed', 'mobile_card')", name="ck_products_pricing_mode"),
+        CheckConstraint("pricing_mode IN ('fixed', 'mobile_card', 'usdt')", name="ck_products_pricing_mode"),
         CheckConstraint("discount_percent >= 0 AND discount_percent < 100", name="ck_products_discount_percent"),
+        CheckConstraint(
+            "(pricing_mode = 'usdt' AND price IS NULL AND usdt_rate IS NOT NULL "
+            "AND usdt_rate > 0 AND cost_price IS NULL AND currency = 'ETB' "
+            "AND discount_percent = 0) OR "
+            "(pricing_mode IN ('fixed', 'mobile_card') AND price IS NOT NULL "
+            "AND usdt_rate IS NULL)",
+            name="ck_products_pricing_fields_consistent",
+        ),
     )
 
     category_id: Mapped[uuid.UUID] = mapped_column(
@@ -53,8 +61,9 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(150))
     description: Mapped[str | None] = mapped_column(Text)
-    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     cost_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    usdt_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), nullable=True)
     pricing_mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="fixed", server_default="fixed"
     )
@@ -69,11 +78,15 @@ class Product(UUIDPKMixin, TimestampMixin, Base):
     input_fields: Mapped[list | None] = mapped_column(JSONB)  # what the customer must provide
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    stock_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    reserved_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stock_quantity: Mapped[Decimal] = mapped_column(
+        Numeric(18, 6), nullable=False, default=Decimal(0)
+    )
+    reserved_quantity: Mapped[Decimal] = mapped_column(
+        Numeric(18, 6), nullable=False, default=Decimal(0)
+    )
 
     @property
-    def available_quantity(self) -> int:
+    def available_quantity(self) -> Decimal:
         return self.stock_quantity - self.reserved_quantity
 
     category = relationship("Category", back_populates="products")

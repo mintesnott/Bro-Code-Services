@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -321,8 +322,24 @@ def render_catalog_image(
             _draw_text(draw, (left + 52, text_y), line, product_size, TEXT)
             text_y += 31
 
-        price = f'{product.get("price", "0.00")} {product.get("currency") or "ETB"}'
-        quantity = int(product.get("available_quantity") or 0)
+        if product.get("pricing_mode") == "usdt":
+            rate = Decimal(str(product.get("usdt_rate") or 0))
+            rate_text = format(rate, "f")
+            if "." in rate_text:
+                rate_text = rate_text.rstrip("0").rstrip(".")
+            price = f"{rate_text} ETB/USDT"
+            quantity = Decimal(str(product.get("available_quantity") or 0))
+            stock_text = format(quantity, "f")
+            if "." in stock_text:
+                stock_text = stock_text.rstrip("0").rstrip(".")
+        else:
+            price = f'{product.get("price", "0.00")} {product.get("currency") or "ETB"}'
+            quantity = Decimal(str(product.get("available_quantity") or 0))
+            if quantity != quantity.to_integral_value():
+                raise ValueError(
+                    f"Non-USDT product {product.get('id')} has fractional stock: {quantity}"
+                )
+            stock_text = str(int(quantity))
         stock_color = GREEN if quantity > 3 else "#F5C76B"
 
         price_width = _text_width(draw, price, value_size, bold=True)
@@ -332,7 +349,6 @@ def render_catalog_image(
         _draw_text(draw, (price_x, y + (row_height - value_size) // 2 - 2),
                    price, value_size, TEXT, bold=True)
 
-        stock_text = str(quantity)
         stock_width = _text_width(draw, stock_text, value_size, bold=True)
         stock_x = price_right + max(
             12, (right - price_right - stock_width) // 2

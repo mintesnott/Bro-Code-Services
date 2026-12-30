@@ -1,11 +1,12 @@
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from app.models.order import OrderItem
-from app.models.public_activity import PublicActivityOutbox
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.order import OrderItem
+from app.models.public_activity import PublicActivityOutbox
 
 ALLOWED_EVENT_TYPES = frozenset(
     {

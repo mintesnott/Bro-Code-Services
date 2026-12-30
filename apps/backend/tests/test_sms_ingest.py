@@ -5,12 +5,12 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
+
 from app.core.config import settings
 from app.models import Payment, PaymentMethod, ReceivingAccount
 from app.models.public_activity import PublicActivityOutbox
 from app.services.cbe_receipts import CBEReceipt
-from sqlalchemy import select
-
 from tests import sms_samples as S
 from tests.helpers import (
     API,

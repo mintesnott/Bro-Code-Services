@@ -393,16 +393,10 @@ def test_generic_product_name_uses_parent_category_icon():
     assert button.icon_custom_emoji_id == emoji_id("data")
 
 
-def test_usdt_product_name_uses_four_custom_letter_emojis():
-    rendered = format_product_name("10 USDT bundle")
+def test_usdt_product_name_remains_plain_escaped_text():
+    assert format_product_name("10 USDT bundle") == "10 USDT bundle"
 
-    for letter in "usdt":
-        custom_id = emoji_id(f"letter_{letter}")
-        assert f'emoji-id="{custom_id}"' in rendered
 
-    assert "10 " in rendered
-    assert " bundle" in rendered
-    assert "USDT" not in rendered
 
 
 def test_product_name_formatter_escapes_other_text():
@@ -446,6 +440,14 @@ def test_custom_emoji_fallback_is_html_escaped(monkeypatch):
 
 def test_cart_keyboard_shows_increment_when_stock_is_available():
     markup = cart_kb("en", [{"id": 10, "quantity": 2, "available_quantity": 5}])
+    callbacks = [button.callback_data for button in _buttons(markup)]
+
+    assert "cartinc:10" in callbacks
+    assert "cartdec:10" in callbacks
+
+
+def test_cart_keyboard_handles_decimal_serialized_stock():
+    markup = cart_kb("en", [{"id": 10, "quantity": 2, "available_quantity": "5.000000"}])
     callbacks = [button.callback_data for button in _buttons(markup)]
 
     assert "cartinc:10" in callbacks

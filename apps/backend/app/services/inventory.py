@@ -1,5 +1,7 @@
+from decimal import Decimal
+
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Order, OrderItem, Product
@@ -11,13 +13,14 @@ from app.services.product_notifications import (
 
 
 async def _order_quantities(db: AsyncSession, order: Order) -> dict:
-    """Aggregate stock units: item quantity normally, face value for Mobile Cards."""
+    """Aggregate stock units: quantity normally, face value for Mobile Cards, USDT amount for USDT."""
     result = await db.execute(
         select(
             OrderItem.product_id,
             Product.pricing_mode,
             OrderItem.quantity,
             OrderItem.face_value,
+            OrderItem.usdt_amount,
         )
         .join(Product, Product.id == OrderItem.product_id)
         .where(
@@ -27,18 +30,27 @@ async def _order_quantities(db: AsyncSession, order: Order) -> dict:
     )
 
     quantities: dict = {}
-    for product_id, pricing_mode, item_quantity, face_value in result.all():
+    for product_id, pricing_mode, item_quantity, face_value, usdt_amount in result.all():
         if pricing_mode == "mobile_card":
             if face_value is None or face_value < 50:
                 raise HTTPException(
                     409,
                     "Mobile Card order is missing a valid face value for inventory.",
                 )
-            stock_units = face_value
+            stock_units = Decimal(face_value)
+        elif pricing_mode == "usdt":
+            if usdt_amount is None or usdt_amount < Decimal(1):
+                raise HTTPException(
+                    409,
+                    "USDT order is missing a valid amount for inventory.",
+                )
+            stock_units = usdt_amount
         else:
-            stock_units = item_quantity
+            stock_units = Decimal(item_quantity)
 
-        quantities[product_id] = quantities.get(product_id, 0) + int(stock_units)
+        quantities[product_id] = (
+            quantities.get(product_id, Decimal(0)) + stock_units
+        )
 
     return quantities
 

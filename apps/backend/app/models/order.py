@@ -97,6 +97,15 @@ class OrderItem(UUIDPKMixin, Base):
             "face_value IS NULL OR face_value >= 50",
             name="ck_order_items_face_value_minimum",
         ),
+        CheckConstraint(
+            "(usdt_amount IS NULL AND usdt_rate_snapshot IS NULL "
+            "AND payable_etb_snapshot IS NULL) OR "
+            "(usdt_amount IS NOT NULL AND usdt_amount >= 1 "
+            "AND usdt_rate_snapshot IS NOT NULL AND usdt_rate_snapshot > 0 "
+            "AND payable_etb_snapshot IS NOT NULL AND payable_etb_snapshot >= 1 "
+            "AND quantity = 1 AND face_value IS NULL AND is_gift = false)",
+            name="ck_order_items_usdt_snapshot_valid",
+        ),
     )
 
     order_id: Mapped[uuid.UUID] = mapped_column(
@@ -110,6 +119,15 @@ class OrderItem(UUIDPKMixin, Base):
     unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     face_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usdt_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 6), nullable=True
+    )
+    usdt_rate_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 6), nullable=True
+    )
+    payable_etb_snapshot: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 0), nullable=True
+    )
     discount_percent_snapshot: Mapped[Decimal | None] = mapped_column(
         Numeric(5, 2), nullable=True
     )

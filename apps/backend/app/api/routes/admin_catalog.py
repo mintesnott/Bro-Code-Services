@@ -30,6 +30,74 @@ router = APIRouter(
 )
 
 
+def _validate_stock_precision(
+    *,
+    pricing_mode: str,
+    stock_quantity,
+) -> None:
+    if (
+        pricing_mode != "usdt"
+        and stock_quantity != stock_quantity.to_integral_value()
+    ):
+        raise HTTPException(
+            422,
+            "Fixed-price and Mobile Card stock quantities must be whole numbers.",
+        )
+
+
+def _validate_product_pricing(
+    *,
+    pricing_mode: str,
+    currency: str,
+    price,
+    cost_price,
+    usdt_rate,
+    discount_percent,
+    category_slug: str,
+) -> None:
+    if pricing_mode == "usdt":
+        if category_slug != "usdt":
+            raise HTTPException(
+                422, "USDT pricing is only allowed in the 'usdt' category."
+            )
+        if currency != "ETB":
+            raise HTTPException(422, "USDT products must use ETB.")
+        if price is not None or cost_price is not None:
+            raise HTTPException(
+                422, "USDT products cannot have a fixed selling or cost price."
+            )
+        if usdt_rate is None or usdt_rate <= 0:
+            raise HTTPException(
+                422, "USDT products require a positive ETB-per-USDT rate."
+            )
+        if discount_percent != 0:
+            raise HTTPException(
+                422, "Discounts are not supported for USDT products."
+            )
+        return
+
+    if usdt_rate is not None:
+        raise HTTPException(
+            422, "Only USDT products can have a USDT rate."
+        )
+
+    if pricing_mode == "mobile_card":
+        if currency != "ETB":
+            raise HTTPException(422, "Mobile Cards must use ETB")
+        if price is None:
+            raise HTTPException(422, "Mobile Cards require a price.")
+        if cost_price is not None:
+            raise HTTPException(
+                422, "Mobile Cards do not use a fixed cost price"
+            )
+        return
+
+    if price is None:
+        raise HTTPException(422, "Fixed-price products require a selling price.")
+    if cost_price is None:
+        raise HTTPException(422, "Fixed-price products require a cost price.")
+
+
 # --------------------------------------------------
 # Categories
 # --------------------------------------------------
@@ -188,8 +256,24 @@ async def create_product(
     db: DbSession,
 ):
 
-    if not await db.get(Category, payload.category_id):
+    category = await db.get(Category, payload.category_id)
+    if not category:
         raise HTTPException(404, "Category not found")
+
+    _validate_product_pricing(
+        pricing_mode=payload.pricing_mode,
+        currency=payload.currency,
+        price=payload.price,
+        cost_price=payload.cost_price,
+        usdt_rate=payload.usdt_rate,
+        discount_percent=payload.discount_percent,
+        category_slug=category.slug,
+    )
+
+    _validate_stock_precision(
+        pricing_mode=payload.pricing_mode,
+        stock_quantity=payload.stock_quantity,
+    )
 
     product = Product(**payload.model_dump())
 
@@ -246,23 +330,32 @@ async def update_product(
     previous_available_quantity = product.available_quantity
     data = payload.model_dump(exclude_unset=True)
 
-    pricing_fields = {"pricing_mode", "currency", "cost_price"}
+    pricing_fields = {
+        "pricing_mode",
+        "currency",
+        "price",
+        "cost_price",
+        "usdt_rate",
+        "discount_percent",
+        "category_id",
+    }
     if pricing_fields.intersection(data):
-        effective_mode = data.get("pricing_mode", product.pricing_mode)
-        effective_currency = data.get("currency", product.currency)
-        effective_cost_price = data.get("cost_price", product.cost_price)
+        effective_category_id = data.get("category_id", product.category_id)
+        category = await db.get(Category, effective_category_id)
+        if not category:
+            raise HTTPException(404, "Category not found")
 
-        if effective_mode == "mobile_card":
-            if effective_currency != "ETB":
-                raise HTTPException(422, "Mobile Cards must use ETB")
-            if effective_cost_price is not None:
-                raise HTTPException(
-                    422, "Mobile Cards do not use a fixed cost price"
-                )
-        elif effective_cost_price is None:
-            raise HTTPException(
-                422, "Fixed-price products require a cost price"
-            )
+        _validate_product_pricing(
+            pricing_mode=data.get("pricing_mode", product.pricing_mode),
+            currency=data.get("currency", product.currency),
+            price=data.get("price", product.price),
+            cost_price=data.get("cost_price", product.cost_price),
+            usdt_rate=data.get("usdt_rate", product.usdt_rate),
+            discount_percent=data.get(
+                "discount_percent", product.discount_percent
+            ),
+            category_slug=category.slug,
+        )
 
     if data.get("pricing_mode", product.pricing_mode) != product.pricing_mode:
         carted = await db.scalar(
@@ -284,6 +377,11 @@ async def update_product(
     if "stock_quantity" in data and data["stock_quantity"] is None:
         raise HTTPException(422, "stock_quantity cannot be null")
 
+    _validate_stock_precision(
+        pricing_mode=data.get("pricing_mode", product.pricing_mode),
+        stock_quantity=data.get("stock_quantity", product.stock_quantity),
+    )
+
     if (
         "stock_quantity" in data
         and data["stock_quantity"] < product.reserved_quantity
@@ -293,12 +391,6 @@ async def update_product(
             f"Stock cannot be lower than currently reserved quantity "
             f"({product.reserved_quantity}).",
         )
-
-    if data.get("category_id") and not await db.get(
-        Category,
-        data["category_id"],
-    ):
-        raise HTTPException(404, "Category not found")
 
     for field, value in data.items():
         setattr(product, field, value)

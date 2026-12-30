@@ -1,8 +1,6 @@
 import uuid
 from datetime import datetime
 
-from app.db.base import Base
-from app.models.mixins import TimestampMixin, UUIDPKMixin
 from sqlalchemy import (
     DateTime,
     Index,
@@ -15,6 +13,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+from app.models.mixins import TimestampMixin, UUIDPKMixin
 
 
 class PublicActivityOutbox(UUIDPKMixin, TimestampMixin, Base):

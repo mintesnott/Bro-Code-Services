@@ -123,3 +123,51 @@ async def test_profile_counts_orders_and_requires_registration(client, bot_h, ca
     assert body["full_name"] and body["member_since"]
     assert "phone" in body
     assert (await client.get(f"{API}/bot/profile", params={"telegram_id": 999}, headers=bot_h)).status_code == 404
+
+
+async def test_profile_crypto_addresses_can_be_saved_and_updated_independently(client, bot_h):
+    bep20 = "0x" + "a" * 40
+    polygon = "0x" + "b" * 40
+    url = f"{API}/bot/profile/crypto-addresses"
+
+    saved = await client.put(
+        url, headers=bot_h,
+        json={"telegram_id": 1001, "bep20_address": bep20, "polygon_address": polygon},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"bep20_address": bep20, "polygon_address": polygon}
+
+    changed = "0x" + "c" * 40
+    updated = await client.put(
+        url, headers=bot_h,
+        json={"telegram_id": 1001, "polygon_address": changed},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json() == {"bep20_address": bep20, "polygon_address": changed}
+
+    profile = await client.get(
+        f"{API}/bot/profile", params={"telegram_id": 1001}, headers=bot_h,
+    )
+    assert profile.status_code == 200
+    assert profile.json()["bep20_address"] == bep20
+    assert profile.json()["polygon_address"] == changed
+
+
+async def test_profile_crypto_addresses_validate_format_and_customer(client, bot_h):
+    url = f"{API}/bot/profile/crypto-addresses"
+    invalid = await client.put(
+        url, headers=bot_h,
+        json={"telegram_id": 1001, "bep20_address": "not-an-address"},
+    )
+    assert invalid.status_code == 422
+
+    missing_customer = await client.put(
+        url, headers=bot_h,
+        json={"telegram_id": 999, "bep20_address": "0x" + "d" * 40},
+    )
+    assert missing_customer.status_code == 404
+
+    unauthenticated = await client.put(
+        url, json={"telegram_id": 1001, "bep20_address": "0x" + "d" * 40},
+    )
+    assert unauthenticated.status_code == 401

@@ -1,6 +1,16 @@
 import uuid
+from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Uuid, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Uuid,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -35,6 +45,10 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
             "face_value IS NULL OR face_value >= 50",
             name="ck_cart_items_face_value_minimum",
         ),
+        CheckConstraint(
+            "usdt_amount IS NULL OR (usdt_amount >= 1 AND quantity = 1 AND face_value IS NULL)",
+            name="ck_cart_items_usdt_amount_valid",
+        ),
     )
 
     cart_id: Mapped[uuid.UUID] = mapped_column(
@@ -51,6 +65,9 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     face_value: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usdt_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 6), nullable=True
+    )
     customer_input: Mapped[dict] = mapped_column(
         JSONB,
         nullable=False,

@@ -160,3 +160,175 @@ async def test_mobile_card_discount_and_stock_can_be_updated(
     assert response.status_code == 200, response.text
     assert response.json()["discount_percent"] == "15.00"
     assert response.json()["stock_quantity"] == 1200
+
+
+async def _create_usdt_category(client, super_h):
+    response = await client.post(
+        f"{API}/admin/categories",
+        headers=super_h,
+        json={"name": "USDT", "slug": "usdt"},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _create_usdt_product(client, super_h, category_id):
+    return await client.post(
+        f"{API}/admin/products",
+        headers=super_h,
+        json={
+            "category_id": category_id,
+            "name": "USDT Balance",
+            "pricing_mode": "usdt",
+            "price": None,
+            "cost_price": None,
+            "currency": "ETB",
+            "usdt_rate": "150.000000",
+            "discount_percent": "0",
+            "stock_quantity": "10.000000",
+        },
+    )
+
+
+async def test_usdt_product_can_be_created_with_fractional_inventory(
+    client, super_h
+):
+    category = await _create_usdt_category(client, super_h)
+    response = await _create_usdt_product(client, super_h, category["id"])
+
+    assert response.status_code == 201, response.text
+    product = response.json()
+    assert product["pricing_mode"] == "usdt"
+    assert product["stock_quantity"] == "10.000000"
+    assert product["available_quantity"] == "10.000000"
+
+
+async def test_usdt_product_rejects_invalid_pricing(client, super_h):
+    category = await _create_usdt_category(client, super_h)
+
+    response = await client.post(
+        f"{API}/admin/products",
+        headers=super_h,
+        json={
+            "category_id": category["id"],
+            "name": "Invalid USDT Product",
+            "pricing_mode": "usdt",
+            "price": None,
+            "cost_price": None,
+            "currency": "ETB",
+            "usdt_rate": "150.000000",
+            "discount_percent": "5.00",
+            "stock_quantity": "10.000000",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "USDT products cannot have product discounts" in response.text
+
+
+async def test_usdt_product_update_preserves_six_decimal_inventory(
+    client, super_h
+):
+    category = await _create_usdt_category(client, super_h)
+    created = await _create_usdt_product(client, super_h, category["id"])
+    assert created.status_code == 201, created.text
+
+    response = await client.patch(
+        f"{API}/admin/products/{created.json()['id']}",
+        headers=super_h,
+        json={"stock_quantity": "12.345678"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["stock_quantity"] == "12.345678"
+    assert response.json()["available_quantity"] == "12.345678"
+
+
+async def test_non_usdt_products_reject_fractional_stock(
+    client, super_h, catalog
+):
+    fixed_create = await client.post(
+        f"{API}/admin/products",
+        headers=super_h,
+        json={
+            "category_id": str(catalog.child.id),
+            "name": "Fractional Fixed Product",
+            "price": "10.00",
+            "cost_price": "5.00",
+            "currency": "ETB",
+            "stock_quantity": "12.500000",
+        },
+    )
+    assert fixed_create.status_code == 422
+    assert "stock quantities must be whole numbers" in fixed_create.text
+
+    fixed_update = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={"stock_quantity": "12.500000"},
+    )
+    assert fixed_update.status_code == 422
+    assert "stock quantities must be whole numbers" in fixed_update.text
+
+    mobile_update = await client.patch(
+        f"{API}/admin/products/{catalog.p5.id}",
+        headers=super_h,
+        json={
+            "pricing_mode": "mobile_card",
+            "stock_quantity": "12.500000",
+        },
+    )
+    assert mobile_update.status_code == 422
+    assert "stock quantities must be whole numbers" in mobile_update.text
+
+
+async def test_fractional_usdt_inventory_blocks_pricing_mode_change(
+    client, super_h
+):
+    category = await _create_usdt_category(client, super_h)
+    created = await _create_usdt_product(client, super_h, category["id"])
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+
+    fractional = await client.patch(
+        f"{API}/admin/products/{product_id}",
+        headers=super_h,
+        json={"stock_quantity": "12.345678"},
+    )
+    assert fractional.status_code == 200, fractional.text
+
+    # The PATCH deliberately omits stock_quantity. Validation must use
+    # the existing fractional inventory and the requested effective mode.
+    rejected_switch = await client.patch(
+        f"{API}/admin/products/{product_id}",
+        headers=super_h,
+        json={
+            "pricing_mode": "fixed",
+            "price": "10.00",
+            "cost_price": "5.00",
+            "usdt_rate": None,
+        },
+    )
+    assert rejected_switch.status_code == 422
+    assert "stock quantities must be whole numbers" in rejected_switch.text
+
+    whole_stock = await client.patch(
+        f"{API}/admin/products/{product_id}",
+        headers=super_h,
+        json={"stock_quantity": "12"},
+    )
+    assert whole_stock.status_code == 200, whole_stock.text
+
+    accepted_switch = await client.patch(
+        f"{API}/admin/products/{product_id}",
+        headers=super_h,
+        json={
+            "pricing_mode": "fixed",
+            "price": "10.00",
+            "cost_price": "5.00",
+            "usdt_rate": None,
+        },
+    )
+    assert accepted_switch.status_code == 200, accepted_switch.text
+    assert accepted_switch.json()["pricing_mode"] == "fixed"
+    assert accepted_switch.json()["stock_quantity"] == 12

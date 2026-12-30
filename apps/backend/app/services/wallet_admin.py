@@ -1,6 +1,10 @@
 import uuid
 from datetime import timedelta
 
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.models import (
     BankTransaction,
@@ -18,9 +22,6 @@ from app.services.wallet_notifications import (
     enqueue_wallet_deposit_notifications,
     enqueue_wallet_deposit_rejected_notification,
 )
-from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def approve_wallet_deposit(

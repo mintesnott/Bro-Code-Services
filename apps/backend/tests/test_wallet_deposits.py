@@ -1,6 +1,9 @@
 from decimal import Decimal
 
 import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
 from app.models import (
     AdminUser,
     BankTransaction,
@@ -30,8 +33,6 @@ from app.services.wallet_deposits import (
     match_wallet_deposit,
     reconcile_cbe_wallet_deposit,
 )
-from fastapi import HTTPException
-from sqlalchemy import select
 
 
 async def make_customer(db, telegram_id=None):

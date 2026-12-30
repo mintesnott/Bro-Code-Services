@@ -2,6 +2,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest_asyncio
+from sqlalchemy import select
+
 from app.models import Customer, Order, OrderAssignment
 from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
@@ -13,8 +15,6 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
-from sqlalchemy import select
-
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
 
 

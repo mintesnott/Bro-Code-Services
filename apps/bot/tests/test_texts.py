@@ -1,4 +1,3 @@
-import re
 import string
 
 from bot.texts import (
@@ -10,8 +9,8 @@ from bot.texts import (
     instruction_text,
     money,
     order_items_text,
-    progress_line,
     order_status_label,
+    progress_line,
     status_label,
     t,
 )

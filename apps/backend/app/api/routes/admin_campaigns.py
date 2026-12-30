@@ -64,6 +64,13 @@ async def _resolve_eligible_products(
             422, "One or more selected products do not exist or are inactive"
         )
 
+    if campaign_type == CampaignType.DISCOUNT and any(
+        product.pricing_mode == "usdt" for product in products
+    ):
+        raise HTTPException(
+            422, "USDT products cannot be selected for discount campaigns"
+        )
+
     return products
 
 async def _resolve_reward_product(
@@ -96,6 +103,11 @@ async def _resolve_reward_product(
     )
     if product is None:
         raise HTTPException(422, "Reward product does not exist or is inactive")
+
+    if product.pricing_mode == "usdt":
+        raise HTTPException(
+            422, "USDT products cannot be used as campaign reward products"
+        )
 
     if campaign_type == CampaignType.LUCKY_DRAW:
         if reward_quantity != 1:

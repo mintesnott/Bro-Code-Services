@@ -7,8 +7,8 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 
-from bot.api import Backend
 from bot import keyboards as kb
+from bot.api import Backend
 from bot.catalog_image import render_catalog_images
 from bot.handlers import _available_product_groups
 from bot.store import Store

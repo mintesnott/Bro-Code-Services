@@ -1,7 +1,8 @@
-from sqlalchemy import select
 from decimal import Decimal
-from app.models.order import OrderItem
 
+from sqlalchemy import select
+
+from app.models.order import OrderItem
 from tests.helpers import API, register_customer
 
 
@@ -748,6 +749,15 @@ async def test_mobile_card_cart_can_update_face_value(
         json={"quantity": 2},
     )
     assert invalid.status_code == 422
+
+    invalid_usdt_amount = await client.patch(
+        f"{API}/bot/cart/items/{item_id}",
+        params={"telegram_id": 1001},
+        headers=bot_h,
+        json={"usdt_amount": "10"},
+    )
+    assert invalid_usdt_amount.status_code == 422
+    assert "only valid for USDT" in invalid_usdt_amount.text
 
 
 async def test_mobile_card_cart_checkout_preserves_pricing_snapshots(

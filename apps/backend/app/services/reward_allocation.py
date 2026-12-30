@@ -1,6 +1,10 @@
 import uuid
 from datetime import UTC, datetime
 
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.customer import Customer
 from app.models.order import Order, OrderStatus
 from app.models.reward_notification import RewardCustomerNotificationOutbox
@@ -17,9 +21,6 @@ from app.services.public_activity import enqueue_public_activity
 from app.services.reward_claims import create_reward_delivery
 from app.services.rewards import _lock_campaign, reserve_budget, spend_budget
 from app.services.wallet import get_or_create_wallet_account, post_wallet_transaction
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 ALLOCATED_CLAIM_STATUSES = (
     RewardClaimStatus.RESERVED,

@@ -449,7 +449,7 @@ def test_catalogue_image_height_is_bounded_for_very_long_product_names():
 
 
 def test_catalogue_image_pages_receive_total_product_count(monkeypatch):
-    import bot.catalog_image as catalog_image
+    from bot import catalog_image
 
     calls = []
 
@@ -755,3 +755,89 @@ def test_ethiopian_phone_validator_rejects_invalid_formats(value, kind):
     from bot.handlers import _valid_ethiopian_phone
 
     assert not _valid_ethiopian_phone(value, kind)
+
+
+@pytest.mark.parametrize(
+    ("field_type", "invalid_value"),
+    [
+        ("bep20_address", "6566"),
+        ("polygon_address", "not-a-wallet-address"),
+    ],
+)
+def test_checkout_rejects_invalid_crypto_addresses(
+    monkeypatch, field_type, invalid_value
+):
+    from types import SimpleNamespace
+
+    from bot import handlers
+
+    responses = []
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_start_fields(target, state, lang):
+        raise AssertionError("Invalid address must not advance checkout")
+
+    class FakeMessage:
+        text = invalid_value
+        from_user = SimpleNamespace(id=12345)
+
+        async def answer(self, text):
+            responses.append(text)
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_start_product_fields", fake_start_fields)
+
+    state = FakeState({
+        "fields": [{"key": "wallet", "type": field_type}],
+        "index": 0,
+        "answers": {},
+    })
+
+    asyncio.run(handlers.got_field(FakeMessage(), state, object()))
+
+    assert state.data["index"] == 0
+    assert state.data["answers"] == {}
+    assert responses == [t("en", "crypto_address_invalid")]
+
+
+@pytest.mark.parametrize(
+    "field_type",
+    ["bep20_address", "polygon_address"],
+)
+def test_checkout_accepts_valid_crypto_addresses(monkeypatch, field_type):
+    from types import SimpleNamespace
+
+    from bot import handlers
+
+    address = "0x" + "a" * 40
+    started = []
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_start_fields(target, state, lang):
+        started.append(True)
+
+    class FakeMessage:
+        text = address
+        from_user = SimpleNamespace(id=12345)
+
+        async def answer(self, text):
+            raise AssertionError(f"Unexpected validation error: {text}")
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_start_product_fields", fake_start_fields)
+
+    state = FakeState({
+        "fields": [{"key": "wallet", "type": field_type}],
+        "index": 0,
+        "answers": {},
+    })
+
+    asyncio.run(handlers.got_field(FakeMessage(), state, object()))
+
+    assert state.data["index"] == 1
+    assert state.data["answers"] == {"wallet": address}
+    assert started == [True]

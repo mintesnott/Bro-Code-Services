@@ -3,8 +3,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select, update
+
 from app.core.config import settings
-from app.models import Customer, Order
+from app.models import Category, Customer, Order, Product
 from app.models.banking import BankTransaction
 from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
@@ -16,8 +18,6 @@ from app.models.rewards import (
     RewardType,
 )
 from app.services.rewards import create_customer_claim
-from sqlalchemy import select, update
-
 from tests.helpers import (
     API,
     claim,
@@ -422,11 +422,12 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
     from datetime import datetime
     from decimal import Decimal
 
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
-    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-ENRICH-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -473,11 +474,12 @@ async def test_duplicate_ingestion_accepts_different_cbe_receipt_id_for_same_ref
     from datetime import datetime
     from decimal import Decimal
 
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
-    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-CONFLICT-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -533,11 +535,12 @@ async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified
     from datetime import datetime
     from decimal import Decimal
 
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
-    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-UPGRADE-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -648,6 +651,78 @@ async def test_two_orders_claiming_one_transaction_simultaneously(client, bot_h,
     )
     assert all(r.status_code == 201 for r in results)
     assert sorted(r.json()["payment"]["status"] for r in results) == ["needs_review", "verified"]
+
+
+async def test_late_usdt_payment_approval_commits_fractional_inventory(
+    client, bot_h, super_h, db
+):
+    category = Category(name="USDT", slug="usdt")
+    product = Product(
+        category=category,
+        name="USDT Late Payment Test",
+        pricing_mode="usdt",
+        price=None,
+        cost_price=None,
+        usdt_rate=Decimal("150.000000"),
+        currency="ETB",
+        discount_percent=Decimal("0.00"),
+        stock_quantity=Decimal("10.000000"),
+        reserved_quantity=Decimal("0.000000"),
+        input_fields=None,
+    )
+    db.add_all([category, product])
+    await db.commit()
+    await db.refresh(product)
+
+    amount = Decimal("1.234567")
+    order_response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(product.id),
+                "quantity": 1,
+                "usdt_amount": str(amount),
+                "customer_input": {},
+            }],
+        },
+    )
+    assert order_response.status_code == 201, order_response.text
+    order = order_response.json()
+    assert Decimal(order["total_amount"]) == Decimal(186)
+
+    await db.execute(
+        update(Order)
+        .where(Order.order_number == order["order_number"])
+        .values(expires_at=datetime.now(UTC) - timedelta(minutes=1))
+    )
+    await db.commit()
+
+    expired = await get_order(client, bot_h, order["order_number"])
+    assert expired["status"] == "expired"
+
+    claim_response = await claim(
+        client, bot_h, order["order_number"], "LATEUSDT0001"
+    )
+    assert claim_response.status_code == 201, claim_response.text
+
+    [payment] = await pending_review(client, super_h, status="pending")
+    approval = await client.post(
+        f"{API}/admin/payments/{payment['id']}/approve",
+        json={"note": "Late USDT payment confirmed"},
+        headers=super_h,
+    )
+
+    assert approval.status_code == 200, approval.text
+    assert approval.json()["status"] == "verified"
+    assert approval.json()["verification_method"] == "override"
+    assert (await get_order(client, bot_h, order["order_number"]))["status"] == "paid"
+
+    await db.refresh(product)
+    assert product.stock_quantity == Decimal("8.765433")
+    assert product.reserved_quantity == Decimal("0.000000")
+    assert product.available_quantity == Decimal("8.765433")
 
 
 async def test_late_payment_approval_commits_inventory_when_stock_is_available(
@@ -1207,6 +1282,8 @@ async def test_rejecting_discounted_order_releases_reward_reservation(
 async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit(
     client, bot_h, device_h, db
 ):
+    from sqlalchemy import select
+
     from app.models import (
         Customer,
         WalletAccount,
@@ -1214,7 +1291,6 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
         WalletDepositStatus,
         WalletTransaction,
     )
-    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)
@@ -1270,6 +1346,8 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
 async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     client, bot_h, device_h, db
 ):
+    from sqlalchemy import select
+
     from app.core.security import hash_device_key
     from app.models import (
         BankTransaction,
@@ -1283,7 +1361,6 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     )
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
-    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)

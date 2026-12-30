@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from html import escape
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
@@ -28,9 +29,17 @@ def _notification_message(item: dict, lang: str) -> tuple[str, InlineKeyboardMar
     product_id = str(snapshot["product_id"])
     name = format_product_name(snapshot.get("name") or "Product")
     description = render_product_description(snapshot.get("description"))
-    price = escape(money(snapshot.get("price", "0")))
-    currency = escape(str(snapshot.get("currency") or "ETB"))
-    quantity = int(snapshot.get("available_quantity") or 0)
+    is_usdt = snapshot.get("pricing_mode") == "usdt"
+    if is_usdt:
+        rate = money(snapshot.get("usdt_rate") or "0")
+        price = escape(f"1 USDT = {rate}")
+        currency = "ETB"
+        balance = Decimal(str(snapshot.get("available_quantity") or "0"))
+        quantity = f"{format(balance.normalize(), 'f')} USDT"
+    else:
+        price = escape(money(snapshot.get("price", "0")))
+        currency = escape(str(snapshot.get("currency") or "ETB"))
+        quantity = int(snapshot.get("available_quantity") or 0)
 
     icon_key = visual_key_for_name(snapshot.get("name"), default="products")
     icon = custom_emoji(icon_key)
@@ -56,16 +65,18 @@ def _notification_message(item: dict, lang: str) -> tuple[str, InlineKeyboardMar
         quantity=quantity,
     )
 
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=button_text(t(lang, "btn_buy_now")),
-                    callback_data=f"buy:{product_id}",
-                    icon_custom_emoji_id=button_icon("cart"),
-                    style="primary",
-                )
-            ],
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=button_text(t(lang, "btn_buy_now")),
+                callback_data=f"buy:{product_id}",
+                icon_custom_emoji_id=button_icon("cart"),
+                style="primary",
+            )
+        ]
+    ]
+    if not is_usdt:
+        rows.append(
             [
                 InlineKeyboardButton(
                     text=button_text(t(lang, "btn_gift_product")),
@@ -73,16 +84,18 @@ def _notification_message(item: dict, lang: str) -> tuple[str, InlineKeyboardMar
                     icon_custom_emoji_id=button_icon("gift_product"),
                     style="success",
                 )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=button_text(t(lang, "btn_menu")),
-                    callback_data="menu:home",
-                    icon_custom_emoji_id=button_icon("navigation"),
-                )
-            ],
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=button_text(t(lang, "btn_menu")),
+                callback_data="menu:home",
+                icon_custom_emoji_id=button_icon("navigation"),
+            )
         ]
     )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     return message, keyboard
 
 

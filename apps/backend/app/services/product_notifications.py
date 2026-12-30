@@ -32,14 +32,30 @@ async def record_product_notification_event(
             "Product notification events require an active, available product"
         )
 
+    is_usdt = product.pricing_mode == "usdt"
+    available_quantity = (
+        format(Decimal(product.available_quantity), "f")
+        if is_usdt
+        else int(product.available_quantity)
+    )
     snapshot = {
         "product_id": str(product.id),
         "name": product.name,
         "description": product.description,
-        "price": str(Decimal(product.price)),
+        "price": (
+            None
+            if is_usdt or product.price is None
+            else str(Decimal(product.price))
+        ),
         "currency": product.currency,
-        "available_quantity": product.available_quantity,
+        "available_quantity": available_quantity,
         "details": product.details,
+        "pricing_mode": product.pricing_mode,
+        "usdt_rate": (
+            str(Decimal(product.usdt_rate))
+            if is_usdt and product.usdt_rate is not None
+            else None
+        ),
     }
 
     event = ProductNotificationEvent(

@@ -3,7 +3,9 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from app.models import Order
+from sqlalchemy import select, update
+
+from app.models import Category, Order, Product
 from app.models.admin_assignment import OrderAssignment
 from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
@@ -13,8 +15,6 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
-from sqlalchemy import select, update
-
 from tests.helpers import (
     API,
     claim,
@@ -822,6 +822,121 @@ async def test_mobile_card_face_value_is_reserved_and_released(
     assert catalog.p5.stock_quantity == 500
     assert catalog.p5.reserved_quantity == 0
     assert catalog.p5.available_quantity == 500
+
+
+async def _place_usdt_order(client, bot_h, db, amount="1.234567"):
+    category = Category(name="USDT", slug="usdt")
+    product = Product(
+        category=category,
+        name="USDT Test Product",
+        pricing_mode="usdt",
+        price=None,
+        cost_price=None,
+        usdt_rate=Decimal("150.000000"),
+        currency="ETB",
+        discount_percent=Decimal("0.00"),
+        stock_quantity=Decimal("10.000000"),
+        reserved_quantity=Decimal("0.000000"),
+        input_fields=None,
+    )
+    db.add_all([category, product])
+    await db.commit()
+    await db.refresh(product)
+
+    await register_customer(client, bot_h)
+    response = await client.post(
+        f"{API}/bot/orders",
+        headers=bot_h,
+        json={
+            "telegram_id": 1001,
+            "items": [{
+                "product_id": str(product.id),
+                "quantity": 1,
+                "usdt_amount": amount,
+                "customer_input": {},
+            }],
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json(), product
+
+
+async def test_usdt_inventory_reserves_and_releases_fractional_amount(
+    client, bot_h, db
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import release_order_inventory
+
+    created, product = await _place_usdt_order(client, bot_h, db)
+    amount = Decimal("1.234567")
+
+    assert Decimal(created["total_amount"]) == Decimal(186)
+    await db.refresh(product)
+    assert product.stock_quantity == Decimal("10.000000")
+    assert product.reserved_quantity == amount
+    assert product.available_quantity == Decimal("8.765433")
+
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+    await release_order_inventory(db, order)
+    await db.flush()
+    await db.refresh(product)
+
+    assert order.inventory_status == InventoryStatus.RELEASED
+    assert product.stock_quantity == Decimal("10.000000")
+    assert product.reserved_quantity == Decimal("0.000000")
+    assert product.available_quantity == Decimal("10.000000")
+
+
+async def test_usdt_inventory_commit_deducts_fractional_amount(
+    client, bot_h, db
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import commit_order_inventory
+
+    created, product = await _place_usdt_order(client, bot_h, db)
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+
+    await commit_order_inventory(db, order)
+    await db.flush()
+    await db.refresh(product)
+
+    assert order.inventory_status == InventoryStatus.COMMITTED
+    assert product.stock_quantity == Decimal("8.765433")
+    assert product.reserved_quantity == Decimal("0.000000")
+    assert product.available_quantity == Decimal("8.765433")
+
+
+async def test_usdt_late_commit_reacquires_fractional_amount(
+    client, bot_h, db
+):
+    from app.models.order import InventoryStatus
+    from app.services.inventory import (
+        commit_late_order_inventory,
+        release_order_inventory,
+    )
+
+    created, product = await _place_usdt_order(client, bot_h, db)
+    order = await db.scalar(
+        select(Order).where(Order.order_number == created["order_number"])
+    )
+
+    await release_order_inventory(db, order)
+    await db.flush()
+    await db.refresh(product)
+    assert product.reserved_quantity == Decimal("0.000000")
+
+    await commit_late_order_inventory(db, order)
+    await db.flush()
+    await db.refresh(product)
+
+    assert order.inventory_status == InventoryStatus.COMMITTED
+    assert product.stock_quantity == Decimal("8.765433")
+    assert product.reserved_quantity == Decimal("0.000000")
+    assert product.available_quantity == Decimal("8.765433")
 
 
 async def test_mobile_card_commit_deducts_face_value_from_stock(

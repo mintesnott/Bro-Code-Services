@@ -5,6 +5,7 @@ from app.models import (
     ProductNotificationEvent,
     ProductNotificationOutbox,
 )
+from app.models.catalog import Category
 from tests.helpers import API, place_order
 
 
@@ -169,7 +170,7 @@ async def test_back_in_stock_event_only_on_zero_to_positive_transition(
     response = await client.patch(
         f"{API}/admin/products/{catalog.p5.id}",
         headers=super_h,
-        json={"name": "Renamed Product", "price": "8.00"},
+        json={"name": "Renamed Product", "price": "8.00", "cost_price": "5.00"},
     )
     assert response.status_code == 200, response.text
 
@@ -238,3 +239,41 @@ async def test_notification_recipients_include_opted_out_and_exclude_blocked(
     assert response.status_code == 200, response.text
     assert set(response.json()) == {opted_in.telegram_id, opted_out.telegram_id}
     assert blocked.telegram_id not in response.json()
+
+
+async def test_usdt_product_notification_snapshot_preserves_decimal_balance(
+    client, db, super_h, catalog
+):
+    await _add_customers(db)
+
+    usdt_category = Category(name="USDT", slug="usdt")
+    db.add(usdt_category)
+    await db.commit()
+    await db.refresh(usdt_category)
+
+    response = await client.post(
+        f"{API}/admin/products",
+        headers=super_h,
+        json={
+            "category_id": str(usdt_category.id),
+            "name": "USDT Balance",
+            "pricing_mode": "usdt",
+            "price": None,
+            "usdt_rate": "150.000000",
+            "discount_percent": "0",
+            "currency": "ETB",
+            "stock_quantity": "1.234567",
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    event = await db.scalar(
+        select(ProductNotificationEvent).where(
+            ProductNotificationEvent.product_id == response.json()["id"]
+        )
+    )
+    assert event is not None
+    assert event.product_snapshot["pricing_mode"] == "usdt"
+    assert event.product_snapshot["price"] is None
+    assert event.product_snapshot["usdt_rate"] == "150.000000"
+    assert event.product_snapshot["available_quantity"] == "1.234567"

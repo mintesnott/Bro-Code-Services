@@ -3,7 +3,6 @@ from datetime import timedelta
 
 from app.models.public_activity import PublicActivityOutbox
 from app.services.orders import now_utc
-
 from tests.helpers import API
 
 

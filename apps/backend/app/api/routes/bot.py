@@ -2,8 +2,15 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
+
+from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
@@ -60,6 +67,7 @@ from app.schemas.order import (
     CartItemUpdateIn,
     CartOut,
     CartRewardPreviewIn,
+    CustomerCryptoAddressesUpdate,
     CustomerOut,
     CustomerUpsert,
     OrderCreate,
@@ -99,7 +107,6 @@ from app.schemas.wallet import (
     WalletTransactionOut,
 )
 from app.services.admin_assignments import assign_paid_order, configured_admin_ids
-from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
 from app.services.catalog import category_chain_active
 from app.services.cbe_receipts import (
     CBEReceipt,
@@ -146,11 +153,6 @@ from app.services.wallet_deposits import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -733,6 +735,7 @@ async def list_lucky_draws(db: DbSession):
             RewardCampaign.starts_at <= now,
             RewardCampaign.ends_at > now,
             Product.is_active.is_(True),
+            Product.pricing_mode != "usdt",
             Product.stock_quantity - Product.reserved_quantity >= 1,
         )
         .group_by(RewardCampaign.id, Product.name)
@@ -1084,11 +1087,31 @@ async def profile(telegram_id: int, db: DbSession):
         full_name=customer.full_name,
         telegram_username=customer.telegram_username,
         phone=customer.phone,
+        bep20_address=customer.bep20_address,
+        polygon_address=customer.polygon_address,
         telegram_id=telegram_id,
         member_since=customer.created_at,
         orders_total=sum(counts.values()),
         orders_completed=counts.get(OrderStatus.COMPLETED, 0),
     )
+
+
+@router.put("/profile/crypto-addresses")
+async def update_profile_crypto_addresses(
+    payload: CustomerCryptoAddressesUpdate, db: DbSession
+):
+    customer = await _customer(db, payload.telegram_id)
+    fields = payload.model_fields_set
+    if "bep20_address" in fields:
+        customer.bep20_address = payload.bep20_address
+    if "polygon_address" in fields:
+        customer.polygon_address = payload.polygon_address
+    await db.commit()
+    await db.refresh(customer)
+    return {
+        "bep20_address": customer.bep20_address,
+        "polygon_address": customer.polygon_address,
+    }
 
 
 # ------------------------------------------------------------------ orders
@@ -1165,7 +1188,28 @@ def _cart_line_unit_price(
     face_value: int | None,
     quantity: int,
     is_gift: bool = False,
+    usdt_amount: Decimal | None = None,
 ) -> Decimal:
+    if product.pricing_mode == "usdt":
+        if product.currency != "ETB":
+            raise HTTPException(422, "USDT products must use ETB.")
+        if product.usdt_rate is None or product.usdt_rate <= 0:
+            raise HTTPException(422, "USDT product rate is not configured.")
+        if usdt_amount is None or usdt_amount < Decimal(1):
+            raise HTTPException(422, "USDT amount must be at least 1.")
+        if usdt_amount.as_tuple().exponent < -6:
+            raise HTTPException(422, "USDT amount supports up to 6 decimal places.")
+        if quantity != 1 or face_value is not None:
+            raise HTTPException(422, "USDT orders must use one amount and quantity 1.")
+        if is_gift:
+            raise HTTPException(422, "USDT products cannot be ordered as gifts.")
+        return (usdt_amount * product.usdt_rate).quantize(
+            Decimal(1), rounding=ROUND_CEILING
+        )
+
+    if usdt_amount is not None:
+        raise HTTPException(422, "USDT amount is only valid for USDT products.")
+
     if product.pricing_mode == "mobile_card":
         if product.currency != "ETB":
             raise HTTPException(422, "Mobile Cards must use ETB.")
@@ -1179,7 +1223,7 @@ def _cart_line_unit_price(
         discount = Decimal(product.discount_percent)
         return (
             Decimal(face_value)
-            * (Decimal("1") - discount / Decimal("100"))
+            * (Decimal(1) - discount / Decimal(100))
         ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     if face_value is not None:
@@ -1198,7 +1242,11 @@ def _cart_response(cart: Cart) -> CartOut:
             continue
         currency = currency or product.currency
         unit_price = _cart_line_unit_price(
-            product, line.face_value, line.quantity, line.is_gift
+            product,
+            line.face_value,
+            line.quantity,
+            line.is_gift,
+            line.usdt_amount,
         )
         subtotal += unit_price * line.quantity
         items.append(CartItemOut(
@@ -1210,6 +1258,13 @@ def _cart_response(cart: Cart) -> CartOut:
             currency=product.currency,
             quantity=line.quantity,
             face_value=line.face_value,
+            usdt_amount=line.usdt_amount,
+            usdt_rate=(
+                product.usdt_rate if product.pricing_mode == "usdt" else None
+            ),
+            payable_etb=(
+                unit_price if product.pricing_mode == "usdt" else None
+            ),
             discount_percent=(
                 product.discount_percent
                 if product.pricing_mode == "mobile_card"
@@ -1302,7 +1357,11 @@ async def preview_cart_reward(payload: CartRewardPreviewIn, db: DbSession):
     subtotal = Decimal("0.00")
     for line in cart.items:
         unit_price = _cart_line_unit_price(
-            line.product, line.face_value, line.quantity, line.is_gift
+            line.product,
+            line.face_value,
+            line.quantity,
+            line.is_gift,
+            line.usdt_amount,
         )
         subtotal += unit_price * line.quantity
         preview_items.append(
@@ -1368,7 +1427,11 @@ async def preview_order_reward(payload: OrderRewardPreviewIn, db: DbSession):
         _validated_product_input(product, line.customer_input)
         currencies.add(product.currency)
         unit_price = _cart_line_unit_price(
-            product, line.face_value, line.quantity, line.is_gift
+            product,
+            line.face_value,
+            line.quantity,
+            line.is_gift,
+            line.usdt_amount,
         )
         subtotal += unit_price * line.quantity
         preview_items.append(
@@ -1420,7 +1483,11 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
 
     customer_input = _validated_product_input(product, payload.customer_input)
     _cart_line_unit_price(
-        product, payload.face_value, payload.quantity, payload.is_gift
+        product,
+        payload.face_value,
+        payload.quantity,
+        payload.is_gift,
+        payload.usdt_amount,
     )
     recipient_data = await _resolve_gift_recipient(
         db,
@@ -1452,6 +1519,18 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
             if line.product_id == product.id
         ) + (0 if existing else payload.face_value)
         stock_label = "ETB of Mobile Card face value"
+    elif product.pricing_mode == "usdt":
+        total_product_quantity = sum(
+            (
+                line.usdt_amount or Decimal(0)
+                for line in cart.items
+                if line.product_id == product.id and line.id != (
+                    existing.id if existing else None
+                )
+            ),
+            Decimal(0),
+        ) + payload.usdt_amount
+        stock_label = "USDT"
     else:
         total_product_quantity = sum(
             line.quantity for line in cart.items if line.product_id == product.id
@@ -1466,13 +1545,17 @@ async def add_cart_item(payload: CartItemAddIn, telegram_id: int, db: DbSession)
             )
 
     if existing:
-        if product.pricing_mode != "mobile_card":
+        if product.pricing_mode == "usdt":
+            existing.quantity = 1
+            existing.usdt_amount = payload.usdt_amount
+        elif product.pricing_mode != "mobile_card":
             existing.quantity += payload.quantity
     else:
         cart.items.append(CartItem(
             product_id=product.id,
-            quantity=payload.quantity,
+            quantity=1 if product.pricing_mode == "usdt" else payload.quantity,
             face_value=payload.face_value,
+            usdt_amount=payload.usdt_amount,
             customer_input=customer_input,
             is_gift=payload.is_gift,
             recipient_data=recipient_data,
@@ -1497,6 +1580,8 @@ async def update_cart_item(
         raise HTTPException(404, "Cart item not found")
 
     if line.product.pricing_mode == "mobile_card":
+        if payload.usdt_amount is not None:
+            raise HTTPException(422, "USDT amount is only valid for USDT products.")
         if payload.quantity is not None and payload.quantity != 1:
             raise HTTPException(422, "Mobile Cards must have quantity 1.")
         if payload.is_gift is True or line.is_gift:
@@ -1520,7 +1605,49 @@ async def update_cart_item(
                     f"Only {available} ETB of Mobile Card face value are currently available",
                 )
         line.face_value = new_face_value
+    elif line.product.pricing_mode == "usdt":
+        if payload.face_value is not None:
+            raise HTTPException(422, "Face value is only valid for Mobile Cards.")
+        if payload.quantity is not None and payload.quantity != 1:
+            raise HTTPException(422, "USDT orders must have quantity 1.")
+        if line.is_gift or payload.is_gift is True:
+            raise HTTPException(422, "USDT products cannot be ordered as gifts.")
+        if payload.saved_recipient_id is not None or payload.recipient_data is not None:
+            raise HTTPException(422, "USDT products cannot have gift recipients.")
+
+        new_usdt_amount = (
+            payload.usdt_amount
+            if payload.usdt_amount is not None
+            else line.usdt_amount
+        )
+        _cart_line_unit_price(
+            line.product, None, 1, False, new_usdt_amount
+        )
+
+        if line.product.stock_quantity is not None:
+            available = max(
+                line.product.stock_quantity
+                - (line.product.reserved_quantity or Decimal(0)),
+                Decimal(0),
+            )
+            other_usdt_amount = sum(
+                (
+                    item.usdt_amount or Decimal(0)
+                    for item in cart.items
+                    if item.product_id == line.product_id and item.id != line.id
+                ),
+                Decimal(0),
+            )
+            if other_usdt_amount + new_usdt_amount > available:
+                raise HTTPException(
+                    409, f"Only {available} USDT are currently available"
+                )
+
+        line.quantity = 1
+        line.usdt_amount = new_usdt_amount
     else:
+        if payload.usdt_amount is not None:
+            raise HTTPException(422, "USDT amount is only valid for USDT products.")
         if payload.face_value is not None:
             raise HTTPException(422, "Face value is only valid for Mobile Cards.")
         if payload.quantity is not None:
@@ -1747,6 +1874,7 @@ async def checkout_cart(payload: CartCheckoutIn, db: DbSession):
                 product_id=line.product_id,
                 quantity=line.quantity,
                 face_value=line.face_value,
+                usdt_amount=line.usdt_amount,
                 customer_input=line.customer_input or {},
                 is_gift=line.is_gift,
                 recipient_data=line.recipient_data if line.is_gift else None,

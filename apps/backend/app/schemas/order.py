@@ -31,6 +31,9 @@ class OrderItemIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
     face_value: int | None = Field(default=None, ge=50)
+    usdt_amount: Decimal | None = Field(
+        default=None, ge=1, max_digits=18, decimal_places=6
+    )
     customer_input: dict[str, str] = Field(default_factory=dict)
     is_gift: bool = False
     recipient_data: dict[str, str] | None = None
@@ -48,6 +51,10 @@ class OrderItemIn(BaseModel):
             )
         if not self.is_gift and (has_data or has_saved_id):
             raise ValueError("Recipient details are only allowed for gift items")
+        if self.usdt_amount is not None and (
+            self.quantity != 1 or self.face_value is not None or self.is_gift
+        ):
+            raise ValueError("USDT items require quantity 1 and cannot be face-value or gift items")
         return self
 
 
@@ -67,6 +74,9 @@ class OrderItemOut(BaseModel):
     unit_price: Decimal
     quantity: int
     face_value: int | None = None
+    usdt_amount: Decimal | None = None
+    usdt_rate_snapshot: Decimal | None = None
+    payable_etb_snapshot: Decimal | None = None
     discount_percent_snapshot: Decimal | None = None
     customer_input: dict | None
     is_gift: bool
@@ -137,6 +147,9 @@ class CartItemAddIn(BaseModel):
     product_id: uuid.UUID
     quantity: int = Field(default=1, ge=1, le=20)
     face_value: int | None = Field(default=None, ge=50)
+    usdt_amount: Decimal | None = Field(
+        default=None, ge=1, max_digits=18, decimal_places=6
+    )
     customer_input: dict[str, str] = Field(default_factory=dict)
     is_gift: bool = False
     recipient_data: dict[str, str] | None = None
@@ -154,12 +167,19 @@ class CartItemAddIn(BaseModel):
             )
         if not self.is_gift and (has_data or has_saved_id):
             raise ValueError("Recipient details are only allowed for gift items")
+        if self.usdt_amount is not None and (
+            self.quantity != 1 or self.face_value is not None or self.is_gift
+        ):
+            raise ValueError("USDT items require quantity 1 and cannot be face-value or gift items")
         return self
 
 
 class CartItemUpdateIn(BaseModel):
     quantity: int | None = Field(default=None, ge=1, le=20)
     face_value: int | None = Field(default=None, ge=50)
+    usdt_amount: Decimal | None = Field(
+        default=None, ge=1, max_digits=18, decimal_places=6
+    )
     customer_input: dict[str, str] | None = None
     is_gift: bool | None = None
     recipient_data: dict[str, str] | None = None
@@ -170,6 +190,7 @@ class CartItemUpdateIn(BaseModel):
         if all(value is None for value in (
             self.quantity,
             self.face_value,
+            self.usdt_amount,
             self.customer_input,
             self.is_gift,
             self.recipient_data,
@@ -190,6 +211,9 @@ class CartItemOut(BaseModel):
     pricing_mode: str = "fixed"
     unit_price: Decimal
     face_value: int | None = None
+    usdt_amount: Decimal | None = None
+    usdt_rate: Decimal | None = None
+    payable_etb: Decimal | None = None
     discount_percent: Decimal | None = None
     currency: str
     quantity: int
@@ -197,8 +221,8 @@ class CartItemOut(BaseModel):
     is_gift: bool
     recipient_data: dict[str, str] | None
     input_fields: list[dict]
-    stock_quantity: int | None
-    available_quantity: int | None
+    stock_quantity: Decimal | None
+    available_quantity: Decimal | None
 
 
 class CartOut(BaseModel):
@@ -294,10 +318,26 @@ class BotInfo(BaseModel):
     order_expiry_minutes: int
 
 
+class CustomerCryptoAddressesUpdate(BaseModel):
+    telegram_id: int
+    bep20_address: str | None = Field(default=None, max_length=42)
+    polygon_address: str | None = Field(default=None, max_length=42)
+
+    @model_validator(mode="after")
+    def validate_evm_addresses(self):
+        for field_name in ("bep20_address", "polygon_address"):
+            address = getattr(self, field_name)
+            if address is not None and not re.fullmatch(r"0x[a-fA-F0-9]{40}", address):
+                raise ValueError(f"{field_name} must be a 42-character EVM address")
+        return self
+
+
 class BotProfile(BaseModel):
     full_name: str
     telegram_username: str | None
     phone: str | None
+    bep20_address: str | None = None
+    polygon_address: str | None = None
     telegram_id: int
     member_since: datetime
     orders_total: int

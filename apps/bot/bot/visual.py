@@ -172,15 +172,8 @@ def custom_emoji(name: str) -> str:
 
 
 def format_product_name(name: str | None) -> str:
-    """Escape product names and render USDT with its custom letter emojis."""
-    parts = re.split(r"(USDT)", name or "", flags=re.IGNORECASE)
-
-    return "".join(
-        "".join(custom_emoji(f"letter_{letter.lower()}") for letter in part)
-        if part.upper() == "USDT"
-        else escape(part)
-        for part in parts
-    )
+    """HTML-escape product names for Telegram messages."""
+    return escape(name or "")
 
 
 def button_text(text: str) -> str:

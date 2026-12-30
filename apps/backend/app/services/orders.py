@@ -2,7 +2,13 @@ import hashlib
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+
+from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.models import (
@@ -22,13 +28,8 @@ from app.models.rewards import (
     RewardType,
 )
 from app.schemas.order import OrderCreate
-from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
 from app.services.catalog import category_chain_active
 from app.services.public_activity import enqueue_public_activity
-from fastapi import HTTPException
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I confusion
 
@@ -183,6 +184,23 @@ async def calculate_reward_discount(
     Cart preview calls this without locks. Checkout calls it with locks and
     attaches the returned claim to the newly-created order afterward.
     """
+    product_ids = {
+        item.product_id
+        for item in items
+        if getattr(item, "product_id", None) is not None
+    }
+    pricing_modes = {}
+    if product_ids:
+        pricing_modes = dict(
+            (
+                await db.execute(
+                    select(Product.id, Product.pricing_mode).where(
+                        Product.id.in_(product_ids)
+                    )
+                )
+            ).all()
+        )
+
     if not raw_code.strip():
         raise _reward_unavailable(422, "Reward code cannot be blank.")
 
@@ -258,7 +276,13 @@ async def calculate_reward_discount(
                 else item.product.price
             ) * item.quantity
             for item in items
-            if not eligible_product_ids or item.product_id in eligible_product_ids
+            if (
+                pricing_modes.get(item.product_id) != "usdt"
+                and (
+                    not eligible_product_ids
+                    or item.product_id in eligible_product_ids
+                )
+            )
         ),
         Decimal("0.00"),
     )
@@ -381,7 +405,46 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
                 )
             normalized_recipient = None
 
-        if product.pricing_mode == "mobile_card":
+        item_usdt_amount = None
+        item_usdt_rate = None
+        item_payable_etb = None
+
+        if product.pricing_mode == "usdt":
+            if product.currency != "ETB":
+                raise HTTPException(422, "USDT products must use ETB.")
+            if product.usdt_rate is None or Decimal(product.usdt_rate) <= 0:
+                raise HTTPException(422, "The USDT product rate is invalid.")
+            if line.usdt_amount is None:
+                raise HTTPException(422, "Enter a USDT amount of at least 1.")
+            if line.quantity != 1:
+                raise HTTPException(422, "USDT products must have a quantity of one.")
+            if line.face_value is not None:
+                raise HTTPException(422, "Face value is not supported for USDT products.")
+            if line.is_gift:
+                raise HTTPException(422, "USDT products cannot be ordered as gifts.")
+
+            item_usdt_amount = Decimal(line.usdt_amount)
+            if item_usdt_amount < Decimal(1):
+                raise HTTPException(422, "The minimum USDT purchase is 1 USDT.")
+            if item_usdt_amount != item_usdt_amount.quantize(Decimal("0.000001")):
+                raise HTTPException(
+                    422, "USDT amount supports up to 6 decimal places."
+                )
+
+            item_usdt_rate = Decimal(product.usdt_rate)
+            item_payable_etb = (
+                item_usdt_amount * item_usdt_rate
+            ).to_integral_value(rounding=ROUND_CEILING)
+
+            unit_price = item_payable_etb
+            quantity = 1
+            discount_snapshot = None
+            buying_cost_snapshot = None
+            item_face_value = None
+
+        elif product.pricing_mode == "mobile_card":
+            if line.usdt_amount is not None:
+                raise HTTPException(422, "USDT amount is only supported for USDT products.")
             if product.currency != "ETB":
                 raise HTTPException(422, "Mobile Cards must use ETB")
             if line.face_value is None:
@@ -394,7 +457,7 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
             face_value = Decimal(line.face_value)
             discount_percent = Decimal(product.discount_percent)
             selling_price = (
-                face_value * (Decimal("1") - discount_percent / Decimal("100"))
+                face_value * (Decimal(1) - discount_percent / Decimal(100))
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             buying_cost = (
                 selling_price * Decimal("0.80")
@@ -411,6 +474,10 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
         else:
             if line.face_value is not None:
                 raise HTTPException(422, "Face value is only supported for Mobile Cards")
+            if line.usdt_amount is not None:
+                raise HTTPException(422, "USDT amount is only supported for USDT products")
+            if product.price is None:
+                raise HTTPException(422, "The product price is not configured.")
 
             unit_price = product.price
             quantity = line.quantity
@@ -424,6 +491,9 @@ async def create_order(db: AsyncSession, customer: Customer, payload: OrderCreat
             unit_price=unit_price,
             quantity=quantity,
             face_value=item_face_value,
+            usdt_amount=item_usdt_amount,
+            usdt_rate_snapshot=item_usdt_rate,
+            payable_etb_snapshot=item_payable_etb,
             discount_percent_snapshot=discount_snapshot,
             buying_cost_snapshot=buying_cost_snapshot,
             customer_input=customer_input or None,

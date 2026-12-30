@@ -1,9 +1,10 @@
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
+
 from app.models.public_activity import PublicActivityOutbox
 from app.services.public_activity import enqueue_public_activity
-from sqlalchemy import select
 
 
 async def test_order_announcement_masks_order_number_and_keeps_allowed_fields(db):

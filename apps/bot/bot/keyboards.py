@@ -1,3 +1,5 @@
+from decimal import Decimal, InvalidOperation
+
 from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -294,7 +296,10 @@ def category_kb(
         2,
     )
     for product in detail["products"]:
-        available = int(product.get("available_quantity", 0))
+        try:
+            available = Decimal(str(product.get("available_quantity") or 0))
+        except InvalidOperation:
+            available = Decimal(0)
         stock_label = (
             t(lang, "stock_available", quantity=available)
             if available > 0 else t(lang, "stock_unavailable")
@@ -307,6 +312,18 @@ def category_kb(
             label = (
                 f"{product['name']} \u00b7 "
                 f"{t(lang, 'mobile_card_from_price')} \u00b7 {stock_label}"
+            )
+        elif product.get("pricing_mode") == "usdt":
+            available_text = format(available, "f")
+            if "." in available_text:
+                available_text = available_text.rstrip("0").rstrip(".")
+            stock_label = (
+                t(lang, "usdt_amount_available", amount=available_text)
+                if available > 0 else t(lang, "stock_unavailable")
+            )
+            label = (
+                f"{product['name']} \u00b7 "
+                f"{money(product.get('usdt_rate') or 0)} ETB/USDT \u00b7 {stock_label}"
             )
         else:
             label = f"{product['name']} \u00b7 {money(product['price'])} ETB \u00b7 {stock_label}"
@@ -336,12 +353,16 @@ def category_kb(
 
 def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
     rows = []
-    if int(product.get("available_quantity", 0)) > 0:
+    try:
+        available = Decimal(str(product.get("available_quantity") or 0))
+    except InvalidOperation:
+        available = Decimal(0)
+    if available > 0:
         rows.append([
             _btn(t(lang, "btn_buy_myself"), f"purchase:me:{product['id']}",
                  icon="buy_myself", style="primary")
         ])
-        if product.get("pricing_mode") != "mobile_card":
+        if product.get("pricing_mode") not in {"mobile_card", "usdt"}:
             rows.append([
                 _btn(t(lang, "btn_gift_product"), f"purchase:gift:{product['id']}",
                      icon="gift_product", style="success")
@@ -353,6 +374,14 @@ def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
     return _markup(rows)
 
 
+def usdt_amount_kb(lang: str, mode: str = "usdt") -> InlineKeyboardMarkup:
+    other_mode = "budget" if mode == "usdt" else "usdt"
+    other_label = t(lang, "usdt_mode_budget" if other_mode == "budget" else "usdt_mode_amount")
+    return _markup([
+        [_btn(other_label, f"usdtmode:{other_mode}", style="primary")],
+    ])
+
+
 def purchase_back_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
         [_btn(t(lang, "btn_back"), "purchase:back", icon="back")],
@@ -362,20 +391,20 @@ def purchase_back_kb(lang: str) -> InlineKeyboardMarkup:
 
 
 def purchase_method_kb(
-    lang: str, *, reward_applied: bool = False
+    lang: str, *, reward_applied: bool = False, allow_reward: bool = True
 ) -> InlineKeyboardMarkup:
     rows = [
         [_btn(t(lang, "btn_add_to_cart"), "purchase:cart",
               icon="cart", style="success")],
     ]
-    if reward_applied:
+    if allow_reward and reward_applied:
         rows.append([
             _btn(t(lang, "btn_change_reward"), "buynowreward",
                  icon="ticket"),
             _btn(t(lang, "btn_remove_reward"), "buynowreward:remove",
                  style="danger"),
         ])
-    else:
+    elif allow_reward:
         rows.append([
             _btn(t(lang, "btn_apply_reward"), "buynowreward",
                  icon="ticket", style="primary")
@@ -514,7 +543,11 @@ def cart_kb(
         item_id = str(item["id"])
         quantity = int(item["quantity"])
         controls = []
-        if item.get("pricing_mode") == "mobile_card":
+        if item.get("pricing_mode") == "usdt":
+            controls.append(
+                _btn(t(lang, "usdt_edit_amount"), f"carteditamount:{item_id}", style="primary")
+            )
+        elif item.get("pricing_mode") == "mobile_card":
             controls.append(
                 _btn(
                     t(lang, "mobile_card_edit_amount"),
@@ -526,19 +559,20 @@ def cart_kb(
             if quantity > 1:
                 controls.append(_btn("\u2212", f"cartdec:{item_id}", style="primary"))
             available = item.get("available_quantity")
-            if quantity < 20 and (available is None or quantity < int(available)):
+            if quantity < 20 and (available is None or Decimal(str(quantity)) < Decimal(str(available))):
                 controls.append(_btn("+", f"cartinc:{item_id}", style="primary"))
         controls.append(
             _btn(t(lang, "btn_remove"), f"cartdel:{item_id}", icon="warning", style="danger")
         )
         rows.append(controls)
     if items:
-        if reward_applied:
+        allow_reward = not any(item.get("pricing_mode") == "usdt" for item in items)
+        if allow_reward and reward_applied:
             rows.append([
                 _btn(t(lang, "btn_change_reward"), "cartreward", icon="processing", style="primary"),
                 _btn(t(lang, "btn_remove_reward"), "cartreward:remove", icon="close_x", style="danger"),
             ])
-        else:
+        elif allow_reward:
             rows.append([
                 _btn(t(lang, "btn_apply_reward"), "cartreward", icon="ticket", style="primary")
             ])
@@ -617,10 +651,26 @@ def customer_phone_kb(lang: str) -> ReplyKeyboardMarkup:
 def profile_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
         [_btn(t(lang, "btn_update_phone"), "profile:phone", icon="phone")],
+        [_btn(t(lang, "btn_crypto_addresses"), "profile:crypto", icon="link")],
         [_btn(t(lang, "btn_my_recipients"), "menu:recipients", icon="profile")],
         [_btn(t(lang, "btn_change_language"), "menu:language", icon="language")],
         [_btn(t(lang, "btn_my_rewards"), "menu:rewards", icon="featured", style="success")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
+def crypto_addresses_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "btn_edit_bep20"), "profile:crypto:bep20", icon="bep20_address")],
+        [_btn(t(lang, "btn_edit_polygon"), "profile:crypto:polygon", icon="polygon_address")],
+        [_btn(t(lang, "btn_back"), "menu:profile", icon="back")],
+        [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
+    ])
+
+
+def crypto_address_prompt_kb(lang: str) -> InlineKeyboardMarkup:
+    return _markup([
+        [_btn(t(lang, "crypto_address_cancel"), "profile:crypto:cancel", icon="back")],
     ])
 
 

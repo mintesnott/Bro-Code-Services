@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.models import Customer
+from app.models import Category, Customer, Product
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -484,3 +484,190 @@ async def test_admin_order_detail_has_no_applied_reward_without_discount(
     )
     assert detail_response.status_code == 200, detail_response.text
     assert detail_response.json()["applied_reward"] is None
+
+async def _create_usdt_product(db):
+    category = Category(name="USDT", slug="usdt")
+    product = Product(
+        category=category,
+        name="USDT Test Product",
+        pricing_mode="usdt",
+        price=None,
+        cost_price=None,
+        usdt_rate=Decimal("150.000000"),
+        currency="ETB",
+        discount_percent=Decimal("0.00"),
+        stock_quantity=Decimal("100.000000"),
+        reserved_quantity=Decimal("0.000000"),
+        input_fields=None,
+    )
+    db.add_all([category, product])
+    await db.commit()
+    await db.refresh(product)
+    return product
+
+
+def _usdt_order_item(product_id, amount="1.25"):
+    return {
+        "product_id": str(product_id),
+        "quantity": 1,
+        "usdt_amount": amount,
+        "customer_input": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_mixed_order_reward_discount_excludes_usdt_line(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7401)
+    usdt_product = await _create_usdt_product(db)
+    code = await _create_discount_claim(db, 7401, code="MIXED-USDT-CHECKOUT")
+
+    response = await _place_discounted_order(
+        client,
+        bot_h,
+        7401,
+        [
+            _order_item(catalog.p5.id),
+            _usdt_order_item(usdt_product.id),
+        ],
+        code,
+    )
+
+    assert response.status_code == 201, response.text
+    order = response.json()
+    assert Decimal(order["subtotal_amount"]) == Decimal("193.00")
+    assert Decimal(order["discount_amount"]) == Decimal("2.50")
+    assert Decimal(order["total_amount"]) == Decimal("190.50")
+
+
+@pytest.mark.asyncio
+async def test_usdt_only_order_rejects_reward_without_consuming_claim(
+    client, bot_h, db
+):
+    await register_customer(client, bot_h, 7402)
+    usdt_product = await _create_usdt_product(db)
+    code = await _create_discount_claim(db, 7402, code="USDT-ONLY-CHECKOUT")
+
+    response = await _place_discounted_order(
+        client,
+        bot_h,
+        7402,
+        [_usdt_order_item(usdt_product.id)],
+        code,
+    )
+
+    assert response.status_code == 422, response.text
+    claim = await db.scalar(
+        select(RewardClaim).where(
+            RewardClaim.code_hash == hashlib.sha256(code.encode()).hexdigest()
+        )
+    )
+    assert claim is not None
+    assert claim.status == RewardClaimStatus.RESERVED
+    assert claim.order_id is None
+
+
+@pytest.mark.asyncio
+async def test_direct_order_reward_preview_excludes_usdt_from_mixed_cart(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7403)
+    usdt_product = await _create_usdt_product(db)
+    code = await _create_discount_claim(db, 7403, code="MIXED-USDT-PREVIEW")
+
+    response = await client.post(
+        f"{API}/bot/orders/reward-preview",
+        headers=bot_h,
+        json={
+            "telegram_id": 7403,
+            "items": [
+                _order_item(catalog.p5.id),
+                _usdt_order_item(usdt_product.id),
+            ],
+            "reward_code": code,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is True
+    assert Decimal(result["subtotal_amount"]) == Decimal("193.00")
+    assert Decimal(result["eligible_subtotal_amount"]) == Decimal("5.00")
+    assert Decimal(result["discount_amount"]) == Decimal("2.50")
+    assert Decimal(result["total_amount"]) == Decimal("190.50")
+
+
+@pytest.mark.asyncio
+async def test_usdt_only_direct_order_preview_returns_invalid_reward(
+    client, bot_h, db
+):
+    await register_customer(client, bot_h, 7404)
+    usdt_product = await _create_usdt_product(db)
+    code = await _create_discount_claim(db, 7404, code="USDT-ONLY-PREVIEW")
+
+    response = await client.post(
+        f"{API}/bot/orders/reward-preview",
+        headers=bot_h,
+        json={
+            "telegram_id": 7404,
+            "items": [_usdt_order_item(usdt_product.id)],
+            "reward_code": code,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is False
+    assert Decimal(result["subtotal_amount"]) == Decimal("188.00")
+    assert Decimal(result["eligible_subtotal_amount"]) == Decimal("0.00")
+    assert Decimal(result["discount_amount"]) == Decimal("0.00")
+    assert Decimal(result["total_amount"]) == Decimal("188.00")
+
+
+@pytest.mark.asyncio
+async def test_cart_reward_preview_accepts_usdt_line_but_does_not_discount_it(
+    client, bot_h, db, catalog
+):
+    await register_customer(client, bot_h, 7405)
+    usdt_product = await _create_usdt_product(db)
+    code = await _create_discount_claim(db, 7405, code="CART-MIXED-USDT")
+
+    ordinary = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 7405},
+        headers=bot_h,
+        json={
+            "product_id": str(catalog.p5.id),
+            "quantity": 1,
+            "customer_input": {"phone_number": "0911000001"},
+        },
+    )
+    assert ordinary.status_code == 201, ordinary.text
+
+    usdt = await client.post(
+        f"{API}/bot/cart/items",
+        params={"telegram_id": 7405},
+        headers=bot_h,
+        json={
+            "product_id": str(usdt_product.id),
+            "quantity": 1,
+            "usdt_amount": "1.25",
+            "customer_input": {},
+        },
+    )
+    assert usdt.status_code == 201, usdt.text
+
+    response = await client.post(
+        f"{API}/bot/cart/reward-preview",
+        headers=bot_h,
+        json={"telegram_id": 7405, "reward_code": code},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["is_valid"] is True
+    assert Decimal(result["subtotal_amount"]) == Decimal("193.00")
+    assert Decimal(result["eligible_subtotal_amount"]) == Decimal("5.00")
+    assert Decimal(result["discount_amount"]) == Decimal("2.50")
+    assert Decimal(result["total_amount"]) == Decimal("190.50")

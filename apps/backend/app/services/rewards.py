@@ -4,6 +4,10 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+from fastapi import HTTPException
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.rewards import (
     CampaignType,
     RewardCampaign,
@@ -14,9 +18,6 @@ from app.models.rewards import (
     RewardType,
 )
 from app.services.public_activity import enqueue_public_activity
-from fastapi import HTTPException
-from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 CENT = Decimal("0.01")
 
@@ -355,6 +356,10 @@ async def create_customer_claim(
                 Product.is_active.is_(True),
             )
         )
+        if prize_product is not None and prize_product.pricing_mode == "usdt":
+            raise HTTPException(
+                409, "USDT products cannot be used as lucky-draw prizes."
+            )
         if prize_product is None or prize_product.available_quantity < 1:
             raise HTTPException(409, "The lucky-draw prize is currently unavailable.")
 

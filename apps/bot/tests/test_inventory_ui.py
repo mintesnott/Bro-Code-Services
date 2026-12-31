@@ -841,3 +841,147 @@ def test_checkout_accepts_valid_crypto_addresses(monkeypatch, field_type):
     assert state.data["index"] == 1
     assert state.data["answers"] == {"wallet": address}
     assert started == [True]
+
+
+@pytest.mark.parametrize("skip_token", ["#", "*"])
+def test_optional_product_fields_accept_only_hash_and_asterisk_as_skip(
+    monkeypatch, skip_token
+):
+    from types import SimpleNamespace
+
+    from bot import handlers
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_start_fields(target, state, lang):
+        return None
+
+    class FakeMessage:
+        text = skip_token
+        from_user = SimpleNamespace(id=12345)
+
+        async def answer(self, text):
+            raise AssertionError(f"Unexpected validation error: {text}")
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_start_product_fields", fake_start_fields)
+    state = FakeState({
+        "fields": [{"key": "optional_note", "required": False}],
+        "index": 0,
+        "answers": {},
+    })
+
+    asyncio.run(handlers.got_field(FakeMessage(), state, object()))
+
+    assert state.data["index"] == 1
+    assert state.data["answers"] == {}
+    assert state.data["skipped_fields"] == ["optional_note"]
+
+
+@pytest.mark.parametrize("skip_token", ["#", "*"])
+def test_required_product_fields_reject_skip_tokens(monkeypatch, skip_token):
+    from types import SimpleNamespace
+
+    from bot import handlers
+
+    responses = []
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    class FakeMessage:
+        text = skip_token
+        from_user = SimpleNamespace(id=12345)
+
+        async def answer(self, text):
+            responses.append(text)
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    state = FakeState({
+        "fields": [{"key": "required_note", "required": True}],
+        "index": 0,
+        "answers": {},
+    })
+
+    asyncio.run(handlers.got_field(FakeMessage(), state, object()))
+
+    assert state.data["index"] == 0
+    assert state.data["answers"] == {}
+    assert responses == [t("en", "field_invalid")]
+
+
+@pytest.mark.parametrize("ordinary_value", ["-", "--"])
+def test_optional_product_fields_do_not_treat_hyphens_as_skip(
+    monkeypatch, ordinary_value
+):
+    from types import SimpleNamespace
+
+    from bot import handlers
+
+    async def fake_lang(store, user_id):
+        return "en"
+
+    async def fake_start_fields(target, state, lang):
+        return None
+
+    class FakeMessage:
+        text = ordinary_value
+        from_user = SimpleNamespace(id=12345)
+
+        async def answer(self, text):
+            raise AssertionError(f"Unexpected validation error: {text}")
+
+    monkeypatch.setattr(handlers, "_lang", fake_lang)
+    monkeypatch.setattr(handlers, "_start_product_fields", fake_start_fields)
+    state = FakeState({
+        "fields": [{"key": "optional_note", "required": False}],
+        "index": 0,
+        "answers": {},
+    })
+
+    asyncio.run(handlers.got_field(FakeMessage(), state, object()))
+
+    assert state.data["index"] == 1
+    assert state.data["answers"] == {"optional_note": ordinary_value}
+    assert state.data["skipped_fields"] == []
+
+
+@pytest.mark.parametrize(
+    ("answers", "skipped_fields", "expected_index", "expected_prompt"),
+    [
+        ({"bep20": "0x" + "a" * 40}, [], 2, None),
+        ({}, ["bep20"], 1, "polygon"),
+    ],
+)
+def test_product_checkout_bep20_controls_polygon_prompt(
+    monkeypatch, answers, skipped_fields, expected_index, expected_prompt
+):
+    from bot import handlers
+
+    prompts = []
+    confirmations = []
+
+    async def fake_ask_field(target, lang, field):
+        prompts.append(field["key"])
+
+    async def fake_show_confirm(target, state, lang):
+        confirmations.append(True)
+
+    monkeypatch.setattr(handlers, "_ask_field", fake_ask_field)
+    monkeypatch.setattr(handlers, "_show_confirm", fake_show_confirm)
+
+    state = FakeState({
+        "fields": [
+            {"key": "bep20", "type": "bep20_address", "required": False},
+            {"key": "polygon", "type": "polygon_address", "required": False},
+        ],
+        "answers": answers,
+        "skipped_fields": skipped_fields,
+    })
+
+    asyncio.run(handlers._start_product_fields(object(), state, "en"))
+
+    assert state.data["index"] == expected_index
+    assert prompts == ([expected_prompt] if expected_prompt else [])
+    assert bool(confirmations) is (expected_prompt is None)

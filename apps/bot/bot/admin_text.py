@@ -38,6 +38,15 @@ def _pretty(key: str) -> str:
     return key.replace("_", " ").capitalize()
 
 
+def _input_icon(key: str) -> str:
+    normalized = "".join(char for char in key.lower() if char.isalnum())
+    if normalized in {"bep20", "bep20address", "bep20walletaddress", "bscaddress"}:
+        return "bep20_address"
+    if normalized in {"polygon", "polygonaddress", "polygonwalletaddress", "maticaddress"}:
+        return "polygon_address"
+    return "note"
+
+
 def _payment(detail: dict) -> dict | None:
     payments = detail.get("payments") or []
     verified = [p for p in payments if p.get("status") == "verified"]
@@ -80,7 +89,8 @@ def render_admin_card(detail: dict) -> str:
 
             for key, value in (item.get("customer_input") or {}).items():
                 lines.append(
-                    f"   ▸ {esc(_pretty(key))}: <code>{esc(value)}</code>"
+                    f"   {custom_emoji(_input_icon(str(key)))} "
+                    f"{esc(_pretty(key))}: <code>{esc(value)}</code>"
                 )
 
     lines.extend([

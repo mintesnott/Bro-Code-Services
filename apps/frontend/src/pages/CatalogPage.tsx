@@ -189,25 +189,135 @@ export default function CatalogPage() {
         product.name.toLowerCase().includes(query) ||
         (product.description ?? '').toLowerCase().includes(query)
 
-      const matchesCategory =
-        categoryFilter === 'all' || product.category_id === categoryFilter
+      let matchesCategory = categoryFilter === 'all'
+      let currentCategoryId: string | null = product.category_id
+      const visitedCategoryIds = new Set<string>()
+
+      while (!matchesCategory && currentCategoryId && !visitedCategoryIds.has(currentCategoryId)) {
+        if (currentCategoryId === categoryFilter) {
+          matchesCategory = true
+          break
+        }
+
+        visitedCategoryIds.add(currentCategoryId)
+        currentCategoryId =
+          categories.find((category) => category.id === currentCategoryId)?.parent_id ?? null
+      }
 
       return matchesSearch && matchesCategory
     })
-  }, [products, search, categoryFilter])
+  }, [products, categories, search, categoryFilter])
+
+  const categoryTree = useMemo(() => {
+    const childrenByParent = new Map<string, Category[]>()
+
+    categories.forEach((category) => {
+      const parentKey = category.parent_id ?? '__root__'
+      const siblings = childrenByParent.get(parentKey) ?? []
+      siblings.push(category)
+      childrenByParent.set(parentKey, siblings)
+    })
+
+    childrenByParent.forEach((siblings) => {
+      siblings.sort(
+        (a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name),
+      )
+    })
+
+    const flattened: Array<{ category: Category; depth: number }> = []
+    const visited = new Set<string>()
+
+    function visit(parentId: string | null, depth: number) {
+      const parentKey = parentId ?? '__root__'
+
+      for (const category of childrenByParent.get(parentKey) ?? []) {
+        if (visited.has(category.id)) continue
+
+        visited.add(category.id)
+        flattened.push({ category, depth })
+        visit(category.id, depth + 1)
+      }
+    }
+
+    visit(null, 0)
+
+    // Keep orphaned or malformed categories visible instead of hiding them.
+    categories
+      .filter((category) => !visited.has(category.id))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach((category) => {
+        if (visited.has(category.id)) return
+        visited.add(category.id)
+        flattened.push({ category, depth: 0 })
+        visit(category.id, 1)
+      })
+
+    return flattened
+  }, [categories])
+
+  const invalidParentIds = useMemo(() => {
+    const invalidIds = new Set<string>()
+    if (!editingCategory) return invalidIds
+
+    invalidIds.add(editingCategory.id)
+
+    let changed = true
+    while (changed) {
+      changed = false
+
+      categories.forEach((category) => {
+        if (
+          category.parent_id &&
+          invalidIds.has(category.parent_id) &&
+          !invalidIds.has(category.id)
+        ) {
+          invalidIds.add(category.id)
+          changed = true
+        }
+      })
+    }
+
+    return invalidIds
+  }, [categories, editingCategory])
 
   const filteredCategories = useMemo(() => {
     const query = search.trim().toLowerCase()
+    if (!query) return categoryTree
 
-    return categories.filter((category) =>
-      !query ||
-      category.name.toLowerCase().includes(query) ||
-      category.slug.toLowerCase().includes(query),
-    )
-  }, [categories, search])
+    const visibleIds = new Set<string>()
 
-  function categoryName(id: string) {
-    return categories.find((category) => category.id === id)?.name ?? 'Unknown category'
+    categoryTree.forEach(({ category }) => {
+      if (
+        !category.name.toLowerCase().includes(query) &&
+        !category.slug.toLowerCase().includes(query)
+      ) {
+        return
+      }
+
+      let current: Category | undefined = category
+      while (current && !visibleIds.has(current.id)) {
+        visibleIds.add(current.id)
+        current = categories.find((item) => item.id === current?.parent_id)
+      }
+    })
+
+    return categoryTree.filter(({ category }) => visibleIds.has(category.id))
+  }, [categoryTree, categories, search])
+
+  function categoryPath(id: string) {
+    const names: string[] = []
+    const visited = new Set<string>()
+    let current = categories.find((category) => category.id === id)
+
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id)
+      names.unshift(current.name)
+      current = current.parent_id
+        ? categories.find((category) => category.id === current?.parent_id)
+        : undefined
+    }
+
+    return names.length ? names.join(' / ') : 'Unknown category'
   }
 
   function openNewCategory() {
@@ -613,9 +723,9 @@ export default function CatalogPage() {
             className={`${inputClass} mt-0 sm:max-w-xs`}
           >
             <option value="all">All categories</option>
-            {categories.map((category) => (
+            {categoryTree.map(({ category }) => (
               <option key={category.id} value={category.id}>
-                {category.name}
+                {categoryPath(category.id)}
               </option>
             ))}
           </select>
@@ -656,7 +766,7 @@ export default function CatalogPage() {
                         </p>
                       </td>
                       <td className="px-5 py-4 text-slate-600">
-                        {categoryName(product.category_id)}
+                        {categoryPath(product.category_id)}
                       </td>
                       <td className="px-5 py-4 font-semibold text-slate-700">
                         {product.pricing_mode === 'mobile_card' ? (
@@ -736,14 +846,24 @@ export default function CatalogPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredCategories.map((category) => (
+                  {filteredCategories.map(({ category, depth }) => (
                     <tr key={category.id} className="hover:bg-slate-50">
                       <td className="px-5 py-4 font-semibold text-brand-dark">
-                        {category.name}
+                        <div
+                          className="flex items-center gap-2"
+                          style={{ paddingLeft: `${depth * 24}px` }}
+                        >
+                          {depth > 0 && (
+                            <span className="text-slate-400" aria-hidden="true">
+                              &gt;
+                            </span>
+                          )}
+                          <span>{category.name}</span>
+                        </div>
                       </td>
                       <td className="px-5 py-4 text-slate-500">{category.slug}</td>
                       <td className="px-5 py-4 text-slate-500">
-                        {category.parent_id ? categoryName(category.parent_id) : 'Root'}
+                        {category.parent_id ? categoryPath(category.parent_id) : 'Root'}
                       </td>
                       <td className="px-5 py-4">
                         <ActiveBadge active={category.is_active} />
@@ -819,10 +939,12 @@ export default function CatalogPage() {
                 className={inputClass}
               >
                 <option value="">No parent (root category)</option>
-                {categories
-                  .filter((item) => item.id !== editingCategory?.id)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
+                {categoryTree
+                  .filter(({ category }) => !invalidParentIds.has(category.id))
+                  .map(({ category }) => (
+                    <option key={category.id} value={category.id}>
+                      {categoryPath(category.id)}
+                    </option>
                   ))}
               </select>
             </div>
@@ -906,8 +1028,10 @@ export default function CatalogPage() {
                 className={inputClass}
               >
                 <option value="">Select category</option>
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>{category.name}</option>
+                {categoryTree.map(({ category }) => (
+                  <option key={category.id} value={category.id}>
+                    {categoryPath(category.id)}
+                  </option>
                 ))}
               </select>
             </div>

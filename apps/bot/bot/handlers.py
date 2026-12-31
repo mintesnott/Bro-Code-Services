@@ -86,7 +86,13 @@ async def _lang(store: Store, user_id: int) -> str:
     return await store.get_lang(user_id) or "en"
 
 
-async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None:
+async def _send(
+    target: Message | CallbackQuery,
+    text: str,
+    markup=None,
+    *,
+    answer_callback: bool = True,
+) -> None:
     """Edit the current message for button presses; send a new one after typed messages."""
     if isinstance(target, CallbackQuery):
         message = target.message
@@ -111,7 +117,8 @@ async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None
                             reply_markup=markup,
                             parse_mode="HTML",
                         )
-        await target.answer()
+        if answer_callback:
+            await target.answer()
     else:
         await target.answer(
             text,
@@ -120,13 +127,24 @@ async def _send(target: Message | CallbackQuery, text: str, markup=None) -> None
         )
 
 
-async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> None:
+async def _error(
+    target: Message | CallbackQuery,
+    lang: str,
+    exc: Exception,
+    *,
+    answer_callback: bool = True,
+) -> None:
+    async def send_error(message: str) -> None:
+        if answer_callback:
+            await _send(target, message)
+        else:
+            await _send(target, message, answer_callback=False)
     if (
         isinstance(exc, BackendError)
         and exc.status == 409
         and exc.message.casefold() == "insufficient wallet balance."
     ):
-        await _send(target, t(lang, "wallet_insufficient_balance"))
+        await send_error(t(lang, "wallet_insufficient_balance"))
         return
 
     if (
@@ -135,7 +153,7 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
         and exc.message.casefold()
         == "you have already received the reward available for this referral campaign."
     ):
-        await _send(target, t(lang, "referral_reward_already_received"))
+        await send_error(t(lang, "referral_reward_already_received"))
         return
 
     if (
@@ -144,14 +162,14 @@ async def _error(target: Message | CallbackQuery, lang: str, exc: Exception) -> 
         and exc.message
         == "You can save up to 5 recipients. Delete one before adding another."
     ):
-        await _send(target, t(lang, "recipient_limit_reached"))
+        await send_error(t(lang, "recipient_limit_reached"))
         return
 
     unreachable = isinstance(exc, BackendError) and exc.status == 0
     if not unreachable:
         status = getattr(exc, "status", "?")
         log.warning("Backend call failed (status %s)", status)
-    await _send(target, t(lang, "error_unreachable" if unreachable else "error_generic"))
+    await send_error(t(lang, "error_unreachable" if unreachable else "error_generic"))
 
 
 async def _ensure_customer(
@@ -1033,6 +1051,7 @@ async def cart_checkout_callback(
     settings: Settings,
     bot: Bot,
 ) -> None:
+    await call.answer()
     lang = await _lang(store, call.from_user.id)
     try:
         await _ensure_customer(backend, call.from_user)
@@ -1048,7 +1067,12 @@ async def cart_checkout_callback(
                 cart_reward_preview=None,
             )
             await show_cart(
-                call, lang, backend, call.from_user.id, state=state
+                call,
+                lang,
+                backend,
+                call.from_user.id,
+                state=state,
+                answer_callback=False,
             )
             if isinstance(call.message, Message):
                 await call.message.answer(
@@ -1065,9 +1089,10 @@ async def cart_checkout_callback(
                 call,
                 t(lang, "cart_checkout_unavailable"),
                 kb.cart_kb(lang, []),
+                answer_callback=False,
             )
         else:
-            await _error(call, lang, exc)
+            await _error(call, lang, exc, answer_callback=False)
         return
 
     await state.clear()
@@ -1079,13 +1104,19 @@ async def cart_checkout_callback(
 
     methods = _order_methods(order)
     if not methods:
-        await _send(call, t(lang, "no_methods"), kb.back_menu_kb(lang))
+        await _send(
+            call,
+            t(lang, "no_methods"),
+            kb.back_menu_kb(lang),
+            answer_callback=False,
+        )
         return
 
     await _send(
         call,
         t(lang, "order_created", order=order["order_number"]),
         kb.methods_kb(lang, order["order_number"], methods),
+        answer_callback=False,
     )
 
 
@@ -2291,16 +2322,28 @@ async def show_cart(
     telegram_id: int,
     *,
     state: FSMContext | None = None,
+    answer_callback: bool = True,
 ) -> None:
+    async def send_cart(text: str, markup=None) -> None:
+        if answer_callback:
+            await _send(target, text, markup)
+        else:
+            await _send(target, text, markup, answer_callback=False)
+
+    async def send_cart_error(exc: Exception) -> None:
+        if answer_callback:
+            await _error(target, lang, exc)
+        else:
+            await _error(target, lang, exc, answer_callback=False)
     try:
         cart = await backend.cart(telegram_id)
     except BackendError as exc:
-        await _error(target, lang, exc)
+        await send_cart_error(exc)
         return
 
     items = cart.get("items") or []
     if not items:
-        await _send(target, t(lang, "cart_empty"), kb.cart_kb(lang, []))
+        await send_cart(t(lang, "cart_empty"), kb.cart_kb(lang, []))
         return
 
     lines = []
@@ -2347,7 +2390,15 @@ async def show_cart(
                 details += f"\n  • {esc(key)}: {esc(str(value))}"
 
         for key, value in (item.get("customer_input") or {}).items():
-            details += f"\n  {custom_emoji('note')} {esc(key)}: {esc(str(value))}"
+            input_kind = _input_kind(str(key))
+            icon = (
+                input_kind
+                if input_kind in {"bep20_address", "polygon_address"}
+                else "note"
+            )
+            details += (
+                f"\n  {custom_emoji(icon)} {esc(key)}: {esc(str(value))}"
+            )
 
         lines.append(details)
 
@@ -2382,8 +2433,7 @@ async def show_cart(
             total=money(preview.get("total_amount", 0)),
             currency=esc(preview.get("currency") or currency),
         )
-    await _send(
-        target,
+    await send_cart(
         message,
         kb.cart_kb(lang, items, reward_applied=reward_applied),
     )
@@ -2780,6 +2830,7 @@ async def _start_product_fields(
     data = await state.get_data()
     fields = data.get("fields", [])
     answers = dict(data.get("answers", {}))
+    skipped_fields = set(data.get("skipped_fields", []))
     for field in fields:
         key = str(field.get("key", ""))
         kind = _input_kind(key, str(field.get("type", "")))
@@ -2790,9 +2841,28 @@ async def _start_product_fields(
         ):
             answers.pop(key, None)
 
-    await state.update_data(answers=answers)
+    has_bep20 = any(
+        _input_kind(str(field.get("key", "")), str(field.get("type", "")))
+        == "bep20_address"
+        and re.fullmatch(
+            r"0x[a-fA-F0-9]{40}",
+            str(answers.get(str(field.get("key", "")), "")),
+        )
+        for field in fields
+    )
+    await state.update_data(answers=answers, skipped_fields=list(skipped_fields))
     index = next(
-        (i for i, field in enumerate(fields) if field["key"] not in answers),
+        (
+            i for i, field in enumerate(fields)
+            if str(field.get("key", "")) not in answers
+            and str(field.get("key", "")) not in skipped_fields
+            and not (
+                has_bep20
+                and _input_kind(
+                    str(field.get("key", "")), str(field.get("type", ""))
+                ) == "polygon_address"
+            )
+        ),
         len(fields),
     )
     await state.update_data(index=index)
@@ -2965,6 +3035,7 @@ async def purchase_start(
         discount_percent=str(product.get("discount_percent", "20.00")),
         fields=fields,
         answers={},
+        skipped_fields=[],
         index=0,
         is_gift=method == "gift",
         purchase_mode=None,
@@ -3213,7 +3284,7 @@ async def mobile_card_amount_message(
         await _send(message, t(lang, "session_expired"), kb.back_menu_kb(lang))
         return
 
-    if face_value > int(product.get("available_quantity", 0)):
+    if Decimal(face_value) > Decimal(str(product.get("available_quantity", 0))):
         await _send(
             message,
             t(lang, "stock_unavailable"),
@@ -3256,6 +3327,7 @@ async def mobile_card_amount_message(
         fields=fields,
         profile_phone=(str(profile_phone) if profile_phone_kind else None),
         answers=answers,
+        skipped_fields=[],
         index=0,
         autofilled_keys=_autofilled_product_keys(
             fields, profile_data, source="profile"
@@ -3430,11 +3502,17 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
     value = (message.text or "").strip()
 
     answers = dict(data["answers"])
+    skipped_fields = set(data.get("skipped_fields", []))
+    field_key = str(field.get("key", ""))
     input_kind = _input_kind(
-        str(field.get("key", "")), str(field.get("type", ""))
+        field_key, str(field.get("type", ""))
     )
-    if value in {"#", "-"} and not field.get("required", True):
-        pass  # skipped optional field
+    if value in {"#", "*"}:
+        if field.get("required", True):
+            await message.answer(t(lang, "field_invalid"))
+            return
+        answers.pop(field_key, None)
+        skipped_fields.add(field_key)
     elif not value or len(value) > 100:
         await message.answer(t(lang, "field_invalid"))
         return
@@ -3449,10 +3527,15 @@ async def got_field(message: Message, state: FSMContext, store: Store) -> None:
         await message.answer(t(lang, "recipient_phone_invalid"))
         return
     else:
-        answers[field["key"]] = value
+        answers[field_key] = value
+        skipped_fields.discard(field_key)
 
     index += 1
-    await state.update_data(answers=answers, index=index)
+    await state.update_data(
+        answers=answers,
+        skipped_fields=list(skipped_fields),
+        index=index,
+    )
     await _start_product_fields(message, state, lang)
 
 

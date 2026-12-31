@@ -220,6 +220,7 @@ def test_cart_checkout_reward_rejection_preserves_cart_and_shows_reason(monkeypa
         call = SimpleNamespace(
             from_user=User(id=12345, is_bot=False, first_name="Test"),
             message=message,
+            answer=AsyncMock(),
         )
         backend = SimpleNamespace(
             upsert_customer=AsyncMock(),
@@ -243,6 +244,7 @@ def test_cart_checkout_reward_rejection_preserves_cart_and_shows_reason(monkeypa
             call, state, object(), backend, object(), object()
         )
 
+        call.answer.assert_awaited_once()
         backend.checkout_cart.assert_awaited_once_with(
             12345, reward_code="SAVE10"
         )
@@ -265,6 +267,7 @@ def test_cart_checkout_success_submits_reward_and_creates_order(monkeypatch):
         }
         call = SimpleNamespace(
             from_user=User(id=12345, is_bot=False, first_name="Test"),
+            answer=AsyncMock(),
         )
         order = {
             "order_number": "BC-TEST-001",
@@ -289,6 +292,7 @@ def test_cart_checkout_success_submits_reward_and_creates_order(monkeypatch):
             call, state, store, backend, settings, bot
         )
 
+        call.answer.assert_awaited_once()
         backend.checkout_cart.assert_awaited_once_with(
             12345, reward_code="SAVE10"
         )

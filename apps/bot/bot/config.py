@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str
     BOT_API_KEY: str
     BACKEND_URL: str = "http://127.0.0.1:8000"
+    MINIAPP_URL: str = ""  # HTTPS URL of the customer-facing Telegram Mini App
     SUPPORT_CONTACT: str = ""          # e.g. "@your_support_username"
     ADMIN_IDS: str = ""                # Telegram user ids of admins, comma separated, e.g. "123456789,987654321"
     CHANNEL_URL: str = ""              # e.g. "https://t.me/your_channel"  (button on the guide)

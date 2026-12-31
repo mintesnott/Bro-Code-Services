@@ -4,15 +4,23 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBearer,
+    OAuth2PasswordBearer,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.permissions import Permission, has_permission
-from app.core.security import decode_access_token, hash_device_key
+from app.core.security import (
+    decode_access_token,
+    decode_miniapp_access_token,
+    hash_device_key,
+)
 from app.db.session import get_db
-from app.models import AdminUser, Device
+from app.models import AdminUser, Customer, Device
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -87,3 +95,41 @@ async def get_current_device(
 
 
 CurrentDevice = Annotated[Device, Depends(get_current_device)]
+
+
+miniapp_bearer = HTTPBearer(auto_error=False)
+
+
+async def get_current_miniapp_customer(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(miniapp_bearer),
+    ],
+    db: DbSession,
+) -> Customer:
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired Mini App session",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None:
+        raise unauthorized
+
+    subject = decode_miniapp_access_token(credentials.credentials)
+    if subject is None:
+        raise unauthorized
+
+    try:
+        customer_id = uuid.UUID(subject)
+    except ValueError:
+        raise unauthorized
+
+    customer = await db.get(Customer, customer_id)
+    if customer is None or customer.is_blocked:
+        raise unauthorized
+    return customer
+
+
+CurrentMiniAppCustomer = Annotated[
+    Customer, Depends(get_current_miniapp_customer)
+]

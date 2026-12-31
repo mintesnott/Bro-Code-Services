@@ -21,10 +21,13 @@ class Settings(BaseSettings):
     JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    TELEGRAM_BOT_TOKEN: str = ""
+    MINIAPP_AUTH_MAX_AGE_SECONDS: int = 900
+    MINIAPP_SESSION_EXPIRE_MINUTES: int = 720
     DB_ECHO: bool = False
 
     BOT_API_KEY: str
-    FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    FRONTEND_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174"
     ADMIN_IDS: str = ""  # shared Telegram admin IDs, comma-separated
     ORDER_EXPIRY_MINUTES: int = 30
     RECEIVED_AT_TOLERANCE_MINUTES: int = 10

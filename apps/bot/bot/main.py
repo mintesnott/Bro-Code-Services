@@ -6,7 +6,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, MenuButtonCommands
+from aiogram.types import BotCommand, MenuButtonCommands, MenuButtonWebApp, WebAppInfo
 
 from bot.admin_handlers import router as admin_router
 from bot.api import Backend
@@ -59,10 +59,18 @@ SHORT_DESCRIPTION = {
 }
 
 
-async def configure_profile(bot: Bot) -> None:
+async def configure_profile(bot: Bot, miniapp_url: str = "") -> None:
     """Sets the bot's description and command menu in both languages. Failures never stop the bot."""
     try:
-        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        menu_button = (
+            MenuButtonWebApp(
+                text="Open Store",
+                web_app=WebAppInfo(url=miniapp_url.strip()),
+            )
+            if miniapp_url.strip()
+            else MenuButtonCommands()
+        )
+        await bot.set_chat_menu_button(menu_button=menu_button)
         await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS["en"]])
         for lang in ("en", "am"):
             await bot.set_my_commands(
@@ -95,7 +103,7 @@ async def main() -> None:
     dp["store"] = store
     dp["settings"] = settings
 
-    await configure_profile(bot)
+    await configure_profile(bot, settings.MINIAPP_URL)
     notifier = asyncio.create_task(notify_loop(bot, backend, store, settings, settings.POLL_INTERVAL_SECONDS))
     catalogue_notifier = asyncio.create_task(
         catalogue_notify_loop(bot, backend, store)

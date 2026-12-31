@@ -45,6 +45,9 @@ def decode_access_token(token: str) -> tuple[str, int] | None:
     except jwt.PyJWTError:
         return None
 
+    if "typ" in payload:
+        return None
+
     subject = payload.get("sub")
     token_version = payload.get("ver", 0)
 
@@ -57,3 +60,31 @@ def decode_access_token(token: str) -> tuple[str, int] | None:
         return None
 
     return subject, token_version
+
+
+
+def create_miniapp_access_token(customer_id: str) -> str:
+    expire = datetime.now(UTC) + timedelta(
+        minutes=settings.MINIAPP_SESSION_EXPIRE_MINUTES
+    )
+    return jwt.encode(
+        {"sub": customer_id, "typ": "miniapp", "exp": expire},
+        settings.JWT_SECRET,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+
+def decode_miniapp_access_token(token: str) -> str | None:
+    try:
+        payload = jwt.decode(
+            token,
+            settings.JWT_SECRET,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+    except jwt.PyJWTError:
+        return None
+
+    subject = payload.get("sub")
+    if payload.get("typ") != "miniapp" or not isinstance(subject, str):
+        return None
+    return subject

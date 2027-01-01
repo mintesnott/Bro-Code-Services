@@ -3,8 +3,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, update
-
 from app.models import Category, Order, Product
 from app.models.admin_assignment import OrderAssignment
 from app.models.public_activity import PublicActivityOutbox
@@ -15,6 +13,8 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from sqlalchemy import select, update
+
 from tests.helpers import (
     API,
     claim,
@@ -131,12 +131,7 @@ async def test_customer_can_cancel_pending_order_once(client, bot_h, db, catalog
             )
         )
     )
-    assert len(announcements) == 1
-    announcement = announcements[0]
-    assert announcement.event_key == f"order_cancelled:{r.json()['id']}"
-    assert announcement.payload["product_names"] == ["5 Birr Daily"]
-    assert announcement.payload["amount"] == "5.00"
-    assert announcement.payload["currency"] == "ETB"
+    assert announcements == []
     assert (await claim(client, bot_h, order["order_number"], "AFTERCANCEL")).status_code == 409
     await db.refresh(catalog.p5)
     assert catalog.p5.stock_quantity == 1000
@@ -664,25 +659,7 @@ async def test_regular_admin_completion_triggers_milestone_reward(
             )
         ).all()
     )
-    assert len(confirmation_events) == 2
-
-    expected_event_keys = {
-        f"order_confirmed:{order.id}" for order in confirmed_orders
-    }
-    assert {event.event_key for event in confirmation_events} == expected_event_keys
-
-    expected_order_numbers = {
-        order.order_number[:3] + "***" + order.order_number[-2:]
-        for order in confirmed_orders
-    }
-    assert {
-        event.payload["order_number"] for event in confirmation_events
-    } == expected_order_numbers
-
-    for event in confirmation_events:
-        assert event.payload["product_names"]
-        assert event.payload["amount"] == "5.00"
-        assert event.payload["currency"] == "ETB"
+    assert confirmation_events == []
 
     completion_events = list(
         (

@@ -89,7 +89,7 @@ def test_public_activity_message_escapes_untrusted_fields(monkeypatch):
     monkeypatch.setattr(activity, "custom_emoji", lambda name: "")
     item = {
         "payload": {
-            "event_type": "order_confirmed",
+            "event_type": "order_created",
             "order_number": "<ORD&123>",
             "product_names": ["<Premium & Plus>"],
             "amount": "<250>",
@@ -181,6 +181,25 @@ def test_reward_and_discount_announcements_show_actual_values(
 def test_public_activity_message_rejects_malformed_payload():
     with pytest.raises(TypeError):
         activity._activity_message({"payload": "not-a-dictionary"})
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        "order_confirmed",
+        "order_cancelled",
+        "payment_verification_failed",
+        "delivery_assigned",
+    ],
+)
+def test_public_activity_message_rejects_excluded_events(event_type):
+    with pytest.raises(ValueError, match="Unsupported"):
+        activity._activity_message({
+            "payload": {
+                "event_type": event_type,
+                "occurred_at": "2026-12-25T10:00:00Z",
+            }
+        })
 
 
 def test_public_activity_message_rejects_unknown_event():
@@ -360,13 +379,13 @@ def test_claim_failure_does_not_break_notifier():
         ("deposit_approved", "Deposit approved"),
         ("deposit_rejected", "Deposit rejected"),
         ("order_created", "Order created"),
-        ("order_confirmed", "Order confirmed"),
-        ("order_cancelled", "Order cancelled"),
         ("payment_received", "Payment received"),
-        ("payment_verification_failed", "Payment verification failed"),
-        ("delivery_assigned", "Delivery assigned"),
         ("delivery_completed", "Delivery completed"),
         ("customer_registered", "New customer registered"),
+        ("personal_gift_assigned", "Personal gift assigned"),
+        ("milestone_reward_awarded", "Milestone reward awarded"),
+        ("referral_reward_awarded", "Referral reward awarded"),
+        ("discount_redeemed", "Discount redeemed"),
     ],
 )
 def test_all_public_activity_event_types_format(event_type, expected_title, monkeypatch):

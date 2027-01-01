@@ -1,10 +1,5 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import String, cast, func, or_, select
-from sqlalchemy.orm import selectinload
-
 from app.api.deps import CurrentAdmin, DbSession, require_permission
 from app.core.permissions import Permission
 from app.models import (
@@ -38,10 +33,7 @@ from app.services.orders import (
     lock_row,
     now_utc,
 )
-from app.services.public_activity import (
-    enqueue_order_public_activity,
-    enqueue_public_activity,
-)
+from app.services.public_activity import enqueue_public_activity
 from app.services.referrals import qualify_referrals_for_completed_order
 from app.services.rewards import release_order_discount
 from app.services.wallet import (
@@ -51,6 +43,10 @@ from app.services.wallet import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/admin/orders", tags=["admin: orders"])
 
@@ -469,12 +465,6 @@ async def change_status(
         return await load_order(db, order.id)
 
     order.status = payload.status
-    if (
-        payload.status == OrderStatus.PROCESSING
-        and previous_status != OrderStatus.PROCESSING
-    ):
-        await enqueue_order_public_activity(db, order, "order_confirmed")
-
     if (
         payload.status == OrderStatus.COMPLETED
         and previous_status != OrderStatus.COMPLETED

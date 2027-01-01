@@ -1,10 +1,8 @@
+from app.core.config import settings
+from app.models import AdminNotificationOutbox, AdminRotation, Order, OrderAssignment
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.core.config import settings
-from app.models import AdminNotificationOutbox, AdminRotation, Order, OrderAssignment
-from app.services.public_activity import enqueue_public_activity
 
 
 def configured_admin_ids() -> list[int]:
@@ -64,13 +62,6 @@ async def assign_paid_order(db: AsyncSession, order: Order) -> OrderAssignment:
     )
     db.add(assignment)
     await db.flush()
-
-    await enqueue_public_activity(
-        db,
-        event_key=f"delivery_assigned:{assignment.id}",
-        event_type="delivery_assigned",
-        order_number=order.order_number,
-    )
 
     db.add(
         AdminNotificationOutbox(

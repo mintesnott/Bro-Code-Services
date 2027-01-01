@@ -1,11 +1,6 @@
 import uuid
 from datetime import timedelta
 
-from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models import (
     AdminUser,
@@ -45,6 +40,10 @@ from app.services.rewards import (
 )
 from app.services.sms_parser import account_tail, names_overlap, normalize_reference
 from app.services.wallet_deposits import match_wallet_deposit
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 ACTIVE_CLAIM_STATUSES = (PaymentStatus.PENDING, PaymentStatus.NEEDS_REVIEW, PaymentStatus.VERIFIED)
 CLAIMABLE_ORDER_STATUSES = (OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_SUBMITTED, OrderStatus.EXPIRED)
@@ -1009,23 +1008,6 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
     payment.reviewed_by = admin.id
     payment.reviewed_at = now_utc()
 
-    order_items = list(
-        await db.scalars(
-            select(OrderItem).where(OrderItem.order_id == order.id)
-        )
-    )
-    product_names = [item.product_name for item in order_items]
-
-    await enqueue_public_activity(
-        db,
-        f"payment_verification_failed:{payment.id}",
-        "payment_verification_failed",
-        order_number=order.order_number,
-        product_names=product_names,
-        amount=order.total_amount,
-        currency=order.currency,
-    )
-
     if order.status in (
         OrderStatus.PENDING_PAYMENT,
         OrderStatus.PAYMENT_SUBMITTED,
@@ -1036,15 +1018,6 @@ async def reject_payment(db: AsyncSession, payment_id: uuid.UUID, admin: AdminUs
         order.status = OrderStatus.CANCELLED
         await release_order_inventory(db, order)
         await release_order_discount(db, order, payment_id=payment.id)
-        await enqueue_public_activity(
-            db,
-            f"order_cancelled:{order.id}",
-            "order_cancelled",
-            order_number=order.order_number,
-            product_names=product_names,
-            amount=order.total_amount,
-            currency=order.currency,
-        )
 
     await db.commit()
     return payment

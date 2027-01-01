@@ -5,13 +5,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from types import SimpleNamespace
 
-from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import selectinload
-
 from app.api.deps import DbSession, require_bot
 from app.core.config import settings
 from app.models import (
@@ -41,7 +34,6 @@ from app.models import (
     WalletTransactionNotificationOutbox,
 )
 from app.models.admin_user import AdminUser
-from app.models.order import OrderItem
 from app.models.referral import ReferralInvite
 from app.models.rewards import (
     CampaignType,
@@ -131,10 +123,7 @@ from app.services.orders import (
     now_utc,
 )
 from app.services.payments import submit_claim
-from app.services.public_activity import (
-    enqueue_order_public_activity,
-    enqueue_public_activity,
-)
+from app.services.public_activity import enqueue_public_activity
 from app.services.referrals import (
     has_issued_referral_reward,
     qualify_referrals_for_completed_order,
@@ -154,6 +143,12 @@ from app.services.wallet_deposits import (
 from app.services.wallet_transaction_notifications import (
     enqueue_wallet_transaction_notification,
 )
+from bro_code_shared.phone_validation import phone_input_kind, valid_ethiopian_phone
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/bot", tags=["bot (Telegram)"], dependencies=[Depends(require_bot)])
 
@@ -2047,20 +2042,6 @@ async def cancel_order(order_number: str, telegram_id: int, db: DbSession):
     from app.services.inventory import release_order_inventory
     await release_order_inventory(db, order)
     await release_order_discount(db, order)
-    order_items = list(
-        await db.scalars(
-            select(OrderItem).where(OrderItem.order_id == order.id)
-        )
-    )
-    await enqueue_public_activity(
-        db,
-        f"order_cancelled:{order.id}",
-        "order_cancelled",
-        order_number=order.order_number,
-        product_names=[item.product_name for item in order_items],
-        amount=order.total_amount,
-        currency=order.currency,
-    )
     await db.commit()
     return await load_order(db, order.id)
 
@@ -2249,12 +2230,6 @@ async def admin_set_status(
 
     previous_status = order.status
     order.status = payload.status
-    if (
-        payload.status == OrderStatus.PROCESSING
-        and previous_status != OrderStatus.PROCESSING
-    ):
-        await enqueue_order_public_activity(db, order, "order_confirmed")
-
     if (
         payload.status == OrderStatus.COMPLETED
         and previous_status != OrderStatus.COMPLETED

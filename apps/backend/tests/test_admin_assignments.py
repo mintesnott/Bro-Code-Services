@@ -1,12 +1,12 @@
 import pytest
-from sqlalchemy import func, select
-
 from app.core.config import settings
 from app.models.admin_assignment import AdminNotificationOutbox, OrderAssignment
 from app.models.order import Order, OrderStatus
 from app.models.payment import Payment, PaymentStatus
 from app.models.public_activity import PublicActivityOutbox
 from app.services.admin_assignments import assign_paid_order
+from sqlalchemy import func, select
+
 from tests.helpers import (
     API,
     claim,
@@ -113,7 +113,7 @@ async def test_assignment_is_idempotent(
 
     assert assignment_count == 1
     assert outbox_count == 1
-    assert public_activity_count == 1
+    assert public_activity_count == 0
 
 
 async def test_needs_review_payment_gets_no_assignment_or_outbox(

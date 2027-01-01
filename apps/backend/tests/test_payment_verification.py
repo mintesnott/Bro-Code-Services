@@ -3,8 +3,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select, update
-
 from app.core.config import settings
 from app.models import Category, Customer, Order, Product
 from app.models.banking import BankTransaction
@@ -18,6 +16,8 @@ from app.models.rewards import (
     RewardType,
 )
 from app.services.rewards import create_customer_claim
+from sqlalchemy import select, update
+
 from tests.helpers import (
     API,
     claim,
@@ -278,21 +278,7 @@ async def test_reject_cancels_order_and_releases_inventory(client, bot_h, device
             )
         )
     )
-    activities = {row.event_key: row for row in activity_rows}
-    assert set(activities) == {
-        f"payment_verification_failed:{payment['id']}",
-        f"order_cancelled:{order['id']}",
-    }
-
-    for activity in activities.values():
-        assert activity.payload["order_number"] == (
-            order["order_number"][:3] + "***" + order["order_number"][-2:]
-        )
-        assert activity.payload["product_names"] == [catalog.p5.name]
-        assert activity.payload["amount"] == "5.00"
-        assert activity.payload["currency"] == "ETB"
-        assert "REJECTME01" not in str(activity.payload)
-        assert "Wrong amount" not in str(activity.payload)
+    assert activity_rows == []
 
     txs = (await client.get(f"{API}/admin/bank-transactions", params={"status": "unmatched"}, headers=admin_h)).json()
     assert [t["reference"] for t in txs] == ["REJECTME01"]  # evidence freed
@@ -306,21 +292,7 @@ async def test_reject_cancels_order_and_releases_inventory(client, bot_h, device
                 ]
             )
         ).limit(1)
-    ) is not None
-    assert len(
-        list(
-            await db.scalars(
-                select(PublicActivityOutbox).where(
-                    PublicActivityOutbox.event_key.in_(
-                        [
-                            f"payment_verification_failed:{payment['id']}",
-                            f"order_cancelled:{order['id']}",
-                        ]
-                    )
-                )
-            )
-        )
-    ) == 2
+    ) is None
 
     # The rejected order cannot accept another claim.
     assert (await claim(client, bot_h, order["order_number"], "SECONDTRY1")).status_code == 409
@@ -422,12 +394,11 @@ async def test_duplicate_ingestion_enriches_missing_cbe_receipt_evidence(
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-ENRICH-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -474,12 +445,11 @@ async def test_duplicate_ingestion_accepts_different_cbe_receipt_id_for_same_ref
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-CONFLICT-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -535,12 +505,11 @@ async def test_duplicate_ingestion_upgrades_same_pending_cbe_receipt_to_verified
     from datetime import datetime
     from decimal import Decimal
 
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import Device
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     first = await ingest(client, device_h, "CBE-UPGRADE-01", "5.00", method="bank_transfer")
     assert first.status_code == 200
@@ -1282,8 +1251,6 @@ async def test_rejecting_discounted_order_releases_reward_reservation(
 async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit(
     client, bot_h, device_h, db
 ):
-    from sqlalchemy import select
-
     from app.models import (
         Customer,
         WalletAccount,
@@ -1291,6 +1258,7 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
         WalletDepositStatus,
         WalletTransaction,
     )
+    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)
@@ -1346,8 +1314,6 @@ async def test_ingested_transaction_automatically_credits_waiting_wallet_deposit
 async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     client, bot_h, device_h, db
 ):
-    from sqlalchemy import select
-
     from app.core.security import hash_device_key
     from app.models import (
         BankTransaction,
@@ -1361,6 +1327,7 @@ async def test_cbe_evidence_upgrade_rechecks_linked_wallet_deposit(
     )
     from app.schemas.payment import BankTransactionIn
     from app.services.payments import ingest_transaction
+    from sqlalchemy import select
 
     customer = await db.scalar(
         select(Customer).where(Customer.telegram_id == 1001)

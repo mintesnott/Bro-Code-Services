@@ -1,12 +1,9 @@
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import select
+from app.models.public_activity import PublicActivityOutbox
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.order import OrderItem
-from app.models.public_activity import PublicActivityOutbox
 
 ALLOWED_EVENT_TYPES = frozenset(
     {
@@ -15,11 +12,7 @@ ALLOWED_EVENT_TYPES = frozenset(
         "deposit_approved",
         "deposit_rejected",
         "order_created",
-        "order_confirmed",
-        "order_cancelled",
         "payment_received",
-        "payment_verification_failed",
-        "delivery_assigned",
         "delivery_completed",
         "customer_registered",
         "personal_gift_assigned",
@@ -37,19 +30,9 @@ EVENT_FIELDS = {
     "order_created": frozenset(
         {"order_number", "product_names", "amount", "currency"}
     ),
-    "order_confirmed": frozenset(
-        {"order_number", "product_names", "amount", "currency"}
-    ),
-    "order_cancelled": frozenset(
-        {"order_number", "product_names", "amount", "currency"}
-    ),
     "payment_received": frozenset(
         {"order_number", "product_names", "amount", "currency"}
     ),
-    "payment_verification_failed": frozenset(
-        {"order_number", "product_names", "amount", "currency"}
-    ),
-    "delivery_assigned": frozenset({"order_number"}),
     "delivery_completed": frozenset({"order_number"}),
     "customer_registered": frozenset(),
     "personal_gift_assigned": frozenset({"campaign_name", "masked_customer_name", "reward_type", "product_name", "amount", "currency"}),
@@ -83,33 +66,6 @@ def _amount_string(value: object) -> str:
         raise ValueError("Public activity amount must be finite")
 
     return format(amount, "f")
-
-
-async def enqueue_order_public_activity(
-    db: AsyncSession,
-    order,
-    event_type: str,
-) -> None:
-    """Queue a sanitized announcement using persisted order-item snapshots."""
-    if event_type not in {"order_confirmed"}:
-        raise ValueError(f"Unsupported order activity event: {event_type}")
-
-    items = list(
-        (
-            await db.scalars(
-                select(OrderItem).where(OrderItem.order_id == order.id)
-            )
-        ).all()
-    )
-    await enqueue_public_activity(
-        db,
-        f"{event_type}:{order.id}",
-        event_type,
-        order_number=order.order_number,
-        product_names=[item.product_name for item in items],
-        amount=order.total_amount,
-        currency=order.currency,
-    )
 
 
 async def enqueue_public_activity(

@@ -2,8 +2,6 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest_asyncio
-from sqlalchemy import select
-
 from app.models import Customer, Order, OrderAssignment
 from app.models.public_activity import PublicActivityOutbox
 from app.models.rewards import (
@@ -15,6 +13,8 @@ from app.models.rewards import (
     RewardClaimStatus,
 )
 from app.models.wallet import WalletAccount, WalletTransaction
+from sqlalchemy import select
+
 from tests.helpers import API, claim, get_order, ingest, place_order, register_customer
 
 
@@ -91,14 +91,7 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
             )
         )
     )
-    assert len(announcements) == 1
-    assert announcements[0].event_key == f"order_confirmed:{order.id}"
-    assert announcements[0].payload["order_number"] == (
-        number[:3] + "***" + number[-2:]
-    )
-    assert announcements[0].payload["product_names"] == ["5 Birr Daily"]
-    assert announcements[0].payload["amount"] == "5.00"
-    assert announcements[0].payload["currency"] == "ETB"
+    assert announcements == []
 
     r = await client.post(
         url,
@@ -123,7 +116,7 @@ async def test_admin_can_move_assigned_order_to_processing_then_completed(
                 )
             )
         )
-    ) == 1
+    ) == 0
     assert retry.json()["detail"] == (
         "Cannot move an order from completed to completed"
     )

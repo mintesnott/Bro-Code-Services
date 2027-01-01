@@ -110,6 +110,11 @@ select option { background: #111827; }
 .wallet-card strong { font-family: Manrope, sans-serif; font-size: 30px; letter-spacing: -.05em; }
 .wallet-card small { color: #9fb4d5; font-size: 10px; }
 .choice-row { display: flex; gap: 8px; }
+.reward-entry { display: grid; gap: 8px; margin-top: 14px; }
+.reward-entry .inline-form { display: flex; gap: 8px; align-items: stretch; }
+.reward-entry .inline-form input { flex: 1; min-width: 0; }
+.payment-method-choices { flex-wrap: wrap; }
+.payment-method-choices .choice { min-width: calc(50% - 4px); }
 .choice { flex: 1; min-height: 39px; border: 1px solid var(--line); border-radius: 11px; color: #a8b7ce; background: #0b1320; font-size: 10px; font-weight: 700; }
 .choice.active { border-color: rgba(111, 159, 244, .5); color: #c6dbff; background: rgba(61, 112, 200, .18); }
 .account-box { display: grid; gap: 4px; margin-top: 10px; padding: 12px; border: 1px solid rgba(118, 159, 226, .17); border-radius: 12px; background: rgba(38, 68, 112, .13); }
@@ -168,3 +173,52 @@ select option { background: #111827; }
   .modal-backdrop { align-items: center; padding: 20px; }
   .modal-sheet { max-height: 85vh; border-bottom: 1px solid var(--line); border-radius: 22px; }
 }
+
+
+/* Mini App navigation and cart editing */
+.category-nav-actions,
+.product-nav-actions,
+.cart-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.product-nav-actions {
+  justify-content: space-between;
+  margin: 12px 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.category-nav-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.cart-item-actions {
+  margin-left: auto;
+}
+.cart-item-actions .text-button,
+.cart-item-actions .danger-link {
+  white-space: nowrap;
+}
+.edit-cart-sheet {
+  padding-bottom: calc(30px + env(safe-area-inset-bottom));
+}
+.edit-cart-sheet .field-label {
+  margin-top: 16px;
+}
+.edit-cart-sheet .stepper {
+  margin-bottom: 4px;
+}
+@media (max-width: 380px) {
+  .category-nav-actions,
+  .product-nav-actions {
+    gap: 9px;
+  }
+  .cart-item-actions {
+    gap: 10px;
+  }
+}
+
+.modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 14px; }
+.modal-actions button { width: 100%; }
+.modal-error { margin-top: 14px; padding: 11px 12px; border: 1px solid rgba(255, 117, 132, .32); border-radius: 12px; color: #ffabb4; background: rgba(220, 74, 93, .12); font-size: 11px; line-height: 1.5; }

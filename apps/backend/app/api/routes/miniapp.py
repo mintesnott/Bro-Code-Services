@@ -1,6 +1,7 @@
 import uuid
+from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.api.deps import CurrentMiniAppCustomer, DbSession
@@ -105,6 +106,55 @@ async def authenticate_miniapp(payload: MiniAppAuthIn, db: DbSession):
 
     if customer.is_blocked:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Customer account is blocked")
+
+    token = create_miniapp_access_token(str(customer.id))
+    return MiniAppAuthOut(
+        access_token=token,
+        expires_in=settings.MINIAPP_SESSION_EXPIRE_MINUTES * 60,
+        customer=customer,
+    )
+
+
+@router.post(
+    "/dev-auth",
+    response_model=MiniAppAuthOut,
+    include_in_schema=False,
+)
+async def authenticate_miniapp_dev(request: Request, db: DbSession):
+    # Browser preview auth is opt-in, debug-only, and restricted to loopback.
+    if not settings.DEBUG or not settings.MINIAPP_DEV_AUTH_ENABLED:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+
+    client_host = request.client.host if request.client else None
+    if client_host not in {"127.0.0.1", "::1", "testclient"}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+
+    origin = request.headers.get("origin")
+    if origin:
+        parsed_origin = urlsplit(origin)
+        if (
+            parsed_origin.scheme != "http"
+            or parsed_origin.hostname not in {"localhost", "127.0.0.1"}
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+
+    customer_id = settings.MINIAPP_DEV_AUTH_CUSTOMER_ID
+    if customer_id is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Local Mini App preview customer is not configured",
+        )
+
+    customer = await db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Preview customer not found")
+    if customer.is_blocked:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Customer account is blocked")
+    if customer.telegram_id is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Preview customer must have a linked Telegram account",
+        )
 
     token = create_miniapp_access_token(str(customer.id))
     return MiniAppAuthOut(

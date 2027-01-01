@@ -56,10 +56,23 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [modalError, setModalError] = useState('')
+  const [recipientsLoading, setRecipientsLoading] = useState(false)
 
   const [categories, setCategories] = useState<Category[]>([])
   const [category, setCategory] = useState<Category | null>(null)
+  const [categoryPath, setCategoryPath] = useState<Category[]>([])
   const [product, setProduct] = useState<Product | null>(null)
+  const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null)
+  const [editQuantity, setEditQuantity] = useState(1)
+  const [editFaceValue, setEditFaceValue] = useState('50')
+  const [editAmountInput, setEditAmountInput] = useState('1')
+  const [editAmountMode, setEditAmountMode] = useState<'usdt' | 'budget'>('usdt')
+  const [editCustomerInput, setEditCustomerInput] = useState<Record<string, string>>({})
+  const [editIsGift, setEditIsGift] = useState(false)
+  const [editGiftName, setEditGiftName] = useState('')
+  const [editGiftPhone, setEditGiftPhone] = useState('')
+  const [editGiftTelegram, setEditGiftTelegram] = useState('')
   const [cart, setCart] = useState<Cart | null>(null)
   const [orders, setOrders] = useState<Order[]>([])
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
@@ -86,6 +99,8 @@ function App() {
   const [giftPhone, setGiftPhone] = useState('')
   const [giftTelegram, setGiftTelegram] = useState('')
   const [savedRecipientId, setSavedRecipientId] = useState('')
+  const [buyNowRewardCode, setBuyNowRewardCode] = useState('')
+  const [buyNowRewardPreview, setBuyNowRewardPreview] = useState<RewardPreview | null>(null)
   const [rewardCode, setRewardCode] = useState('')
   const [rewardPreview, setRewardPreview] = useState<RewardPreview | null>(null)
   const [depositAmount, setDepositAmount] = useState('')
@@ -93,7 +108,7 @@ function App() {
   const [depositReference, setDepositReference] = useState('')
   const [depositAccountId, setDepositAccountId] = useState('')
   const [cbeReceiptUrl, setCbeReceiptUrl] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState<'telebirr' | 'bank_transfer'>('telebirr')
+  const [paymentMethod, setPaymentMethod] = useState<'telebirr' | 'cbe_birr' | 'bank_transfer' | 'wallet'>('telebirr')
   const [paymentReference, setPaymentReference] = useState('')
   const [paymentAccountId, setPaymentAccountId] = useState('')
   const [profilePhone, setProfilePhone] = useState('')
@@ -106,7 +121,12 @@ function App() {
     tg?.ready()
     tg?.expand()
     const initData = tg?.initData ?? ''
-    if (!initData) {
+    const useBrowserPreviewAuth =
+      !initData &&
+      import.meta.env.DEV &&
+      import.meta.env.VITE_MINIAPP_DEV_AUTH_ENABLED === 'true'
+
+    if (!initData && !useBrowserPreviewAuth) {
       setAuthState('error')
       setAuthError('Open Bro Code Store from its Telegram bot menu button to sign in securely.')
       return
@@ -116,7 +136,11 @@ function App() {
         access_token: string
         customer: { full_name: string; phone?: string | null; telegram_username?: string | null }
       }>(
-        '/miniapp/auth', undefined, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: initData }) },
+        useBrowserPreviewAuth ? '/miniapp/dev-auth' : '/miniapp/auth',
+        undefined,
+        useBrowserPreviewAuth
+          ? { method: 'POST' }
+          : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: initData }) },
       )
       const customerProfile = await request<Profile>('/miniapp/profile', result.access_token)
       setToken(result.access_token)
@@ -145,13 +169,14 @@ function App() {
       return result
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Something went wrong'
-      setError(message)
+      if (product || editingCartItem || selectedOrder) setModalError(message)
+      else setError(message)
       tg?.HapticFeedback?.notificationOccurred('error')
       return undefined
     } finally {
       setBusy(false)
     }
-  }, [tg])
+  }, [tg, product, editingCartItem, selectedOrder])
 
   const loadCategories = useCallback(async () => {
     const data = await request<Category[]>('/catalog/categories')
@@ -180,6 +205,17 @@ function App() {
   const loadAccounts = useCallback(async () => {
     const data = await request<Account[]>('/miniapp/receiving-accounts', token)
     setAccounts(data)
+  }, [token])
+
+  const loadRecipients = useCallback(async () => {
+    setRecipientsLoading(true)
+    try {
+      const saved = await request<Recipient[]>('/miniapp/saved-recipients', token)
+      setRecipients(saved)
+      return saved
+    } finally {
+      setRecipientsLoading(false)
+    }
   }, [token])
 
   const loadProfile = useCallback(async () => {
@@ -223,14 +259,39 @@ function App() {
 
   const openCategory = async (item: Category) => {
     const detail = await run(() => request<Category>(`/catalog/category-by-id/${item.id}`))
-    if (detail) setCategory(detail)
+    if (detail) {
+      setCategoryPath(path => [...path, detail])
+      setCategory(detail)
+    }
+  }
+
+  const goToRootCategories = () => {
+    setProduct(null)
+    setCategory(null)
+    setCategoryPath([])
+  }
+
+  const goToParentCategory = () => {
+    const nextPath = categoryPath.slice(0, -1)
+    setCategoryPath(nextPath)
+    setCategory(nextPath[nextPath.length - 1] ?? null)
   }
 
   const openProduct = async (item: Product) => {
-    const serverPrefill = await run(() =>
+    setModalError('')
+    setBuyNowRewardCode('')
+    setBuyNowRewardPreview(null)
+    setRecipients([])
+    setRecipientsLoading(true)
+    setProduct(item); setQuantity(1); setFaceValue('50'); setAmountInput('1')
+    setAmountMode('usdt'); setCustomerInput({}); setIsGift(false)
+    setGiftName(''); setGiftPhone(''); setGiftTelegram(''); setSavedRecipientId('')
+
+    const [prefillResult, recipientsResult] = await Promise.allSettled([
       request<Record<string, string>>(`/miniapp/products/${item.id}/prefill`, token),
-    )
-    const autofilled: Record<string, string> = serverPrefill ?? {}
+      loadRecipients(),
+    ])
+    const autofilled: Record<string, string> = prefillResult.status === 'fulfilled' ? (prefillResult.value ?? {}) : {}
     for (const field of item.input_fields ?? []) {
       const key = field.key.toLowerCase()
       const kind = (field.type ?? field.key).toLowerCase()
@@ -244,9 +305,11 @@ function App() {
         autofilled[field.key] = profile.polygon_address
       }
     }
-    setProduct(item); setQuantity(1); setFaceValue('50'); setAmountInput('1')
-    setAmountMode('usdt'); setCustomerInput(autofilled); setIsGift(false)
-    setGiftName(''); setGiftPhone(''); setGiftTelegram(''); setSavedRecipientId('')
+    setCustomerInput(current => ({ ...autofilled, ...current }))
+    const errors: string[] = []
+    if (prefillResult.status === 'rejected') errors.push(prefillResult.reason instanceof Error ? prefillResult.reason.message : 'Could not load saved product details.')
+    if (recipientsResult.status === 'rejected') errors.push(recipientsResult.reason instanceof Error ? recipientsResult.reason.message : 'Could not load saved recipients.')
+    setModalError(errors.join(' '))
   }
 
   const usdtAmount = useMemo(() => {
@@ -266,15 +329,55 @@ function App() {
     return Number(product.price ?? 0) * quantity
   }, [product, usdtAmount, faceValue, quantity])
 
-  const addProduct = async () => {
-    if (!product) return
+  const editUsdtAmount = useMemo(() => {
+    if (!editingCartItem || editingCartItem.pricing_mode !== 'usdt') return 0
+    const entered = Number(editAmountInput)
+    const rate = Number(editingCartItem.usdt_rate ?? 0)
+    if (!Number.isFinite(entered) || entered <= 0 || rate <= 0) return 0
+    return editAmountMode === 'usdt'
+      ? entered
+      : Math.floor((Math.floor(entered) / rate) * 1_000_000) / 1_000_000
+  }, [editingCartItem, editAmountInput, editAmountMode])
+
+  const editUsdtPrecisionValid =
+    editAmountMode === 'budget' || /^\d+(?:\.\d{1,6})?$/.test(editAmountInput)
+
+  const editEstimatedPrice = useMemo(() => {
+    if (!editingCartItem) return 0
+    if (editingCartItem.pricing_mode === 'usdt') {
+      return Math.ceil(editUsdtAmount * Number(editingCartItem.usdt_rate ?? 0))
+    }
+    if (editingCartItem.pricing_mode === 'mobile_card') {
+      return Math.round(
+        Number(editFaceValue || 0) *
+          (1 - Number(editingCartItem.discount_percent ?? 0) / 100) *
+          100,
+      ) / 100
+    }
+    return Number(editingCartItem.unit_price) * editQuantity
+  }, [editingCartItem, editUsdtAmount, editFaceValue, editQuantity])
+
+  const buildProductPayload = (): Record<string, unknown> | null => {
+    if (!product) return null
     const missingField = (product.input_fields ?? []).find(
-      field => field.required !== false && !String(customerInput[field.key] ?? "").trim(),
+      field => field.required !== false && !String(customerInput[field.key] ?? '').trim(),
     )
     if (missingField) {
-      setError(`Enter ${missingField.label}.`)
-      return
+      setModalError(`Enter ${missingField.label}.`)
+      return null
     }
+    if (product.pricing_mode === 'mobile_card') {
+      const value = Number(faceValue)
+      if (!Number.isInteger(value) || value < 50) {
+        setModalError('Mobile Card face value must be a whole number of at least 50 ETB.')
+        return null
+      }
+    }
+    if (product.pricing_mode === 'usdt' && (!usdtPrecisionValid || usdtAmount < 1)) {
+      setModalError('Enter at least 1 USDT with no more than 6 decimal places.')
+      return null
+    }
+
     const body: Record<string, unknown> = {
       product_id: product.id,
       quantity: product.pricing_mode === 'fixed' ? quantity : 1,
@@ -290,17 +393,174 @@ function App() {
         if (giftName.trim()) recipient.name = giftName.trim()
         if (giftPhone.trim()) recipient.phone = giftPhone.trim()
         if (giftTelegram.trim()) recipient.telegram = giftTelegram.trim()
-        if (!Object.keys(recipient).length) { setError('Add gift recipient details or choose a saved recipient.'); return }
+        if (!Object.keys(recipient).length) {
+          setModalError('Add gift recipient details or choose a saved recipient.')
+          return null
+        }
         body.recipient_data = recipient
       }
     }
-    const result = await run(() => post<Cart>('/miniapp/cart/items', token, body), 'Added to cart')
-    if (result) { setCart(result); setProduct(null); setView('cart') }
+    return body
+  }
+
+  const addProduct = async () => {
+    const body = buildProductPayload()
+    if (!body) return
+    setBusy(true)
+    setModalError('')
+    try {
+      const result = await post<Cart>('/miniapp/cart/items', token, body)
+      setCart(result)
+      setProduct(null)
+      setView('cart')
+      setNotice('Added to cart')
+      tg?.HapticFeedback?.notificationOccurred('success')
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Could not add this product to your cart.')
+      tg?.HapticFeedback?.notificationOccurred('error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const previewBuyNowReward = async () => {
+    if (!product || product.pricing_mode === 'usdt') return
+    const code = buyNowRewardCode.trim()
+    if (!code) {
+      setBuyNowRewardPreview(null)
+      setModalError('Enter a reward code first.')
+      return
+    }
+    const item = buildProductPayload()
+    if (!item) return
+    setBusy(true)
+    setModalError('')
+    try {
+      const preview = await post<RewardPreview>('/miniapp/orders/reward-preview', token, {
+        items: [item], reward_code: code,
+      })
+      setBuyNowRewardPreview(preview)
+      if (!preview.is_valid) setModalError(preview.message || 'This reward code cannot be applied to this order.')
+      tg?.HapticFeedback?.notificationOccurred(preview.is_valid ? 'success' : 'error')
+    } catch (err) {
+      setBuyNowRewardPreview(null)
+      setModalError(err instanceof Error ? err.message : 'Could not validate this reward code.')
+      tg?.HapticFeedback?.notificationOccurred('error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const buyNow = async () => {
+    const item = buildProductPayload()
+    if (!item) return
+    if (buyNowRewardCode.trim() && !buyNowRewardPreview?.is_valid) {
+      setModalError('Apply and validate the reward code before placing this order.')
+      return
+    }
+    setBusy(true)
+    setModalError('')
+    try {
+      const order = await post<Order>('/miniapp/orders', token, {
+        items: [item],
+        notes: null,
+        reward_code: product?.pricing_mode === 'usdt' ? null : (buyNowRewardCode.trim() || null),
+      })
+      setProduct(null)
+      setSelectedOrder(order)
+      setView('orders')
+      setNotice('Order created')
+      tg?.HapticFeedback?.notificationOccurred('success')
+      void loadOrders().catch(() => undefined)
+      void loadAccounts().catch(() => undefined)
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Could not place this order.')
+      tg?.HapticFeedback?.notificationOccurred('error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const updateQuantity = async (item: CartItem, next: number) => {
     const result = await run(() => patch<Cart>(`/miniapp/cart/items/${item.id}`, token, { quantity: next }))
-    if (result) setCart(result)
+    if (result) {
+      setCart(result)
+      setRewardPreview(null)
+    }
+  }
+
+  const startEditCartItem = (item: CartItem) => {
+    setEditingCartItem(item)
+    setEditQuantity(item.quantity)
+    setEditFaceValue(String(item.face_value ?? 50))
+    setEditAmountInput(String(item.usdt_amount ?? '1'))
+    setEditAmountMode('usdt')
+    setEditCustomerInput({ ...(item.customer_input ?? {}) })
+    setEditIsGift(item.is_gift)
+    setEditGiftName(item.recipient_data?.name ?? '')
+    setEditGiftPhone(item.recipient_data?.phone ?? '')
+    setEditGiftTelegram(item.recipient_data?.telegram ?? '')
+    setModalError('')
+    setError('')
+    setNotice('')
+  }
+
+  const saveCartItem = async () => {
+    if (!editingCartItem) return
+
+    const missingField = (editingCartItem.input_fields ?? []).find(
+      field => field.required !== false && !String(editCustomerInput[field.key] ?? '').trim(),
+    )
+    if (missingField) {
+      setModalError(`Enter ${missingField.label}.`)
+      return
+    }
+
+    const body: Record<string, unknown> = { customer_input: editCustomerInput }
+    if (editingCartItem.pricing_mode === 'fixed') {
+      body.quantity = editQuantity
+      body.is_gift = editIsGift
+      if (editIsGift) {
+        const recipient: Record<string, string> = {}
+        if (editGiftName.trim()) recipient.name = editGiftName.trim()
+        if (editGiftPhone.trim()) recipient.phone = editGiftPhone.trim()
+        if (editGiftTelegram.trim()) recipient.telegram = editGiftTelegram.trim()
+        if (!Object.keys(recipient).length) {
+          setModalError('Add gift recipient details before saving.')
+          return
+        }
+        body.recipient_data = recipient
+      }
+    } else if (editingCartItem.pricing_mode === 'mobile_card') {
+      const value = Number(editFaceValue)
+      if (!Number.isInteger(value) || value < 50) {
+        setModalError('Mobile Card face value must be at least 50 ETB.')
+        return
+      }
+      body.face_value = value
+    } else {
+      if (!editUsdtPrecisionValid || editUsdtAmount < 1) {
+        setModalError('Enter at least 1 USDT with no more than 6 decimal places.')
+        return
+      }
+      body.usdt_amount = Number(editUsdtAmount.toFixed(6))
+    }
+
+    setBusy(true)
+    setModalError('')
+    try {
+      const result = await patch<Cart>(`/miniapp/cart/items/${editingCartItem.id}`, token, body)
+      setCart(result)
+      setEditingCartItem(null)
+      setRewardPreview(null)
+      setNotice('Cart item updated')
+      tg?.HapticFeedback?.notificationOccurred('success')
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Could not update this cart item.')
+      tg?.HapticFeedback?.notificationOccurred('error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const removeCartItem = async (item: CartItem) => {
@@ -325,18 +585,29 @@ function App() {
   }
 
   const openOrder = async (order: Order) => {
+    setModalError('')
     const result = await run(() => request<Order>(`/miniapp/orders/${encodeURIComponent(order.order_number)}`, token))
     if (result) {
       setSelectedOrder(result)
+      const methods = [...new Set((result.payment_accounts ?? accounts).map(a => a.method).filter(method => ['telebirr', 'cbe_birr', 'bank_transfer'].includes(method)))]
+      if (result.currency === 'ETB') methods.push('wallet')
+      if (!methods.includes(paymentMethod)) setPaymentMethod((methods[0] as 'telebirr' | 'cbe_birr' | 'bank_transfer' | 'wallet') ?? 'telebirr')
+      setPaymentReference('')
+      setPaymentAccountId('')
       if (result.status === 'pending_payment') await loadAccounts()
     }
   }
 
   const payOrder = async (order: Order) => {
-    if (!paymentReference.trim()) { setError('Enter your transaction reference or paste the CBE receipt link.'); return }
+    setModalError('')
+    if (paymentMethod === 'wallet') {
+      setModalError('Choose Pay from wallet to use your wallet balance.')
+      return
+    }
+    if (!paymentReference.trim()) { setModalError('Enter your transaction reference or paste the CBE receipt link.'); return }
     const matchingAccounts = (order.payment_accounts ?? accounts).filter(a => a.method === paymentMethod)
     const receivingAccountId = paymentAccountId || (matchingAccounts.length === 1 ? matchingAccounts[0].id : '')
-    if (matchingAccounts.length > 1 && !receivingAccountId) { setError('Choose the receiving account you paid.'); return }
+    if (matchingAccounts.length > 1 && !receivingAccountId) { setModalError('Choose the receiving account you paid.'); return }
     const result = await run(() => post<{ order_status: string }>(
       `/miniapp/orders/${encodeURIComponent(order.order_number)}/payment`, token,
       { method: paymentMethod, reference: paymentReference.trim(), pasted_text: paymentReference.trim(), receiving_account_id: receivingAccountId || undefined },
@@ -427,7 +698,7 @@ function App() {
   }
 
   const changeView = (next: View) => {
-    setView(next); setCategory(null); setProduct(null); setSelectedOrder(null)
+    setView(next); setCategory(null); setCategoryPath([]); setProduct(null); setEditingCartItem(null); setSelectedOrder(null)
     setError(''); setNotice('')
     tg?.HapticFeedback?.impactOccurred('light')
   }
@@ -447,7 +718,7 @@ function App() {
       <main className="content">
         {view === 'shop' && <section>
           <div className="hero"><span className="eyebrow">WELCOME BACK</span><h1>What do you need today?</h1><p>Bundles, subscriptions and digital services in one place.</p><div className="hero-stats"><span><b>Fast</b> fulfilment</span><span><b>Secure</b> payments</span><span><b>24/7</b> ordering</span></div></div>
-          <div className="section-heading"><div><span className="eyebrow">EXPLORE</span><h2>{category?.name ?? 'Shop by category'}</h2></div>{category && <button className="text-button" onClick={() => setCategory(null)}>All categories</button>}</div>
+          <div className="section-heading"><div><span className="eyebrow">EXPLORE</span><h2>{category?.name ?? 'Shop by category'}</h2></div>{category && <div className="category-nav-actions">{categoryPath.length > 1 && <button className="text-button" onClick={goToParentCategory}>Parent category</button>}<button className="text-button" onClick={goToRootCategories}>All categories</button></div>}</div>
           {category?.description && <p className="muted category-description">{category.description}</p>}
           {category?.children && category.children.length > 0 && <div className="category-grid">{category.children.map(item => <button className="category-card" key={item.id} onClick={() => void openCategory(item)}><span className="category-icon">✦</span><strong>{item.name}</strong><span>Browse products ↗</span></button>)}</div>}
           {category?.products && category.products.length > 0 && <div className="product-list">{category.products.map(item => <ProductCard key={item.id} product={item} onClick={() => openProduct(item)} />)}</div>}
@@ -462,7 +733,7 @@ function App() {
               <div className="item-top"><div><strong>{item.product_name}</strong><span className="muted small-text">{item.pricing_mode === 'usdt' ? `${item.usdt_amount} USDT` : item.pricing_mode === 'mobile_card' ? `${item.face_value} ETB face value` : `Qty ${item.quantity}`}</span></div><strong>{money(Number(item.unit_price) * item.quantity, item.currency)}</strong></div>
               {Object.entries(item.customer_input ?? {}).map(([key, value]) => <p className="muted small-text" key={key}>{key}: {value}</p>)}
               {item.is_gift && <p className="muted small-text">Gift order</p>}
-              <div className="item-actions">{item.pricing_mode === 'fixed' && <div className="stepper"><button onClick={() => void updateQuantity(item, Math.max(1, item.quantity - 1))}>−</button><span>{item.quantity}</span><button onClick={() => void updateQuantity(item, Math.min(20, item.quantity + 1))}>+</button></div>}<button className="danger-link" onClick={() => void removeCartItem(item)}>Remove</button></div>
+              <div className="item-actions">{item.pricing_mode === 'fixed' && <div className="stepper"><button onClick={() => void updateQuantity(item, Math.max(1, item.quantity - 1))}>−</button><span>{item.quantity}</span><button onClick={() => void updateQuantity(item, Math.min(20, item.quantity + 1))}>+</button></div>}<div className="cart-item-actions"><button className="text-button" onClick={() => startEditCartItem(item)}>Edit</button><button className="danger-link" onClick={() => void removeCartItem(item)}>Remove</button></div></div>
             </article>)}</div>
             <div className="surface checkout-card"><div className="total-row"><span>Subtotal</span><strong>{money(cart.subtotal_amount, cart.currency ?? 'ETB')}</strong></div>
               <label className="field-label">Reward code <span className="muted">Optional</span></label><div className="inline-field"><input value={rewardCode} onChange={e => { setRewardCode(e.target.value); setRewardPreview(null) }} placeholder="Enter reward code" /><button className="secondary-button" onClick={() => void previewReward()} disabled={busy || !rewardCode.trim()}>Apply</button></div>
@@ -526,24 +797,95 @@ function App() {
         ] as const).map(([key, icon, label]) => <button key={key} className={view === key ? 'nav-item selected' : 'nav-item'} onClick={() => changeView(key)}><span>{icon}</span><small>{label}</small>{key === 'cart' && (cart?.items.length ?? 0) > 0 && <i>{cart?.items.length}</i>}</button>)}
       </nav>
 
-      {product && <div className="modal-backdrop" onClick={() => setProduct(null)}><section className="modal-sheet" onClick={e => e.stopPropagation()}>
-        <div className="sheet-handle" /><div className="modal-heading"><div><span className="eyebrow">{product.pricing_mode === 'usdt' ? 'USDT PRODUCT' : product.pricing_mode === 'mobile_card' ? 'MOBILE CARD' : 'PRODUCT DETAILS'}</span><h2>{product.name}</h2></div><button className="icon-button" onClick={() => setProduct(null)}>×</button></div>
+      {product && <div className="modal-backdrop" onClick={() => { setProduct(null); setModalError('') }}><section className="modal-sheet" onClick={e => e.stopPropagation()}>
+        <div className="sheet-handle" /><div className="modal-heading"><div><span className="eyebrow">{product.pricing_mode === 'usdt' ? 'USDT PRODUCT' : product.pricing_mode === 'mobile_card' ? 'MOBILE CARD' : 'PRODUCT DETAILS'}</span><h2>{product.name}</h2></div><button className="icon-button" onClick={() => { setProduct(null); setModalError('') }}>×</button></div>
+         <div className="product-nav-actions"><button className="text-button" onClick={() => setProduct(null)}>Back to {category?.name ?? 'category'}</button><button className="text-button" onClick={goToRootCategories}>All categories</button></div>
         {product.description && <p className="muted">{product.description}</p>}
-        {product.pricing_mode === 'mobile_card' && <><label className="field-label">Face value (ETB) · minimum 50</label><input type="number" min="50" step="1" value={faceValue} onChange={e => setFaceValue(e.target.value)} /><p className="muted small-text">Discount: {product.discount_percent}%</p></>}
-        {product.pricing_mode === 'usdt' && <><label className="field-label">Amount</label><div className="choice-row"><button className={amountMode === 'usdt' ? 'choice active' : 'choice'} onClick={() => setAmountMode('usdt')}>USDT amount</button><button className={amountMode === 'budget' ? 'choice active' : 'choice'} onClick={() => { setAmountMode('budget'); setAmountInput(String(Math.ceil(Number(product.usdt_rate ?? 200))) ) }}>ETB budget</button></div><input type="number" min={amountMode === 'usdt' ? '1' : String(product.usdt_rate ?? 200)} step={amountMode === 'usdt' ? '0.000001' : '1'} value={amountInput} onChange={e => setAmountInput(e.target.value)} /><p className="muted small-text">{!usdtPrecisionValid ? 'Use up to 6 decimal places.' : usdtAmount >= 1 ? `${usdtAmount.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} USDT · ${money(estimatedPrice)}` : 'Minimum purchase is 1 USDT.'} · Rate {product.usdt_rate} ETB/USDT</p></>}
-        {product.pricing_mode === 'fixed' && <><div className="price-line"><span>Unit price</span><strong>{money(product.price, product.currency)}</strong></div><label className="field-label">Quantity</label><div className="stepper"><button onClick={() => setQuantity(Math.max(1, quantity - 1))}>−</button><span>{quantity}</span><button onClick={() => setQuantity(Math.min(20, quantity + 1))}>+</button></div></>}
-        {(product.input_fields ?? []).map(field => <div key={field.key}><label className="field-label">{field.label}{field.required === false ? ' (optional)' : ''}</label><input type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type?.includes('phone') ? 'tel' : 'text'} value={customerInput[field.key] ?? ''} onChange={e => setCustomerInput(v => ({ ...v, [field.key]: e.target.value }))} placeholder={field.label} /></div>)}
-        {product.pricing_mode === 'fixed' && <div className="gift-toggle"><label><input type="checkbox" checked={isGift} onChange={e => setIsGift(e.target.checked)} /> This is a gift</label></div>}
-        {isGift && product.pricing_mode === 'fixed' && <div className="gift-fields"><label className="field-label">Use saved recipient</label><select value={savedRecipientId} onChange={e => setSavedRecipientId(e.target.value)}><option value="">Enter new recipient details</option>{recipients.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}</select>{!savedRecipientId && <><label className="field-label">Recipient name</label><input value={giftName} onChange={e => setGiftName(e.target.value)} placeholder="Name" /><label className="field-label">Phone</label><input value={giftPhone} onChange={e => setGiftPhone(e.target.value)} placeholder="Phone number" /><label className="field-label">Telegram username</label><input value={giftTelegram} onChange={e => setGiftTelegram(e.target.value)} placeholder="@username" /></>}</div>}
+        {product.pricing_mode === 'mobile_card' && <><label className="field-label">Face value (ETB) · minimum 50</label><input type="number" min="50" step="1" value={faceValue} onChange={e => { setFaceValue(e.target.value); setBuyNowRewardPreview(null) }} /><p className="muted small-text">Discount: {product.discount_percent}%</p></>}
+        {product.pricing_mode === 'usdt' && <><label className="field-label">Amount</label><div className="choice-row"><button className={amountMode === 'usdt' ? 'choice active' : 'choice'} onClick={() => { setAmountMode('usdt'); setBuyNowRewardPreview(null) }}>USDT amount</button><button className={amountMode === 'budget' ? 'choice active' : 'choice'} onClick={() => { setAmountMode('budget'); setAmountInput(String(Math.ceil(Number(product.usdt_rate ?? 200))) ); setBuyNowRewardPreview(null) }}>ETB budget</button></div><input type="number" min={amountMode === 'usdt' ? '1' : String(product.usdt_rate ?? 200)} step={amountMode === 'usdt' ? '0.000001' : '1'} value={amountInput} onChange={e => { setAmountInput(e.target.value); setBuyNowRewardPreview(null) }} /><p className="muted small-text">{!usdtPrecisionValid ? 'Use up to 6 decimal places.' : usdtAmount >= 1 ? `${usdtAmount.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} USDT · ${money(estimatedPrice)}` : 'Minimum purchase is 1 USDT.'} · Rate {product.usdt_rate} ETB/USDT</p></>}
+        {product.pricing_mode === 'fixed' && <><div className="price-line"><span>Unit price</span><strong>{money(product.price, product.currency)}</strong></div><label className="field-label">Quantity</label><div className="stepper"><button onClick={() => { setQuantity(Math.max(1, quantity - 1)); setBuyNowRewardPreview(null) }}>−</button><span>{quantity}</span><button onClick={() => { setQuantity(Math.min(20, quantity + 1)); setBuyNowRewardPreview(null) }}>+</button></div></>}
+        {(product.input_fields ?? []).map(field => <div key={field.key}><label className="field-label">{field.label}{field.required === false ? ' (optional)' : ''}</label><input type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type?.includes('phone') ? 'tel' : 'text'} value={customerInput[field.key] ?? ''} onChange={e => { setCustomerInput(v => ({ ...v, [field.key]: e.target.value })); setBuyNowRewardPreview(null) }} placeholder={field.label} /></div>)}
+        {product.pricing_mode === 'fixed' && <div className="gift-toggle"><label><input type="checkbox" checked={isGift} onChange={e => { setIsGift(e.target.checked); setBuyNowRewardPreview(null) }} /> This is a gift</label></div>}
+        {isGift && product.pricing_mode === 'fixed' && <div className="gift-fields"><label className="field-label">Use saved recipient</label><select value={savedRecipientId} disabled={recipientsLoading} onChange={e => { setSavedRecipientId(e.target.value); setBuyNowRewardPreview(null) }}><option value="">{recipientsLoading ? 'Loading saved recipients…' : recipients.length ? 'Enter new recipient details' : 'No saved recipients — enter details'}</option>{recipients.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}</select>{!savedRecipientId && <><label className="field-label">Recipient name</label><input value={giftName} onChange={e => { setGiftName(e.target.value); setBuyNowRewardPreview(null) }} placeholder="Name" /><label className="field-label">Phone</label><input value={giftPhone} onChange={e => { setGiftPhone(e.target.value); setBuyNowRewardPreview(null) }} placeholder="Phone number" /><label className="field-label">Telegram username</label><input value={giftTelegram} onChange={e => { setGiftTelegram(e.target.value); setBuyNowRewardPreview(null) }} placeholder="@username" /></>}</div>}
+        {product.pricing_mode !== 'usdt' && <div className="reward-entry">
+          <label className="field-label">Reward code (optional)</label>
+          <div className="inline-form"><input value={buyNowRewardCode} onChange={e => { setBuyNowRewardCode(e.target.value); setBuyNowRewardPreview(null) }} placeholder="Enter reward code" /><button className="secondary-button" disabled={busy || !buyNowRewardCode.trim()} onClick={() => void previewBuyNowReward()}>Apply</button></div>
+          {buyNowRewardPreview?.is_valid && <p className="muted small-text">Reward applied · Discount {money(buyNowRewardPreview.discount_amount, buyNowRewardPreview.currency)} · Total {money(buyNowRewardPreview.total_amount, buyNowRewardPreview.currency)}</p>}
+        </div>}
+        {modalError && <div className="modal-error" role="alert">{modalError}</div>}
         <div className="modal-total"><span>Estimated total</span><strong>{money(estimatedPrice, product.pricing_mode === 'usdt' ? 'ETB' : product.currency)}</strong></div>
-        <button className="primary-button full-button" disabled={busy || (product.pricing_mode === 'usdt' && (usdtAmount < 1 || !usdtPrecisionValid)) || (product.pricing_mode === 'mobile_card' && Number(faceValue) < 50)} onClick={() => void addProduct()}>Add to cart</button>
+        <div className="modal-actions"><button className="secondary-button" disabled={busy} onClick={() => void addProduct()}>Add to cart</button><button className="primary-button" disabled={busy || (product.pricing_mode === 'usdt' && (usdtAmount < 1 || !usdtPrecisionValid)) || (product.pricing_mode === 'mobile_card' && (!Number.isInteger(Number(faceValue)) || Number(faceValue) < 50))} onClick={() => void buyNow()}>Buy now</button></div>
       </section></div>}
 
-      {selectedOrder && <div className="modal-backdrop" onClick={() => setSelectedOrder(null)}><section className="modal-sheet order-sheet" onClick={e => e.stopPropagation()}>
-        <div className="sheet-handle" /><div className="modal-heading"><div><span className="eyebrow">ORDER DETAILS</span><h2>{selectedOrder.order_number}</h2></div><button className="icon-button" onClick={() => setSelectedOrder(null)}>×</button></div>
+      {editingCartItem && <div className="modal-backdrop" onClick={() => { setEditingCartItem(null); setModalError('') }}><section className="modal-sheet edit-cart-sheet" onClick={e => e.stopPropagation()}>
+        <div className="sheet-handle" />
+        <div className="modal-heading">
+          <div><span className="eyebrow">EDIT CART ITEM</span><h2>{editingCartItem.product_name}</h2></div>
+          <button className="icon-button" onClick={() => { setEditingCartItem(null); setModalError('') }} aria-label="Close editor">×</button>
+        </div>
+
+        {editingCartItem.pricing_mode === 'fixed' && <>
+          <label className="field-label">Quantity</label>
+          <div className="stepper"><button onClick={() => setEditQuantity(value => Math.max(1, value - 1))}>−</button><span>{editQuantity}</span><button onClick={() => setEditQuantity(value => Math.min(20, value + 1))}>+</button></div>
+        </>}
+
+        {editingCartItem.pricing_mode === 'mobile_card' && <>
+          <label className="field-label">Face value (ETB) · minimum 50</label>
+          <input type="number" min="50" step="1" value={editFaceValue} onChange={e => setEditFaceValue(e.target.value)} />
+          <p className="muted small-text">Discount: {editingCartItem.discount_percent ?? 0}%</p>
+        </>}
+
+        {editingCartItem.pricing_mode === 'usdt' && <>
+          <label className="field-label">Amount</label>
+          <div className="choice-row">
+            <button className={editAmountMode === 'usdt' ? 'choice active' : 'choice'} onClick={() => { setEditAmountMode('usdt'); setEditAmountInput(String(editingCartItem.usdt_amount ?? '1')) }}>USDT amount</button>
+            <button className={editAmountMode === 'budget' ? 'choice active' : 'choice'} onClick={() => { setEditAmountMode('budget'); setEditAmountInput(String(Math.ceil(Number(editingCartItem.usdt_amount ?? 1) * Number(editingCartItem.usdt_rate ?? 0)))) }}>ETB budget</button>
+          </div>
+          <input type="number" min={editAmountMode === 'usdt' ? '1' : String(editingCartItem.usdt_rate ?? 200)} step={editAmountMode === 'usdt' ? '0.000001' : '1'} value={editAmountInput} onChange={e => setEditAmountInput(e.target.value)} />
+          <p className="muted small-text">{!editUsdtPrecisionValid ? 'Use up to 6 decimal places.' : editUsdtAmount >= 1 ? `${editUsdtAmount.toFixed(6).replace(/0+$/, '').replace(/\.$/, '')} USDT · ${money(editEstimatedPrice)}` : 'Minimum purchase is 1 USDT.'} · Rate {editingCartItem.usdt_rate} ETB/USDT</p>
+        </>}
+
+        {(editingCartItem.input_fields ?? []).map(field => <div key={field.key}>
+          <label className="field-label">{field.label}{field.required === false ? ' (optional)' : ''}</label>
+          <input type={field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type?.includes('phone') ? 'tel' : 'text'} value={editCustomerInput[field.key] ?? ''} onChange={e => setEditCustomerInput(value => ({ ...value, [field.key]: e.target.value }))} placeholder={field.label} />
+        </div>)}
+
+        {editingCartItem.pricing_mode === 'fixed' && <>
+          <div className="gift-toggle"><label><input type="checkbox" checked={editIsGift} onChange={e => setEditIsGift(e.target.checked)} /> This is a gift</label></div>
+          {editIsGift && <div className="gift-fields">
+            <label className="field-label">Recipient name</label><input value={editGiftName} onChange={e => setEditGiftName(e.target.value)} placeholder="Name" />
+            <label className="field-label">Phone</label><input value={editGiftPhone} onChange={e => setEditGiftPhone(e.target.value)} placeholder="Phone number" />
+            <label className="field-label">Telegram username</label><input value={editGiftTelegram} onChange={e => setEditGiftTelegram(e.target.value)} placeholder="@username" />
+          </div>}
+        </>}
+
+        {modalError && <div className="modal-error" role="alert">{modalError}</div>}
+        <div className="modal-total"><span>Updated estimate</span><strong>{money(editEstimatedPrice, editingCartItem.pricing_mode === 'usdt' ? 'ETB' : editingCartItem.currency)}</strong></div>
+        <button className="primary-button full-button" disabled={busy || (editingCartItem.pricing_mode === 'mobile_card' && (!Number.isInteger(Number(editFaceValue)) || Number(editFaceValue) < 50)) || (editingCartItem.pricing_mode === 'usdt' && (editUsdtAmount < 1 || !editUsdtPrecisionValid))} onClick={() => void saveCartItem()}>Save changes</button>
+      </section></div>}
+
+      {selectedOrder && <div className="modal-backdrop" onClick={() => { setSelectedOrder(null); setModalError('') }}><section className="modal-sheet order-sheet" onClick={e => e.stopPropagation()}>
+        <div className="sheet-handle" /><div className="modal-heading"><div><span className="eyebrow">ORDER DETAILS</span><h2>{selectedOrder.order_number}</h2></div><button className="icon-button" onClick={() => { setSelectedOrder(null); setModalError('') }}>×</button></div>
         <StatusPill value={selectedOrder.status} /><div className="stack-list compact-list">{selectedOrder.items.map(item => <div className="order-line" key={item.id}><span>{item.product_name} × {item.quantity}</span><strong>{money(Number(item.unit_price) * item.quantity, selectedOrder.currency)}</strong></div>)}</div>
         <div className="total-row"><span>Total</span><strong>{money(selectedOrder.total_amount, selectedOrder.currency)}</strong></div>
-        {selectedOrder.status === 'pending_payment' && <><div className="account-list">{(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).map(a => <div className="account-box" key={a.id}><strong>{a.label}</strong><span>{a.account_name}</span><b>{a.account_number}</b>{a.instructions && <small>{a.instructions}</small>}</div>)}</div>{(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).length > 1 && <><label className="field-label">Receiving account you paid</label><select value={paymentAccountId} onChange={e => setPaymentAccountId(e.target.value)}><option value="">Choose an account</option>{(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).map(a => <option key={a.id} value={a.id}>{a.label} ? {a.account_number}</option>)}</select></>}<label className="field-label">Payment method</label><div className="choice-row"><button className={paymentMethod === 'telebirr' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('telebirr'); setPaymentAccountId('') }}>Telebirr</button><button className={paymentMethod === 'bank_transfer' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('bank_transfer'); setPaymentAccountId('') }}>CBE Bank</button></div><label className="field-label">Transaction reference or CBE receipt link</label><textarea rows={2} value={paymentReference} onChange={e => setPaymentReference(e.target.value)} placeholder="Paste transaction ID or CBE receipt link" /><button className="primary-button full-button" disabled={busy || !paymentReference.trim()} onClick={() => void payOrder(selectedOrder)}>Submit payment</button>{selectedOrder.currency === 'ETB' && <button className="secondary-button full-button" disabled={busy} onClick={() => void payWithWallet(selectedOrder)}>Pay with wallet</button>}<button className="danger-link full-button" onClick={() => void cancelOrder(selectedOrder)}>Cancel order</button><p className="muted tiny-text">Order expires {date(selectedOrder.expires_at)}. Payments are verified by the store; this app cannot approve payments.</p></>}
+        {selectedOrder.status === 'pending_payment' && <>
+          <label className="field-label">Payment method</label>
+          <div className="choice-row payment-method-choices">
+            {(selectedOrder.payment_accounts ?? accounts).some(a => a.method === 'telebirr') && <button className={paymentMethod === 'telebirr' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('telebirr'); setPaymentAccountId(''); setModalError('') }}>Telebirr</button>}
+            {(selectedOrder.payment_accounts ?? accounts).some(a => a.method === 'cbe_birr') && <button className={paymentMethod === 'cbe_birr' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('cbe_birr'); setPaymentAccountId(''); setModalError('') }}>CBE Birr</button>}
+            {(selectedOrder.payment_accounts ?? accounts).some(a => a.method === 'bank_transfer') && <button className={paymentMethod === 'bank_transfer' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('bank_transfer'); setPaymentAccountId(''); setModalError('') }}>CBE Bank</button>}
+            {selectedOrder.currency === 'ETB' && <button className={paymentMethod === 'wallet' ? 'choice active' : 'choice'} onClick={() => { setPaymentMethod('wallet'); setPaymentAccountId(''); setModalError('') }}>Wallet</button>}
+          </div>
+          {paymentMethod === 'wallet' ? <button className="primary-button full-button" disabled={busy} onClick={() => void payWithWallet(selectedOrder)}>Pay from wallet</button> : <>
+            <div className="account-list">{(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).map(a => <div className="account-box" key={a.id}><strong>{a.label}</strong><span>{a.account_name}</span><b>{a.account_number}</b>{a.instructions && <small>{a.instructions}</small>}</div>)}</div>
+            {(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).length > 1 && <><label className="field-label">Receiving account you paid</label><select value={paymentAccountId} onChange={e => setPaymentAccountId(e.target.value)}><option value="">Choose an account</option>{(selectedOrder.payment_accounts ?? accounts).filter(a => a.method === paymentMethod).map(a => <option key={a.id} value={a.id}>{a.label} — {a.account_number}</option>)}</select></>}
+            <label className="field-label">{paymentMethod === 'bank_transfer' ? 'CBE Bank transaction reference or receipt link' : paymentMethod === 'cbe_birr' ? 'CBE Birr transaction reference' : 'Telebirr transaction reference'}</label>
+            <textarea rows={2} value={paymentReference} onChange={e => setPaymentReference(e.target.value)} placeholder={paymentMethod === 'bank_transfer' ? 'Paste CBE Bank FT reference or CBE receipt link' : paymentMethod === 'cbe_birr' ? 'Paste CBE Birr transaction reference' : 'Paste Telebirr transaction reference'} />
+            <button className="primary-button full-button" disabled={busy || !paymentReference.trim()} onClick={() => void payOrder(selectedOrder)}>Submit payment</button>
+          </>}
+          {modalError && <div className="modal-error" role="alert">{modalError}</div>}
+          <button className="danger-link full-button" onClick={() => void cancelOrder(selectedOrder)}>Cancel order</button><p className="muted tiny-text">Order expires {date(selectedOrder.expires_at)}. Payments are verified by the store; this app cannot approve payments.</p>
+        </>}
         {selectedOrder.status.toLowerCase() !== 'pending_payment' && <p className="muted small-text">Current status: {statusLabel(selectedOrder.status)}. Fulfilment details are shown when authorized by the store.</p>}
       </section></div>}
       {busy && <div className="busy-indicator"><span className="spinner tiny" /> Working…</div>}

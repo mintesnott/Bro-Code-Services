@@ -1,6 +1,7 @@
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+from uuid import UUID
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,6 +25,8 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     MINIAPP_AUTH_MAX_AGE_SECONDS: int = 900
     MINIAPP_SESSION_EXPIRE_MINUTES: int = 720
+    MINIAPP_DEV_AUTH_ENABLED: bool = False
+    MINIAPP_DEV_AUTH_CUSTOMER_ID: UUID | None = None
     DB_ECHO: bool = False
 
     BOT_API_KEY: str

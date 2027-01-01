@@ -2,6 +2,7 @@
 import hmac
 import json
 import time
+import uuid
 from urllib.parse import urlencode
 
 import pytest
@@ -238,3 +239,120 @@ async def test_customer_miniapp_routes_require_a_customer_session(client):
     ):
         response = await client.get(f"{API}{path}")
         assert response.status_code == 401, (path, response.text)
+
+
+async def test_browser_preview_auth_is_disabled_unless_debug_and_opted_in(
+    client, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", False)
+
+    response = await client.post(f"{API}/miniapp/dev-auth")
+    assert response.status_code == 404
+
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "DEBUG", False)
+
+    response = await client.post(f"{API}/miniapp/dev-auth")
+    assert response.status_code == 404
+
+
+async def test_browser_preview_auth_requires_a_configured_customer(
+    client, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", None)
+
+    response = await client.post(f"{API}/miniapp/dev-auth")
+    assert response.status_code == 503
+
+
+async def test_browser_preview_auth_rejects_unknown_customer(
+    client, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", uuid.uuid4())
+
+    response = await client.post(f"{API}/miniapp/dev-auth")
+    assert response.status_code == 404
+
+
+async def test_browser_preview_auth_rejects_blocked_or_unlinked_customers(
+    client, db, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+
+    blocked = Customer(
+        telegram_id=71003,
+        full_name="Blocked Preview Customer",
+        is_blocked=True,
+    )
+    unlinked = Customer(full_name="Unlinked Preview Customer")
+    db.add_all([blocked, unlinked])
+    await db.commit()
+
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", blocked.id)
+    blocked_response = await client.post(f"{API}/miniapp/dev-auth")
+    assert blocked_response.status_code == 403
+
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", unlinked.id)
+    unlinked_response = await client.post(f"{API}/miniapp/dev-auth")
+    assert unlinked_response.status_code == 403
+
+
+async def test_browser_preview_auth_uses_only_the_configured_customer(
+    client, db, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+
+    configured = Customer(
+        telegram_id=71004,
+        full_name="Configured Preview Customer",
+    )
+    attacker_selected = Customer(
+        telegram_id=71005,
+        full_name="Unselected Customer",
+    )
+    db.add_all([configured, attacker_selected])
+    await db.commit()
+
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", configured.id)
+    response = await client.post(
+        f"{API}/miniapp/dev-auth",
+        json={"customer_id": str(attacker_selected.id)},
+        headers={"Origin": "http://localhost:5174"},
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["customer"]["id"] == str(configured.id)
+    assert result["customer"]["full_name"] == "Configured Preview Customer"
+
+    headers = {"Authorization": f"Bearer {result['access_token']}"}
+    me = await client.get(f"{API}/miniapp/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["id"] == str(configured.id)
+
+    admin_me = await client.get(f"{API}/auth/me", headers=headers)
+    assert admin_me.status_code == 401
+
+
+async def test_browser_preview_auth_rejects_non_local_origins(
+    client, db, monkeypatch
+):
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_ENABLED", True)
+    customer = Customer(telegram_id=71006, full_name="Preview Customer")
+    db.add(customer)
+    await db.commit()
+    monkeypatch.setattr(settings, "MINIAPP_DEV_AUTH_CUSTOMER_ID", customer.id)
+
+    response = await client.post(
+        f"{API}/miniapp/dev-auth",
+        headers={"Origin": "https://example.com"},
+    )
+    assert response.status_code == 404

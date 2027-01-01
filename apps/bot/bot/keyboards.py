@@ -7,7 +7,7 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
-from bot.texts import method_label, money, status_label, t
+from bot.texts import method_label, money, product_money, status_label, t
 from bot.visual import button_icon, button_text, visual_key_for_name
 
 # Telegram limits button data to 64 bytes, so buttons carry ids, never names.
@@ -46,6 +46,13 @@ def _btn(
 
 def _grid(buttons: list[InlineKeyboardButton], per_row: int) -> list[list[InlineKeyboardButton]]:
     return [buttons[i:i + per_row] for i in range(0, len(buttons), per_row)]
+
+
+def _format_stock_quantity(value: Decimal) -> str:
+    rendered = format(value, "f")
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    return rendered
 
 
 def _markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
@@ -290,6 +297,7 @@ def category_kb(
                 str(category["name"]),
                 f"cat:{category['id']}",
                 icon=visual_key_for_name(category["name"], default="categories"),
+                style="primary",
             )
             for category in detail["children"]
         ],
@@ -301,7 +309,7 @@ def category_kb(
         except InvalidOperation:
             available = Decimal(0)
         stock_label = (
-            t(lang, "stock_available", quantity=available)
+            t(lang, "stock_available", quantity=str(int(available)))
             if available > 0 else t(lang, "stock_unavailable")
         )
         if product.get("pricing_mode") == "mobile_card":
@@ -326,7 +334,7 @@ def category_kb(
                 f"{money(product.get('usdt_rate') or 0)} ETB/USDT \u00b7 {stock_label}"
             )
         else:
-            label = f"{product['name']} \u00b7 {money(product['price'])} ETB \u00b7 {stock_label}"
+            label = f"{product['name']} \u00b7 {product_money(product['price'])} ETB \u00b7 {stock_label}"
         rows.append([
             _btn(
                 label,
@@ -372,6 +380,19 @@ def product_kb(lang: str, product: dict) -> InlineKeyboardMarkup:
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
     ])
     return _markup(rows)
+
+
+def usdt_address_network_kb(
+    lang: str, network: str
+) -> InlineKeyboardMarkup:
+    if network == "bep20":
+        label = t(lang, "usdt_address_switch_polygon")
+        target = "polygon"
+    else:
+        label = t(lang, "usdt_address_switch_bep20")
+        target = "bep20"
+
+    return _markup([[_btn(label, f"usdtaddr:{target}", style="primary")]])
 
 
 def usdt_amount_kb(lang: str, mode: str = "usdt") -> InlineKeyboardMarkup:

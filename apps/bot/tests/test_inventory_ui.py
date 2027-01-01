@@ -32,6 +32,28 @@ def test_category_keyboard_shows_available_stock(lang):
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
+def test_category_keyboard_formats_whole_stock_without_decimal_zeros(lang):
+    markup = category_kb(
+        lang,
+        {
+            "children": [],
+            "products": [{
+                "id": 19,
+                "name": "Decimal Stock Product",
+                "price": "25.00",
+                "available_quantity": "45.00000",
+            }],
+            "parent_id": None,
+        },
+    )
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    product_button = next(button for button in buttons if button.callback_data == "prod:19")
+
+    assert t(lang, "stock_available", quantity="45") in product_button.text
+    assert "45.00000" not in product_button.text
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
 def test_category_keyboard_marks_out_of_stock_product(lang):
     markup = category_kb(
         lang,
@@ -985,3 +1007,105 @@ def test_product_checkout_bep20_controls_polygon_prompt(
     assert state.data["index"] == expected_index
     assert prompts == ([expected_prompt] if expected_prompt else [])
     assert bool(confirmations) is (expected_prompt is None)
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_network", "expected_skipped"),
+    [
+        ({"bep20": "0x" + "a" * 40}, "bep20", ["polygon"]),
+        ({"polygon": "0x" + "b" * 40}, "polygon", ["bep20"]),
+        (
+            {
+                "bep20": "0x" + "a" * 40,
+                "polygon": "0x" + "b" * 40,
+            },
+            "bep20",
+            [],
+        ),
+    ],
+)
+def test_usdt_checkout_uses_saved_crypto_address(
+    monkeypatch, answers, expected_network, expected_skipped
+):
+    from bot import handlers
+
+    prompts = []
+    confirmations = []
+
+    async def fake_ask_field(target, lang, field, **kwargs):
+        prompts.append((field["key"], kwargs))
+
+    async def fake_show_confirm(target, state, lang):
+        confirmations.append(True)
+
+    monkeypatch.setattr(handlers, "_ask_field", fake_ask_field)
+    monkeypatch.setattr(handlers, "_show_confirm", fake_show_confirm)
+
+    state = FakeState({
+        "pricing_mode": "usdt",
+        "fields": [
+            {"key": "bep20", "type": "bep20_address", "required": False},
+            {"key": "polygon", "type": "polygon_address", "required": False},
+        ],
+        "answers": answers,
+        "skipped_fields": [],
+    })
+
+    asyncio.run(handlers._start_product_fields(object(), state, "en"))
+
+    assert state.data["usdt_address_network"] == expected_network
+    assert state.data["usdt_address_autoselected"] is True
+    assert state.data["index"] == 2
+    assert set(state.data["skipped_fields"]) == set(expected_skipped)
+    assert prompts == []
+    assert confirmations == [True]
+    assert state.data["answers"] == answers
+
+
+@pytest.mark.parametrize(
+    ("saved_network", "expected_index", "expected_prompt", "expected_skipped"),
+    [
+        (None, 0, "bep20", ["polygon"]),
+        ("polygon", 1, "polygon", ["bep20"]),
+    ],
+)
+def test_usdt_checkout_requests_only_selected_network(
+    monkeypatch, saved_network, expected_index, expected_prompt, expected_skipped
+):
+    from bot import handlers
+
+    prompts = []
+
+    async def fake_ask_field(target, lang, field, **kwargs):
+        prompts.append((field["key"], kwargs))
+
+    async def fake_show_confirm(target, state, lang):
+        raise AssertionError("Checkout should request the selected address first")
+
+    monkeypatch.setattr(handlers, "_ask_field", fake_ask_field)
+    monkeypatch.setattr(handlers, "_show_confirm", fake_show_confirm)
+
+    data = {
+        "pricing_mode": "usdt",
+        "fields": [
+            {"key": "bep20", "type": "bep20_address", "required": False},
+            {"key": "polygon", "type": "polygon_address", "required": False},
+        ],
+        "answers": {},
+        "skipped_fields": [],
+    }
+    if saved_network:
+        data["usdt_address_network"] = saved_network
+
+    state = FakeState(data)
+
+    asyncio.run(handlers._start_product_fields(object(), state, "en"))
+
+    assert state.data["usdt_address_network"] == expected_prompt
+    assert state.data["usdt_address_autoselected"] is False
+    assert state.data["index"] == expected_index
+    assert state.data["skipped_fields"] == expected_skipped
+    assert len(prompts) == 1
+    assert prompts[0][0] == expected_prompt
+    assert prompts[0][1]["usdt_network"] == expected_prompt
+    assert prompts[0][1]["allow_network_switch"] is True

@@ -63,6 +63,9 @@ def test_custom_emoji_registry_has_valid_ids_and_fallbacks():
         assert emoji_id(name) == custom_id
         assert emoji_fallback(name) == fallback
 
+    assert emoji_fallback("polygon_address") == "\U0001F7E3"
+    assert emoji_fallback("bep20_address") == "\U0001F7E1"
+
 
 def test_custom_emoji_html_contains_registered_id_and_fallback():
     rendered = custom_emoji("brand")
@@ -323,6 +326,8 @@ def test_category_buttons_use_custom_icons_without_unicode_duplicates(lang):
     assert by_callback["cat:1"].text == "Telecom"
     assert by_callback["cat:2"].icon_custom_emoji_id == emoji_id("rewards")
     assert by_callback["cat:2"].text == "Gift Cards"
+    assert by_callback["cat:1"].style is None
+    assert by_callback["cat:2"].style is None
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])
@@ -354,6 +359,7 @@ def test_product_list_buttons_use_custom_icons_and_stock_styles(lang):
     child = buttons["cat:7"]
     assert child.icon_custom_emoji_id == emoji_id("phone")
     assert child.text == "Airtime"
+    assert child.style == "primary"
 
     available = buttons["prod:17"]
     assert available.icon_custom_emoji_id == emoji_id("phone")

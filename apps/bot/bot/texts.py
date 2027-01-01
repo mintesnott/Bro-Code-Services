@@ -104,6 +104,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "mobile_card_gift_unavailable": "Mobile Cards cannot be ordered as gifts.",
         "mobile_card_face_value": "Face value",
         "mobile_card_selling_price": "Selling price",
+        "usdt_address_prompt_bep20": 'Enter your USDT-BEP20 address(send * or # to skip)',
+        "usdt_address_prompt_polygon": 'Enter your USDT-Polygon address',
+        "usdt_address_switch_polygon": 'Need Polygon instead?',
+        "usdt_address_switch_bep20": 'Need BEP20 instead?',
         "usdt_amount_prompt": 'Enter the USDT amount (minimum 1 USDT, up to 6 decimal places).',
         "usdt_budget_prompt": 'Enter your ETB budget as a whole number.',
         "usdt_amount_invalid": 'Enter a valid USDT amount of at least 1, with no more than 6 decimal places.',
@@ -535,6 +539,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "mobile_card_gift_unavailable": "የሞባይል ካርዶች እንደ ስጆታ ሊታዘዙ አይችሉም።",
         "mobile_card_face_value": "የእሴት ዋጋ",
         "mobile_card_selling_price": "የመሸጫ ዋጋ",
+        "usdt_address_prompt_bep20": 'የUSDT-BEP20 አድራሻዎን ያስገቡ',
+        "usdt_address_prompt_polygon": 'የUSDT-Polygon POS አድራሻዎን ያስገቡ',
+        "usdt_address_switch_polygon": 'በምትኩ USDT-Polygon ያስፈልግዎታል?',
+        "usdt_address_switch_bep20": 'በምትኩ USDT-BEP20 ያስፈልግዎታል?',
         "usdt_amount_prompt": "የUSDT መጠን ያስገቡ (ዝቅተኛው 1 USDT፣ እስከ 6 የአስርዮሽ አሃዞች)።",
         "usdt_budget_prompt": "የETB በጀትዎን እንደ ሙሉ ቁጥር ያስገቡ።",
         "usdt_amount_invalid": "ቢያንስ 1 የሆነ እና ከ6 የአስርዮሽ አሃዞች ያልበለጠ ትክክለኛ የUSDT መጠን ያስገቡ።",
@@ -824,7 +832,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_update_phone": "📱 ስልክ ቁጥር ያክሉ / ያዘምኑ",
         "btn_crypto_addresses": "የክሪፕቶ አድራሻዎች",
         "btn_edit_bep20": "የ USDT-BEP20 አድራሻ ያክሉ / ያዘምኑ",
-        "btn_edit_polygon": "የPolygon አድራሻ ያክሉ / ያዘምኑ",
+        "btn_edit_polygon": "የ USDT-Polygon POS አድራሻ ያክሉ / ያዘምኑ",
         "crypto_addresses_overview": "<b>የእርስዎ የክሪፕቶ አድራሻዎች</b>\n\nUSDT-BEP20: <code>{bep20}</code>\n\nPolygon: <code>{polygon}</code>\n\nእነዚህ አድራሻዎች በደንበኛ መገለጫዎ ላይ ብቻ ይቀመጣሉ። ምንም የብሎክቼይን ማረጋገጫ ወይም የክሪፕቶ ክፍያ አይከናወንም።\n \n<tg-emoji emoji-id=\"5420323339723881652\">⚠️</tg-emoji> <b>ማስጠንቀቂያ፡</b> አድራሻዎቹ ትክክል መሆናቸውን እና የእርስዎ መሆናቸውን ያረጋግጡ። ኔትወርኩን እና አድራሻውን በጥንቃቄ ያረጋግጡ። የተሳሳተ አድራሻ ከተጠቀሙ ገንዘብዎን ለዘላለም ሊያጡ ይችላሉ።",
         "crypto_bep20_prompt": "የUSDT-BEP20 (BNB Smart Chain) ቦርሳ አድራሻዎን ያስገቡ። በ0x መጀመር እና 40 ሄክሳዴሲማል ቁምፊዎችን መያዝ አለበት።",
         "crypto_polygon_prompt": "የPolygon ቦርሳ አድራሻዎን ያስገቡ። በ0x መጀመር እና 40 ሄክሳዴሲማል ቁምፊዎችን መያዝ አለበት።",
@@ -1129,6 +1137,17 @@ def t(lang: str, key: str, **kwargs) -> str:
     table = TEXTS.get(lang) or TEXTS["en"]
     template = table[key]
     return template.format(**kwargs) if kwargs else template
+
+
+def product_money(value) -> str:
+    """Format catalogue prices without insignificant decimal zeros."""
+    try:
+        rendered = format(Decimal(str(value)), "f")
+        if "." in rendered:
+            rendered = rendered.rstrip("0").rstrip(".")
+        return rendered
+    except (InvalidOperation, ValueError, TypeError):
+        return str(value)
 
 
 def money(value) -> str:

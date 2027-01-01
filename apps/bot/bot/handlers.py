@@ -50,6 +50,7 @@ from bot.texts import (
     money,
     order_items_text,
     order_status_label,
+    product_money,
     progress_line,
     status_label,
     t,
@@ -2541,11 +2542,12 @@ async def show_available_products(
 
 @router.callback_query(F.data.startswith("cat:"))
 async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> None:
+    await call.answer()
     lang = await _lang(store, call.from_user.id)
     try:
         detail = await backend.category(call.data[4:])
     except BackendError as exc:
-        await _error(call, lang, exc)
+        await _error(call, lang, exc, answer_callback=False)
         return
     main_category_name = detail["name"]
     if detail.get("parent_id"):
@@ -2555,16 +2557,22 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
         except BackendError:
             log.warning("Could not load parent category %s", detail["parent_id"])
 
-    text = _tidy(t(
+    category_text = t(
         lang, "category_title",
         icon=custom_emoji(visual_key_for_name(detail["name"], default="categories")),
         name=esc(detail["name"]), description=esc(detail.get("description")),
-    ))
-    if detail["children"] or detail["products"]:
-        text += "\n\n" + t(lang, "pick_option")
-    else:
+    )
+    if not detail.get("description"):
+        category_text = category_text.replace("\\n<i></i>\\n\\n", "\\n")
+    text = _tidy(category_text)
+    if not (detail["children"] or detail["products"]):
         text += "\n\n" + t(lang, "category_empty")
-    await _send(call, text, kb.category_kb(lang, detail, main_category_name))
+    await _send(
+        call,
+        text,
+        kb.category_kb(lang, detail, main_category_name),
+        answer_callback=False,
+    )
 
 
 async def _show_product_card(
@@ -2619,7 +2627,7 @@ async def _show_product_card(
             else (
                 f"{money(product.get('usdt_rate') or 0)} ETB/USDT"
                 if product.get("pricing_mode") == "usdt"
-                else f"{money(product['price'])} ETB"
+                else f"{product_money(product['price'])} ETB"
             )
         ),
         availability=(
@@ -2631,7 +2639,11 @@ async def _show_product_card(
             if product.get("pricing_mode") == "usdt"
             and Decimal(str(product.get("available_quantity") or 0)) > 0
             else (
-                t(lang, "stock_available", quantity=product["available_quantity"])
+                t(
+                    lang,
+                    "stock_available",
+                    quantity=_format_stock_quantity(product["available_quantity"]),
+                )
                 if Decimal(str(product.get("available_quantity") or 0)) > 0
                 else t(lang, "stock_unavailable")
             )
@@ -2647,18 +2659,34 @@ async def open_product(call: CallbackQuery, store: Store, backend: Backend) -> N
 
 
 # ------------------------------------------------------------------ ordering
-async def _ask_field(target: Message | CallbackQuery, lang: str, field: dict) -> None:
-    key = "ask_field" if field.get("required", True) else "ask_field_optional"
-    prompt = t(lang, key, label=esc(field.get("label") or field["key"]))
-    input_kind = _input_kind(str(field.get("key", "")), str(field.get("type", "")))
-    if input_kind in {"bep20_address", "polygon_address"}:
-        prompt += f"\n\n{t(lang, 'crypto_address_caution')}"
-
-    markup = (
-        None
-        if input_kind in {"bep20_address", "polygon_address"}
-        else kb.purchase_back_kb(lang)
+async def _ask_field(
+    target: Message | CallbackQuery,
+    lang: str,
+    field: dict,
+    *,
+    usdt_network: str | None = None,
+    allow_network_switch: bool = False,
+) -> None:
+    input_kind = _input_kind(
+        str(field.get("key", "")), str(field.get("type", ""))
     )
+    is_crypto = input_kind in {"bep20_address", "polygon_address"}
+
+    if usdt_network and is_crypto:
+        prompt = t(lang, f"usdt_address_prompt_{usdt_network}")
+        prompt += f"\n\n{t(lang, 'crypto_address_caution')}"
+        markup = (
+            kb.usdt_address_network_kb(lang, usdt_network)
+            if allow_network_switch
+            else None
+        )
+    else:
+        key = "ask_field" if field.get("required", True) else "ask_field_optional"
+        prompt = t(lang, key, label=esc(field.get("label") or field["key"]))
+        if is_crypto:
+            prompt += f"\n\n{t(lang, 'crypto_address_caution')}"
+        markup = None if is_crypto else kb.purchase_back_kb(lang)
+
     await _send(target, prompt, markup)
 
 
@@ -2786,6 +2814,9 @@ async def _show_confirm(target: Message | CallbackQuery, state: FSMContext, lang
             f"{esc(value)}"
         )
 
+    if pricing_mode == "usdt":
+        details += "\n\nNeed help? Contact @brocodep2p"
+
     text = t(
         lang, "confirm_order",
         icon=custom_emoji(visual_key_for_name(data["product_name"], default="products")),
@@ -2831,15 +2862,91 @@ async def _start_product_fields(
     fields = data.get("fields", [])
     answers = dict(data.get("answers", {}))
     skipped_fields = set(data.get("skipped_fields", []))
+
+    crypto_fields = {}
     for field in fields:
         key = str(field.get("key", ""))
         kind = _input_kind(key, str(field.get("type", "")))
+
         if (
             kind in {"phone_number", "ethio_telecom_phone_number", "safaricom_phone_number"}
             and key in answers
             and not _valid_ethiopian_phone(str(answers[key]), kind)
         ):
             answers.pop(key, None)
+
+        if kind in {"bep20_address", "polygon_address"}:
+            crypto_fields[kind] = key
+            if key in answers and not re.fullmatch(
+                r"0x[a-fA-F0-9]{40}", str(answers[key])
+            ):
+                answers.pop(key, None)
+
+    is_usdt = data.get("pricing_mode") == "usdt"
+    selected_network = None
+    allow_network_switch = False
+
+    if is_usdt and crypto_fields:
+        valid_addresses = {
+            kind: key
+            for kind, key in crypto_fields.items()
+            if re.fullmatch(r"0x[a-fA-F0-9]{40}", str(answers.get(key, "")))
+        }
+
+        if valid_addresses:
+            selected_network = (
+                "bep20" if "bep20_address" in valid_addresses else "polygon"
+            )
+            selected_kind = (
+                "bep20_address"
+                if selected_network == "bep20"
+                else "polygon_address"
+            )
+
+            for kind, key in crypto_fields.items():
+                if kind != selected_kind and key not in answers:
+                    skipped_fields.add(key)
+                elif key in answers:
+                    skipped_fields.discard(key)
+        else:
+            selected_network = data.get("usdt_address_network") or "bep20"
+            selected_kind = (
+                "bep20_address"
+                if selected_network == "bep20"
+                else "polygon_address"
+            )
+
+            if selected_kind not in crypto_fields:
+                selected_kind = (
+                    "bep20_address"
+                    if "bep20_address" in crypto_fields
+                    else "polygon_address"
+                )
+                selected_network = (
+                    "bep20" if selected_kind == "bep20_address" else "polygon"
+                )
+
+            selected_key = crypto_fields[selected_kind]
+
+            for kind, key in crypto_fields.items():
+                if kind != selected_kind and key not in answers:
+                    skipped_fields.add(key)
+
+            allow_network_switch = (
+                len(crypto_fields) == 2
+                and selected_key not in skipped_fields
+                and selected_key not in answers
+            )
+
+        await state.update_data(
+            usdt_address_network=selected_network,
+            usdt_address_autoselected=bool(valid_addresses),
+        )
+
+    await state.update_data(
+        answers=answers,
+        skipped_fields=list(skipped_fields),
+    )
 
     has_bep20 = any(
         _input_kind(str(field.get("key", "")), str(field.get("type", "")))
@@ -2850,14 +2957,15 @@ async def _start_product_fields(
         )
         for field in fields
     )
-    await state.update_data(answers=answers, skipped_fields=list(skipped_fields))
+
     index = next(
         (
             i for i, field in enumerate(fields)
             if str(field.get("key", "")) not in answers
             and str(field.get("key", "")) not in skipped_fields
             and not (
-                has_bep20
+                not is_usdt
+                and has_bep20
                 and _input_kind(
                     str(field.get("key", "")), str(field.get("type", ""))
                 ) == "polygon_address"
@@ -2870,10 +2978,86 @@ async def _start_product_fields(
     if index < len(fields):
         await state.update_data(purchase_stage="product_fields")
         await state.set_state(Flow.field)
-        await _ask_field(target, lang, fields[index])
+
+        field = fields[index]
+        kind = _input_kind(
+            str(field.get("key", "")), str(field.get("type", ""))
+        )
+        network = (
+            selected_network
+            if is_usdt and kind in {"bep20_address", "polygon_address"}
+            else None
+        )
+
+        if network:
+            await _ask_field(
+                target,
+                lang,
+                field,
+                usdt_network=network,
+                allow_network_switch=allow_network_switch,
+            )
+        else:
+            await _ask_field(target, lang, field)
     else:
         await state.set_state(None)
         await _show_confirm(target, state, lang)
+
+
+@router.callback_query(F.data.startswith("usdtaddr:"))
+async def usdt_address_network_callback(
+    call: CallbackQuery,
+    state: FSMContext,
+    store: Store,
+) -> None:
+    lang = await _lang(store, call.from_user.id)
+
+    if await state.get_state() != Flow.field.state:
+        await call.answer()
+        return
+
+    data = await state.get_data()
+    if data.get("pricing_mode") != "usdt":
+        await call.answer()
+        return
+
+    target_network = call.data.split(":", 1)[1]
+    if target_network not in {"bep20", "polygon"}:
+        await call.answer()
+        return
+
+    fields = data.get("fields", [])
+    target_kind = (
+        "bep20_address" if target_network == "bep20" else "polygon_address"
+    )
+    other_kind = (
+        "polygon_address" if target_network == "bep20" else "bep20_address"
+    )
+    field_keys = {
+        _input_kind(str(field.get("key", "")), str(field.get("type", ""))):
+        str(field.get("key", ""))
+        for field in fields
+    }
+
+    target_key = field_keys.get(target_kind)
+    if not target_key:
+        await call.answer()
+        return
+
+    answers = dict(data.get("answers", {}))
+    skipped_fields = set(data.get("skipped_fields", []))
+    skipped_fields.discard(target_key)
+
+    other_key = field_keys.get(other_kind)
+    if other_key and other_key not in answers:
+        skipped_fields.add(other_key)
+
+    await state.update_data(
+        usdt_address_network=target_network,
+        usdt_address_autoselected=False,
+        skipped_fields=list(skipped_fields),
+    )
+    await _start_product_fields(call, state, lang)
 
 
 @router.callback_query(F.data == "purchase:back")
@@ -3357,6 +3541,9 @@ async def usdt_mode_callback(
     await _send(call, t(lang, prompt_key), kb.usdt_amount_kb(lang, mode))
     await call.answer()
 
+
+def _format_stock_quantity(value: object) -> str:
+    return str(int(Decimal(str(value or 0))))
 
 def _format_usdt_amount(value: object) -> str:
     amount = Decimal(str(value or 0))

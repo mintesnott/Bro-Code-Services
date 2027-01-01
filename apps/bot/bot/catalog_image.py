@@ -9,6 +9,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from bot.texts import product_money
+
 WIDTH = 1080
 PAD = 54
 
@@ -333,7 +335,7 @@ def render_catalog_image(
             if "." in stock_text:
                 stock_text = stock_text.rstrip("0").rstrip(".")
         else:
-            price = f'{product.get("price", "0.00")} {product.get("currency") or "ETB"}'
+            price = f'{product_money(product.get("price", "0"))} {product.get("currency") or "ETB"}'
             quantity = Decimal(str(product.get("available_quantity") or 0))
             if quantity != quantity.to_integral_value():
                 raise ValueError(

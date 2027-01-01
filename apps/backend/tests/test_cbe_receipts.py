@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
@@ -16,15 +16,19 @@ from app.services.cbe_receipts import (
 RECEIPT_ID = "v2-AbCdEf1234567890"
 
 VALID_RESPONSE = {
-    "id": "FT26320Q4HBD",
-    "status": "COMPLETED",
-    "amountCredited": "700.00",
-    "creditCurrency": "ETB",
-    "debitAccountNo": "1********8017",
-    "creditAccountNo": "1********9029",
-    "debitAccountHolder": "Sender Name",
-    "creditAccountHolder": "Receiver Name",
-    "dateTimes": ["2026-11-16T14:29:00Z"],
+    "company": {"name": "CBE"},
+    "customer": {"name": "Customer"},
+    "payment": {
+        "payer": "Sender Name",
+        "payerAccount": "1********8017",
+        "receiver": "Receiver Name",
+        "receiverAccount": "1********9029",
+        "dateTime": "Nov 16, 2026, 5:29 PM",
+        "referenceNo": "FT26320Q4HBD",
+        "amount": "700.00 ETB",
+        "status": "COMPLETED",
+        "totalDebited": "700.00 ETB",
+    },
 }
 
 
@@ -65,13 +69,18 @@ def test_parse_valid_receipt():
     assert receipt.currency == "ETB"
     assert receipt.debit_account == "1********8017"
     assert receipt.credit_account == "1********9029"
+    assert receipt.debit_account_holder == "Sender Name"
+    assert receipt.credit_account_holder == "Receiver Name"
     assert receipt.occurred_at == datetime(
-        2026, 11, 16, 14, 29, tzinfo=UTC
+        2026, 11, 16, 17, 29, tzinfo=timezone(timedelta(hours=3))
     )
 
 
 def test_parse_preserves_non_completed_status_for_service_decision():
-    data = {**VALID_RESPONSE, "status": "PENDING"}
+    data = {
+        **VALID_RESPONSE,
+        "payment": {**VALID_RESPONSE["payment"], "status": "PENDING"},
+    }
     receipt = _parse_receipt(data, RECEIPT_ID)
 
     assert receipt.status == "PENDING"
@@ -80,27 +89,39 @@ def test_parse_preserves_non_completed_status_for_service_decision():
 @pytest.mark.parametrize(
     "changes",
     [
-        {"id": "invalid"},
-        {"amountCredited": "not-a-number"},
-        {"amountCredited": "0"},
-        {"amountCredited": "-10.00"},
-        {"creditCurrency": None},
-        {"debitAccountNo": None},
-        {"creditAccountNo": None},
+        {"referenceNo": "invalid"},
+        {"amount": "not-a-number ETB"},
+        {"amount": "0 ETB"},
+        {"amount": "-10.00 ETB"},
+        {"amount": "700.00"},
+        {"payerAccount": None},
+        {"receiverAccount": None},
         {"status": None},
+        {"dateTime": "not a date"},
     ],
 )
 def test_rejects_malformed_receipt_fields(changes):
-    data = {**VALID_RESPONSE, **changes}
+    data = {
+        **VALID_RESPONSE,
+        "payment": {**VALID_RESPONSE["payment"], **changes},
+    }
 
     with pytest.raises(CBEReceiptInvalid):
         _parse_receipt(data, RECEIPT_ID)
 
 
+def test_rejects_missing_payment_object():
+    with pytest.raises(CBEReceiptInvalid):
+        _parse_receipt({"company": {"name": "CBE"}}, RECEIPT_ID)
+
+
 def test_rejects_naive_receipt_timestamp():
     data = {
         **VALID_RESPONSE,
-        "dateTimes": ["2026-11-16T14:29:00"],
+        "payment": {
+            **VALID_RESPONSE["payment"],
+            "dateTime": "2026-11-16T14:29:00",
+        },
     }
 
     with pytest.raises(CBEReceiptInvalid):

@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
@@ -14,7 +14,7 @@ import httpx
 logger = logging.getLogger(__name__)
 
 CBE_RECEIPT_ENDPOINT = (
-    "https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/"
+    "https://mbreciept.cbe.com.et/api/receipt/"
 )
 CBE_RECEIPT_HOST = "mbreciept.cbe.com.et"
 
@@ -83,58 +83,89 @@ def extract_cbe_receipt_id(value: str) -> str:
     return value
 
 
+EAT = timezone(timedelta(hours=3))
+
+
 def _parse_receipt(data: object, receipt_id: str) -> CBEReceipt:
     if not isinstance(data, dict):
         raise CBEReceiptInvalid("CBE returned an invalid receipt response")
 
-    transaction_id = data.get("id")
-    status = data.get("status")
-    currency = data.get("creditCurrency")
-    debit_account = data.get("debitAccountNo")
-    credit_account = data.get("creditAccountNo")
+    payment = data.get("payment")
+    if not isinstance(payment, dict):
+        raise CBEReceiptInvalid("CBE receipt has no payment details")
 
-    if not isinstance(transaction_id, str) or not TRANSACTION_ID_PATTERN.fullmatch(transaction_id):
+    transaction_id = payment.get("referenceNo")
+    status = payment.get("status")
+    amount_text = payment.get("amount")
+    debit_account = payment.get("payerAccount")
+    credit_account = payment.get("receiverAccount")
+
+    if (
+        not isinstance(transaction_id, str)
+        or not TRANSACTION_ID_PATTERN.fullmatch(transaction_id)
+    ):
         raise CBEReceiptInvalid("CBE receipt has an invalid transaction reference")
 
     if not isinstance(status, str) or not status.strip():
         raise CBEReceiptInvalid("CBE receipt has no transaction status")
 
-    if not isinstance(currency, str) or not isinstance(debit_account, str) or not isinstance(credit_account, str):
-        raise CBEReceiptInvalid("CBE receipt is missing account or currency information")
+    if not isinstance(debit_account, str) or not debit_account.strip():
+        raise CBEReceiptInvalid("CBE receipt has no payer account")
+
+    if not isinstance(credit_account, str) or not credit_account.strip():
+        raise CBEReceiptInvalid("CBE receipt has no receiver account")
+
+    if not isinstance(amount_text, str):
+        raise CBEReceiptInvalid("CBE receipt has an invalid credited amount")
+
+    amount_match = re.fullmatch(
+        r"\s*([0-9]+(?:\.[0-9]+)?)\s+([A-Za-z]{3})\s*",
+        amount_text,
+    )
+    if not amount_match:
+        raise CBEReceiptInvalid("CBE receipt has an invalid credited amount")
 
     try:
-        amount = Decimal(str(data.get("amountCredited")))
-    except (InvalidOperation, TypeError, ValueError):
+        amount = Decimal(amount_match.group(1))
+    except InvalidOperation:
         raise CBEReceiptInvalid("CBE receipt has an invalid credited amount") from None
 
     if not amount.is_finite() or amount <= 0:
         raise CBEReceiptInvalid("CBE receipt has an invalid credited amount")
 
+    currency = amount_match.group(2).upper()
+
     occurred_at = None
-    date_times = data.get("dateTimes")
+    date_text = payment.get("dateTime")
+    if date_text is not None:
+        if not isinstance(date_text, str) or not date_text.strip():
+            raise CBEReceiptInvalid("CBE receipt has an invalid transaction timestamp")
 
-    if isinstance(date_times, list) and date_times and isinstance(date_times[0], str):
         try:
-            occurred_at = datetime.fromisoformat(date_times[0])
+            occurred_at = datetime.strptime(
+                date_text.strip(),
+                "%b %d, %Y, %I:%M %p",
+            ).replace(tzinfo=EAT)
         except ValueError:
-            raise CBEReceiptInvalid("CBE receipt has an invalid transaction timestamp") from None
+            raise CBEReceiptInvalid(
+                "CBE receipt has an invalid transaction timestamp"
+            ) from None
 
-        if occurred_at.tzinfo is None:
-            raise CBEReceiptInvalid("CBE receipt timestamp has no timezone")
+    debit_holder = payment.get("payer")
+    credit_holder = payment.get("receiver")
 
     return CBEReceipt(
         receipt_id=receipt_id,
         transaction_id=transaction_id,
         status=status.strip().upper(),
         amount_credited=amount,
-        currency=currency.strip().upper(),
-        debit_account=debit_account,
-        credit_account=credit_account,
-        debit_account_holder=data.get("debitAccountHolder"),
-        credit_account_holder=data.get("creditAccountHolder"),
+        currency=currency,
+        debit_account=debit_account.strip(),
+        credit_account=credit_account.strip(),
+        debit_account_holder=debit_holder if isinstance(debit_holder, str) else None,
+        credit_account_holder=credit_holder if isinstance(credit_holder, str) else None,
         occurred_at=occurred_at,
     )
-
 
 MAX_CBE_RECEIPT_RESPONSE_BYTES = 64 * 1024
 
@@ -144,8 +175,6 @@ async def fetch_cbe_receipt(value: str) -> CBEReceipt:
     receipt_id = extract_cbe_receipt_id(value)
 
     headers = {
-        "X-App-ID": "d1292e42-7400-49de-a2d3-9731caa4c819",
-        "X-App-Version": "0a01980b-9859-1369-8198-59f403820000",
         "Accept": "application/json",
     }
 

@@ -281,30 +281,64 @@ def test_other_telegram_bad_request_remains_retryable():
     asyncio.run(scenario())
 
 
-def test_product_description_registry_contains_all_23_supplied_ids():
-    assert len(PRODUCT_DESCRIPTION_EMOJIS) == 23
-    assert PRODUCT_DESCRIPTION_EMOJIS["5337127177500510090"] == "📦"
-    assert PRODUCT_DESCRIPTION_EMOJIS["5854908544712707500"] == "📦"
-    assert PRODUCT_DESCRIPTION_EMOJIS["5884479287171485878"] == "📦"
-    assert PRODUCT_DESCRIPTION_EMOJIS["5197288647275071607"] == "🛡"
-    assert PRODUCT_DESCRIPTION_EMOJIS["6269105110450705259"] == "🛡"
+
+def test_product_description_registry_contains_all_20_supplied_ids():
+    assert PRODUCT_DESCRIPTION_EMOJIS == {
+        "5039827436737397847": "\u2728",
+        "5188481279963715781": "\U0001F680",
+        "5431736674147114227": "\U0001F5C2",
+        "5373001317042101552": "\U0001F4C8",
+        "5382013970905309819": "\U0001F399",
+        "5240241223632954241": "\U0001F6AB",
+        "5431456208487716895": "\U0001F3A8",
+        "5373012449597335010": "\U0001F464",
+        "5456140674028019486": "\u26A1\uFE0F",
+        "5413879192267805083": "\U0001F5D3",
+        "5397782960512444700": "\U0001F4CC",
+        "5039789890133296083": "\U0001F4B0",
+        "5420323339723881652": "\u26A0\uFE0F",
+        "5251203410396458957": "\U0001F6E1",
+        "5296369303661067030": "\U0001F512",
+        "5413704112220949842": "\u23F0",
+        "5389060590603874608": "\U0001F645\u200D\u2642\uFE0F",
+        "5204045283666703353": "\U0001F4E6",
+        "5271628569754222702": "\U0001F4C4",
+        "5474535447726143004": "\U0001F4B5",
+    }
 
 
 def test_product_description_preserves_approved_emoji_and_escapes_html():
     description = (
-        'Fast & reliable <tg-emoji emoji-id="5325547803936572038">✨</tg-emoji> '
+        'Fast & reliable <tg-emoji emoji-id="5039827436737397847">\u2728</tg-emoji> '
         '<b>bold</b> <script>alert("x")</script> '
-        '<tg-emoji emoji-id="9999999999999999999">💥</tg-emoji>'
+        '<tg-emoji emoji-id="9999999999999999999">\U0001F4A5</tg-emoji>'
     )
 
     rendered = render_product_description(description)
 
-    assert '<tg-emoji emoji-id="5325547803936572038">✨</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5039827436737397847">\u2728</tg-emoji>' in rendered
     assert "Fast &amp; reliable" in rendered
     assert "&lt;b&gt;bold&lt;/b&gt;" in rendered
     assert "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;" in rendered
     assert "9999999999999999999" not in rendered
-    assert "💥" in rendered
+    assert "\U0001F4A5" in rendered
+
+
+def test_product_description_converts_plain_emojis_to_custom_emojis():
+    rendered = render_product_description(
+        "\u2728 Premium experience\n"
+        "\U0001F680 Fast activation\n"
+        "\U0001F4E6 Available stock\n"
+        "\U0001F4B0 1,999 ETB"
+    )
+
+    assert '<tg-emoji emoji-id="5039827436737397847">\u2728</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5188481279963715781">\U0001F680</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5204045283666703353">\U0001F4E6</tg-emoji>' in rendered
+    assert '<tg-emoji emoji-id="5039789890133296083">\U0001F4B0</tg-emoji>' in rendered
+    assert "Premium experience" in rendered
+    assert "Fast activation" in rendered
+    assert "1,999 ETB" in rendered
 
 
 def test_notification_message_renders_custom_emoji_in_product_description():
@@ -323,20 +357,6 @@ def test_notification_message_renders_custom_emoji_in_product_description():
 
     assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in message
     assert "&lt;tg-emoji" not in message
-
-
-def test_product_description_converts_plain_emojis_to_custom_emojis():
-    rendered = render_product_description(
-        "✨ Premium experience\n🚀 Fast activation\n📦 Available stock\n💰 1,999 ETB"
-    )
-
-    assert '<tg-emoji emoji-id="5325547803936572038">✨</tg-emoji>' in rendered
-    assert '<tg-emoji emoji-id="5188481279963715781">🚀</tg-emoji>' in rendered
-    assert '<tg-emoji emoji-id="5337127177500510090">📦</tg-emoji>' in rendered
-    assert '<tg-emoji emoji-id="5039789890133296083">💰</tg-emoji>' in rendered
-    assert "Premium experience" in rendered
-    assert "Fast activation" in rendered
-    assert "1,999 ETB" in rendered
 
 
 def test_product_description_does_not_double_wrap_existing_approved_emoji():

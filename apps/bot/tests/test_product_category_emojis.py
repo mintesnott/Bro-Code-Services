@@ -127,3 +127,40 @@ def test_product_card_keeps_category_emoji_when_parent_lookup_fails(monkeypatch)
 
     import asyncio
     asyncio.run(run())
+
+
+def test_category_description_converts_unicode_emojis_to_custom_emojis(monkeypatch):
+    async def run():
+        detail = {
+            "id": "category-1",
+            "name": "Ethio Telecom",
+            "description": "\U0001F4C8 Browse internet packages",
+            "parent_id": None,
+            "children": [],
+            "products": [{"id": "product-1"}],
+        }
+        backend = SimpleNamespace(category=AsyncMock(return_value=detail))
+        call = SimpleNamespace(
+            answer=AsyncMock(),
+            data="cat:category-1",
+            from_user=SimpleNamespace(id=123),
+        )
+        captured = {}
+
+        async def fake_send(target, message, markup=None, **kwargs):
+            captured["message"] = message
+
+        monkeypatch.setattr(handlers, "_lang", AsyncMock(return_value="en"))
+        monkeypatch.setattr(handlers, "_send", fake_send)
+        monkeypatch.setattr(handlers.kb, "category_kb", lambda *args: "markup")
+
+        await handlers.open_category(call, SimpleNamespace(), backend)
+
+        assert (
+            '<tg-emoji emoji-id="5373001317042101552">\U0001F4C8</tg-emoji>'
+            in captured["message"]
+        )
+        assert "Browse internet packages" in captured["message"]
+
+    import asyncio
+    asyncio.run(run())

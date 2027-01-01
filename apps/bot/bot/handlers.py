@@ -2560,7 +2560,8 @@ async def open_category(call: CallbackQuery, store: Store, backend: Backend) -> 
     category_text = t(
         lang, "category_title",
         icon=custom_emoji(visual_key_for_name(detail["name"], default="categories")),
-        name=esc(detail["name"]), description=esc(detail.get("description")),
+        name=esc(detail["name"]),
+        description=render_product_description(detail.get("description")),
     )
     if not detail.get("description"):
         category_text = category_text.replace("\\n<i></i>\\n\\n", "\\n")

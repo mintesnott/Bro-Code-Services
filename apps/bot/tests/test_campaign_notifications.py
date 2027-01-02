@@ -81,6 +81,25 @@ def test_campaign_message_contains_details_and_restrictions():
     assert not any(0x1200 <= ord(char) <= 0x137F for char in message)
 
 
+
+def test_discount_campaign_hides_referral_requirement():
+    item = deepcopy(ITEM)
+    item["campaign"]["referrals_required"] = 3
+
+    assert _campaign_message(item) == _campaign_message(ITEM)
+
+
+def test_referral_campaign_shows_referral_requirement():
+    item = deepcopy(ITEM)
+    item["campaign"]["campaign_type"] = "referral"
+    item["campaign"]["referrals_required"] = 3
+
+    without_requirement = deepcopy(item)
+    without_requirement["campaign"]["referrals_required"] = 0
+
+    assert _campaign_message(item) != _campaign_message(without_requirement)
+
+
 def test_campaign_message_uses_custom_heading_and_section_separators():
     message = _campaign_message(ITEM)
 

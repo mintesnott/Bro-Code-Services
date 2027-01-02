@@ -14,6 +14,7 @@ from bot.keyboards import (
     pay_kb,
     product_kb,
     profile_kb,
+    referral_link_kb,
     support_kb,
 )
 from bot.texts import t
@@ -149,6 +150,31 @@ def test_help_links_keep_their_urls(lang):
     callbacks = [button.callback_data for button in _buttons(markup)]
     assert "menu:policies" in callbacks
     assert "menu:support" in callbacks
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_referral_share_link_uses_custom_icon_and_success_style(lang):
+    button = referral_link_kb(
+        lang, "https://t.me/example?start=ref_test"
+    ).inline_keyboard[0][0]
+
+    assert button.url == "https://t.me/example?start=ref_test"
+    assert button.icon_custom_emoji_id == emoji_id("share")
+    assert button.style == "success"
+    assert button.text == button_text(t(lang, "referral_share"))
+    assert "<tg-emoji" not in button.text
+
+
+@pytest.mark.parametrize("lang", ["en", "am"])
+def test_reviews_link_uses_custom_stars_icon_without_markup(lang):
+    button = help_kb(lang, {
+        "reviews": "https://t.me/example_reviews",
+    }).inline_keyboard[0][0]
+
+    assert button.url == "https://t.me/example_reviews"
+    assert button.icon_custom_emoji_id == emoji_id("stars")
+    assert button.text == button_text(t(lang, "btn_reviews"))
+    assert "<tg-emoji" not in button.text
 
 
 @pytest.mark.parametrize("lang", ["en", "am"])

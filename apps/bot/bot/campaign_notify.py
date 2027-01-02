@@ -74,7 +74,7 @@ def _campaign_message(item: dict) -> str:
         ))
 
     referrals = campaign.get("referrals_required") or 0
-    if referrals > 0:
+    if campaign_type == "referral" and referrals > 0:
         requirements.append((
             "profile",
             t(lang, "campaign_announcement_referrals", count=referrals),

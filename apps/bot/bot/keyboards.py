@@ -202,7 +202,7 @@ def menu_kb(lang: str) -> InlineKeyboardMarkup:
 def campaigns_menu_kb(lang: str) -> InlineKeyboardMarkup:
     return _markup([
         [_btn(t(lang, "btn_discount_campaigns"), "menu:discounts", icon="rewards", style="success")],
-        [_btn(t(lang, "btn_referrals"), "menu:referrals", icon="rewards", style="success")],
+        [_btn(t(lang, "btn_referrals"), "menu:referrals", icon="share", style="success")],
         [_btn(t(lang, "btn_milestones"), "menu:milestones", icon="rewards", style="success")],
         [_btn(t(lang, "btn_menu"), "menu:home", icon="navigation")],
     ])
@@ -236,7 +236,12 @@ def referral_campaigns_kb(lang: str, campaigns: list[dict]) -> InlineKeyboardMar
 
 def referral_link_kb(lang: str, share_url: str) -> InlineKeyboardMarkup:
     return _markup([
-        [InlineKeyboardButton(text=t(lang, "referral_share"), url=share_url)],
+        [InlineKeyboardButton(
+            text=button_text(t(lang, "referral_share")),
+            url=share_url,
+            icon_custom_emoji_id=button_icon("share"),
+            style="success",
+        )],
         [_btn(t(lang, "btn_back"), "menu:campaigns", icon="back")],
     ])
 
@@ -423,7 +428,7 @@ def purchase_method_kb(
             _btn(t(lang, "btn_change_reward"), "buynowreward",
                  icon="ticket"),
             _btn(t(lang, "btn_remove_reward"), "buynowreward:remove",
-                 style="danger"),
+                 icon="close_x", style="danger"),
         ])
     elif allow_reward:
         rows.append([
@@ -638,7 +643,9 @@ def help_kb(lang: str, links: dict[str, str]) -> InlineKeyboardMarkup:
     if links.get("reviews"):
         rows.append([
             InlineKeyboardButton(
-                text=t(lang, "btn_reviews"), url=links["reviews"]
+                text=button_text(t(lang, "btn_reviews")),
+                url=links["reviews"],
+                icon_custom_emoji_id=button_icon("stars"),
             )
         ])
     rows.extend([

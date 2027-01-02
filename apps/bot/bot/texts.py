@@ -1034,7 +1034,7 @@ _MESSAGE_EMOJI_REPLACEMENTS = {
     'campaign_claim_failed': {0x26A0: 'warning_triangle'},
     'btn_discount_campaigns': {0x1F3F7: 'campaign_tag'},
     'campaigns_menu_title': {0x1F3F7: 'campaign_tag'},
-    'btn_referrals': {0x1F381: 'rewards'},
+    'btn_referrals': {0x1F381: 'share'},
     'btn_milestones': {0x1F3C6: 'trophy'},
     'milestones_title': {0x1F3C6: 'trophy'},
     'milestone_item': {0x1F3AF: 'target'},

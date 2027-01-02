@@ -1413,7 +1413,7 @@ export default function RewardsPage() {
                     <option value="">Select an active product</option>
                     {products.filter((item) => item.is_active).map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name} ? acquisition cost: {item.cost_price === null ? 'not set' : `${item.cost_price} ETB`}
+                        {item.name} · acquisition cost: {item.cost_price === null ? 'not set' : `${item.cost_price} ETB`}
                       </option>
                     ))}
                   </select>
